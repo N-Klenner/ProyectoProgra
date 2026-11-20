@@ -40,6 +40,10 @@ Requisitos: Docker y [LM Studio](https://lmstudio.ai) con un modelo cargado.
 
 El contenedor del frontend usa el puerto 5173, igual que `npm run dev`. No corran los dos a la vez.
 
+## Publicar en internet (Vercel + túnel)
+
+El frontend se publica en Vercel y la API sigue en Docker en el equipo, expuesta con un túnel de Cloudflare. Pasos para Windows en [PUBLICAR.md](PUBLICAR.md) (T90).
+
 ## Configuración
 
 Toda la configuración del backend va en `backend/.env`. Ese archivo no se sube al repositorio; partan de `backend/.env.example`.
@@ -53,7 +57,7 @@ Toda la configuración del backend va en `backend/.env`. Ese archivo no se sube 
 
 Después de cambiar `backend/.env`, reinicien la API con `docker compose up -d api`.
 
-**`VITE_API_URL` se fija al compilar el frontend.** Si cambia la dirección del backend, reconstruyan la imagen con `docker compose build frontend`. Si cambia el origen del frontend, ajusten también `FRONTEND_URL`, que se usa para CORS y para volver desde Google.
+**`VITE_API_URL` se fija al compilar el frontend.** Si cambia la dirección del backend, reconstruyan la imagen con `docker compose build frontend`. Si cambia el origen del frontend, ajusten también `FRONTEND_URL`, que se usa para CORS y para volver desde Google. Desde T90 `FRONTEND_URL` se define en `backend/.env` (ya no en `docker-compose.yml`) y `CORS_ORIGENES_EXTRA` admite otros orígenes separados por comas.
 
 ## Desarrollo sin Docker
 

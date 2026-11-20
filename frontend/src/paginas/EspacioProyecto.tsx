@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ErrorApi } from "../api/cliente";
+import { ErrorApi, esRespuestaDemorada } from "../api/cliente";
 import { api } from "../api/endpoints";
 import type { EtapaResumen, Pregunta, Preparacion, TipoEtapa, Turno } from "../api/tipos";
 import { useAvisos } from "../componentes/avisos";
@@ -87,6 +87,13 @@ export function EspacioProyecto() {
   }, [firma, cliente, id]);
 
   const alFallar = (error: unknown) => {
+    // T90: el túnel cortó la espera, pero la API sigue con el pedido. No es un error: el indicador sigue
+    // por resumen.ocupado y, al liberarse el proyecto, se recarga lo que la IA haya cambiado.
+    if (esRespuestaDemorada(error)) {
+      avisar((error as ErrorApi).message, "info");
+      cliente.invalidateQueries({ queryKey: ["resumen", id] });
+      return;
+    }
     avisarError(error);
     if (error instanceof ErrorApi && ["PROYECTO_OCUPADO", "ETAPA_NO_ACTUAL", "VERSION_DESACTUALIZADA", "PREGUNTA_NO_ABIERTA", "PREGUNTA_EN_ESPERA"].includes(error.codigo)) refrescar();
   };
@@ -107,7 +114,8 @@ export function EspacioProyecto() {
       alTurno(turno);
     },
     onError: (error) => {
-      if (error instanceof ErrorApi && error.codigo === "PROYECTO_OCUPADO") {
+      if (esRespuestaDemorada(error)) cliente.invalidateQueries({ queryKey: ["resumen", id] });
+      else if (error instanceof ErrorApi && error.codigo === "PROYECTO_OCUPADO") {
         // Otro integrante la está iniciando (o trabajando): si al terminar aún falta, se intenta de nuevo.
         iniciados.current.delete(id);
         refrescar();
@@ -393,14 +401,14 @@ export function EspacioProyecto() {
                         : null
               }
               ultimoTurno={ultimoTurno}
-              alEnviar={(contenido) => enviar.mutateAsync(contenido).then(() => true, () => false)}
+              alEnviar={(contenido) => enviar.mutateAsync(contenido).then(() => true, esRespuestaDemorada)}
               errorInicio={errorInicio && resumen.data.necesita_inicio && esActual ? errorInicio : null}
               alReintentarInicio={reintentarInicio}
               preguntas={preguntasChat}
               respondibles={respondibles}
               objetivo={objetivo}
               alCambiarObjetivo={elegirObjetivo}
-              alResponder={(codigo, respuesta) => responder.mutateAsync({ codigo, respuesta }).then(() => true, () => false)}
+              alResponder={(codigo, respuesta) => responder.mutateAsync({ codigo, respuesta }).then(() => true, esRespuestaDemorada)}
               pedidoDeFoco={pedidoDeFoco}
               enEspera={enEspera}
             />
@@ -442,7 +450,7 @@ export function EspacioProyecto() {
                 alVer={verEnChat}
                 alDescartar={(codigo) => cambiarPregunta.mutate({ codigo, cambio: { estado: "descartada" } })}
                 alCambiarBloqueante={(codigo, bloqueante) => cambiarPregunta.mutate({ codigo, cambio: { bloqueante } })}
-                alModificar={(pregunta, respuesta) => modificar.mutateAsync({ pregunta, respuesta }).then(() => true, () => false)}
+                alModificar={(pregunta, respuesta) => modificar.mutateAsync({ pregunta, respuesta }).then(() => true, esRespuestaDemorada)}
               />
             )}
 

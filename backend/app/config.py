@@ -20,6 +20,10 @@ class Config(BaseSettings):
 
     # Frontend: origen permitido por CORS y destino después del login con Google
     frontend_url: str = "http://localhost:5173"
+    # T90: otros orígenes que pueden llamar a la API desde el navegador, separados por comas
+    # (por ejemplo, http://localhost:5173 cuando FRONTEND_URL apunta a Vercel). Con el proxy /api de
+    # Vercel el navegador no hace llamadas entre dominios, así que normalmente queda vacía.
+    cors_origenes_extra: str = ""
 
     # SSO con Google (OpenID Connect). Sin client_id, el SSO queda desactivado.
     google_client_id: str | None = None
@@ -27,6 +31,15 @@ class Config(BaseSettings):
     google_redirect_uri: str = "http://localhost:8000/auth/google/callback"
 
     invitacion_dias: int = 7
+
+    def origenes_cors(self) -> list[str]:
+        """FRONTEND_URL más CORS_ORIGENES_EXTRA, sin barras finales ni repetidos (T90)."""
+        origenes: list[str] = []
+        for origen in [self.frontend_url, *self.cors_origenes_extra.split(",")]:
+            origen = origen.strip().rstrip("/")
+            if origen and origen not in origenes:
+                origenes.append(origen)
+        return origenes
 
     def validar_para_produccion(self) -> None:
         if self.ambiente == "produccion":

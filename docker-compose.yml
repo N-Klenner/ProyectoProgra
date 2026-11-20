@@ -4,6 +4,8 @@
 #   Aplicación:  http://localhost:5173   (usa "localhost", no "127.0.0.1")
 #   API y docs:  http://localhost:8000/docs
 #
+# Publicado en Vercel (T90): ver PUBLICAR.md. El frontend va en Vercel y la API se expone con un túnel.
+#
 # LM Studio no va en un contenedor: corre en el equipo y la API llega a él por host.docker.internal.
 services:
   db:
@@ -32,8 +34,8 @@ services:
         required: false
     environment:
       DATABASE_URL: postgresql+psycopg://ideator:${POSTGRES_PASSWORD:-ideator}@db:5432/ideator
-      # Origen del frontend: CORS y destino después del login con Google
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      # FRONTEND_URL (CORS y destino después del login con Google) se lee de backend/.env (T90): así se
+      # cambia a la URL de Vercel sin tocar este archivo. Sin definirla vale http://localhost:5173.
       # LM Studio corre en el equipo, fuera del contenedor: se llega a él por host.docker.internal.
       # En Linux, activa "Serve on Local Network" en LM Studio para que acepte esa conexión.
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}

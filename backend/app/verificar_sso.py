@@ -51,7 +51,8 @@ def revisar_configuracion(config: Config) -> list[Resultado]:
         r.append(Resultado("ok", "GOOGLE_CLIENT_SECRET está definido."))
 
     redireccion = urlparse(config.google_redirect_uri)
-    if redireccion.path != RUTA_CALLBACK:
+    # T90: detrás del proxy de Vercel la ruta lleva el prefijo /api (…/api/auth/google/callback).
+    if not redireccion.path.endswith(RUTA_CALLBACK):
         r.append(Resultado("error", f"GOOGLE_REDIRECT_URI debe terminar en {RUTA_CALLBACK} (ahora: {config.google_redirect_uri})."))
     elif redireccion.hostname == "127.0.0.1":
         r.append(Resultado("error", "GOOGLE_REDIRECT_URI usa 127.0.0.1: usa localhost, igual que en el navegador, o la cookie de sesión no viaja."))
@@ -61,7 +62,14 @@ def revisar_configuracion(config: Config) -> list[Resultado]:
     frontend = urlparse(config.frontend_url)
     if frontend.hostname == "127.0.0.1":
         r.append(Resultado("error", "FRONTEND_URL usa 127.0.0.1: usa localhost."))
-    if redireccion.hostname and frontend.hostname and redireccion.hostname != frontend.hostname:
+    publicado = frontend.hostname not in ("localhost", "127.0.0.1", None)
+    if publicado and redireccion.hostname == "localhost":
+        r.append(Resultado(
+            "error",
+            f"FRONTEND_URL es {config.frontend_url} pero GOOGLE_REDIRECT_URI apunta a localhost: "
+            f"con el frontend publicado usa {config.frontend_url.rstrip('/')}/api{RUTA_CALLBACK}.",
+        ))
+    elif redireccion.hostname and frontend.hostname and redireccion.hostname != frontend.hostname:
         r.append(Resultado(
             "aviso",
             f"El frontend ({frontend.hostname}) y la API ({redireccion.hostname}) están en hosts distintos: "
@@ -89,12 +97,14 @@ def revisar_red(cliente: httpx.Client | None = None) -> Resultado:
         return Resultado("error", f"El backend no llega a Google ({error.__class__.__name__}). Revisa la conexión a internet del equipo o de Docker.")
 
 
-RECORDATORIOS = [
-    "En Google, la URI de redireccionamiento autorizada es exactamente la de GOOGLE_REDIRECT_URI.",
-    "Si la app está en modo Prueba, el correo del profesor y los del equipo están en «Usuarios de prueba».",
-    "Después de cambiar backend/.env, reinicia la API: docker compose up -d api.",
-    "Entra por http://localhost:5173 (no 127.0.0.1) y prueba «Continuar con Google» con una cuenta de prueba.",
-]
+def recordatorios(config: Config) -> list[str]:
+    entrada = config.frontend_url.rstrip("/")
+    return [
+        "En Google, la URI de redireccionamiento autorizada es exactamente la de GOOGLE_REDIRECT_URI.",
+        "Si la app está en modo Prueba, el correo del profesor y los del equipo están en «Usuarios de prueba».",
+        "Después de cambiar backend/.env, reinicia la API: docker compose up -d api.",
+        f"Entra por {entrada} (no 127.0.0.1) y prueba «Continuar con Google» con una cuenta de prueba.",
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     for r in resultados:
         print(f"{marcas[r.nivel]} {r.texto}")
     print("\nRevisa también a mano:")
-    for texto in RECORDATORIOS:
+    for texto in recordatorios(config):
         print(f"  - {texto}")
     errores = sum(r.nivel == "error" for r in resultados)
     print("\n" + ("Todo listo para probar el SSO." if not errores else f"Hay {errores} error(es) que corregir."))

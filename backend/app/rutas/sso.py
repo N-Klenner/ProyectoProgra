@@ -2,6 +2,7 @@
 
 import secrets
 from datetime import timedelta
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -18,7 +19,16 @@ from app.sso_google import ErrorSSO, generar_pkce
 router = APIRouter(prefix="/auth/google", tags=["autenticación"])
 
 COOKIE_OAUTH = "ideator_oauth"
-RUTA_COOKIE = "/auth/google"
+
+
+def ruta_cookie_oauth(config: Config) -> str:
+    """Ruta de la cookie temporal del login con Google, tal como la ve el navegador (T90).
+
+    Sin proxy es /auth/google. Detrás del proxy de Vercel el navegador ve /api/auth/google/...; si la
+    cookie quedara en /auth/google no viajaría al volver de Google. Por eso se toma de GOOGLE_REDIRECT_URI.
+    """
+    ruta = urlparse(config.google_redirect_uri).path.rstrip("/")
+    return ruta.removesuffix("/callback") or "/auth/google"
 
 
 def _proveedor(request: Request):
@@ -30,7 +40,7 @@ def _proveedor(request: Request):
 
 def _volver_con_error(config: Config, codigo: str) -> RedirectResponse:
     respuesta = RedirectResponse(f"{config.frontend_url}/login?error={codigo}", status_code=302)
-    respuesta.delete_cookie(COOKIE_OAUTH, path=RUTA_COOKIE)
+    respuesta.delete_cookie(COOKIE_OAUTH, path=ruta_cookie_oauth(config))
     return respuesta
 
 
@@ -53,7 +63,7 @@ def login_google(request: Request, config: Config = Depends(obtener_config)):
         httponly=True,
         secure=config.cookie_segura,
         samesite="lax",  # Lax permite que la cookie viaje en la redirección GET desde Google
-        path=RUTA_COOKIE,
+        path=ruta_cookie_oauth(config),
     )
     return respuesta
 
@@ -87,6 +97,6 @@ def callback_google(
             return _volver_con_error(config, "sso_otra_cuenta_google")
         raise
     respuesta = RedirectResponse(config.frontend_url, status_code=302)
-    respuesta.delete_cookie(COOKIE_OAUTH, path=RUTA_COOKIE)
+    respuesta.delete_cookie(COOKIE_OAUTH, path=ruta_cookie_oauth(config))
     poner_cookie_sesion(respuesta, usuario, config, metodo="google")
     return respuesta

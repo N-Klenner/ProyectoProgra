@@ -33,6 +33,10 @@ npm run dev
 
 Abre <http://localhost:5173>. **Usa `localhost`, no `127.0.0.1`.** La cookie de sesión la entrega el backend en `localhost:8000`, y el navegador solo la comparte con páginas del mismo nombre de host. Por la misma razón, el backend debe tener `FRONTEND_URL=http://localhost:5173` (es el valor por defecto).
 
+## Publicado en Vercel
+
+`vercel.json` compila con `VITE_API_URL=/api` y reenvía `/api/*` a la API por el túnel; las demás rutas entregan `index.html`. Así el navegador ve un solo dominio y la cookie de sesión funciona también en Safari. La URL del túnel la actualiza `publicar/iniciar_tunel.ps1`. Ver [PUBLICAR.md](../PUBLICAR.md).
+
 ## Comandos
 
 | Comando | Qué hace |

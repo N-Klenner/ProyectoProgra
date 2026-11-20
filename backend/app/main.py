@@ -93,7 +93,7 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[config.frontend_url],
+        allow_origins=config.origenes_cors(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
