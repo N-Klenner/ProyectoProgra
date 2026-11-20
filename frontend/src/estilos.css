@@ -363,75 +363,187 @@ code,
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
+/* T102: panel izquierdo con el logo arriba, el mensaje centrado en el espacio libre y un crédito abajo. */
 .acceso-relato {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   background: var(--relato-fondo);
   color: var(--relato-texto);
-  padding: 3.5rem clamp(1.5rem, 5vw, 4.5rem);
-  display: flex;
-  flex-direction: column;
+  padding: 2.5rem clamp(1.5rem, 5vw, 4.5rem);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
   gap: 2rem;
+}
+/* Dos halos suaves (violeta y ámbar) para que el panel no se vea plano. */
+.acceso-relato::before,
+.acceso-relato::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  filter: blur(10px);
+  pointer-events: none;
+}
+.acceso-relato::before {
+  width: 34rem;
+  height: 34rem;
+  right: -12rem;
+  top: -10rem;
+  background: radial-gradient(circle, rgba(124, 92, 255, 0.35), transparent 65%);
+}
+.acceso-relato::after {
+  width: 26rem;
+  height: 26rem;
+  left: -9rem;
+  bottom: -11rem;
+  background: radial-gradient(circle, rgba(255, 176, 32, 0.16), transparent 65%);
 }
 .acceso-relato .marca {
   color: #fff;
+  font-size: 1.3rem;
+}
+.acceso-relato .marca img {
+  width: 32px;
+  height: 32px;
 }
 .acceso-relato .marca b {
   color: var(--relato-acento);
 }
+.acceso-relato-centro {
+  align-self: center;
+  justify-self: center;
+  width: min(40rem, 100%);
+  display: grid;
+  gap: 1.75rem;
+}
 .acceso-relato h1 {
   color: #fff;
-  font-size: clamp(1.8rem, 3.2vw, 2.6rem);
-  max-width: 18ch;
+  font-size: clamp(2.2rem, 4.2vw, 3.6rem);
+  line-height: 1.08;
   font-weight: 500;
+  letter-spacing: -0.03em;
 }
-.acceso-relato p {
-  max-width: 44ch;
+.acceso-bajada {
   color: var(--relato-suave);
+  font-size: clamp(1.05rem, 1.3vw, 1.2rem);
+  line-height: 1.65;
+  text-align: justify;
+  hyphens: auto;
 }
+.recorrido-bloque {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1.25rem;
+  border: 1px solid var(--relato-linea);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.recorrido-titulo {
+  font-size: var(--t-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--relato-numero);
+}
+/* Las etapas como pastillas numeradas, en el orden del riel. */
 .recorrido {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: 0;
-  max-width: 30rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
   counter-reset: paso;
 }
 .recorrido li {
   counter-increment: paso;
-  display: grid;
-  grid-template-columns: 2rem 1fr;
-  gap: 0.75rem;
-  padding: 0.6rem 0;
-  border-top: 1px solid var(--relato-linea);
-  color: var(--relato-texto);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 1rem 0.35rem 0.35rem;
+  border: 1px solid var(--relato-linea);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 500;
 }
 .recorrido li::before {
   content: counter(paso);
+  display: inline-grid;
+  place-items: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 50%;
+  background: var(--ultramar);
+  color: #fff;
   font-family: var(--codigo);
-  color: var(--relato-numero);
+  font-size: var(--t-s);
 }
 .recorrido li.recorrido-compuerta {
-  color: #fff;
+  border-color: var(--senal);
+  background: rgba(255, 176, 32, 0.12);
 }
 .recorrido li.recorrido-compuerta::before {
-  color: var(--senal);
+  background: var(--senal);
+  color: var(--tinta);
 }
+.acceso-credito {
+  font-size: var(--t-xs);
+  color: var(--relato-numero);
+}
+
+/* T102: formulario más grande, con los textos de abajo centrados como el resto. */
 .acceso-formulario {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2rem 1.25rem;
+  padding: 2.5rem 1.25rem;
 }
 .acceso-caja {
-  width: min(24rem, 100%);
+  width: min(30rem, 100%);
   display: grid;
-  gap: 1rem;
+  gap: 1.15rem;
+}
+.acceso-encabezado {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.4rem;
+}
+.acceso-encabezado h2 {
+  font-size: clamp(1.6rem, 2.2vw, 2rem);
+  letter-spacing: -0.02em;
+}
+.acceso-caja .campo label {
+  font-size: var(--t-m);
+}
+.acceso-caja .campo input {
+  padding: 0.75rem 0.9rem;
+  font-size: 1rem;
+}
+.acceso-caja > .boton {
+  min-height: 3rem;
+  font-size: 1rem;
+}
+.acceso-cambiar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  text-align: center;
+  font-size: var(--t-m);
+}
+.acceso-cambiar .boton {
+  font-size: inherit;
 }
 /* T91: enlace discreto a la política de privacidad, al pie del formulario. */
 .acceso-pie {
   margin-top: 2rem;
   font-size: var(--t-xs);
+  text-align: center;
 }
 .acceso-pie a {
   color: var(--grafito);
@@ -460,6 +572,14 @@ code,
   }
   .acceso-relato {
     padding-block: 2rem;
+  }
+  .acceso-relato-centro {
+    justify-self: stretch;
+  }
+  /* En el celular la bajada justificada deja huecos grandes: va alineada a la izquierda. */
+  .acceso-bajada {
+    text-align: left;
+    hyphens: manual;
   }
 }
 

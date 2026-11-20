@@ -1,5 +1,5 @@
 // T99: la aplicación se llama ThinkIT en todo lo que ve el usuario.
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import indexHtml from "../../index.html?raw";
 import { App } from "../App";
 import { MARCA } from "../lib/marca";
@@ -30,5 +30,8 @@ describe("marca ThinkIT", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Piénsalo. Nosotros lo hacemos real." })).toBeInTheDocument();
     expect(document.querySelector(".marca")?.textContent).toBe(MARCA);
     expect(screen.getByText(/¿Primera vez en ThinkIT\?/)).toBeInTheDocument();
+    // T102: las etapas muestran solo su título, en el orden del riel.
+    const etapas = within(screen.getByRole("list", { name: "Etapas del proceso" })).getAllByRole("listitem");
+    expect(etapas.map((li) => li.textContent)).toEqual(["Producto", "Datos", "API", "Frontend", "Pruebas", "Arquitectura", "Revisión"]);
   });
 });

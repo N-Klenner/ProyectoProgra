@@ -9,15 +9,8 @@ import { Marca } from "../componentes/Marca";
 import { MARCA } from "../lib/marca";
 import { ERRORES_SSO } from "../lib/textos";
 
-const ETAPAS = [
-  "Producto: problema, usuarios y alcance",
-  "Modelo de datos",
-  "Backend y API",
-  "Pantallas y navegación",
-  "Pruebas: cada una con su origen",
-  "Arquitectura y despliegue",
-  "Revisión final y documentos",
-];
+// T102: solo el título de cada etapa, como en el riel del espacio de trabajo.
+const ETAPAS = ["Producto", "Datos", "API", "Frontend", "Pruebas", "Arquitectura", "Revisión"];
 
 export function Acceso() {
   const { usuario, entrar, registrarse } = useSesion();
@@ -54,24 +47,34 @@ export function Acceso() {
     <main className="acceso">
       <section className="acceso-relato" aria-labelledby="titulo-acceso">
         <Marca />
-        <h1 id="titulo-acceso">Piénsalo. Nosotros lo hacemos real.</h1>
-        <p>
-          Tú pones la idea y {MARCA} te hace las preguntas correctas, etapa por etapa, hasta dejarla en tres documentos
-          (especificación, pruebas y arquitectura) que otra IA puede construir sin adivinar. Nada avanza mientras quede
-          una decisión bloqueante sin tomar.
-        </p>
-        <ol className="recorrido" aria-label="Etapas del proceso">
-          {ETAPAS.map((etapa, indice) => (
-            <li key={etapa} className={indice === ETAPAS.length - 1 ? "recorrido-compuerta" : undefined}>
-              {etapa}
-            </li>
-          ))}
-        </ol>
+        <div className="acceso-relato-centro">
+          <h1 id="titulo-acceso">Piénsalo. Nosotros lo hacemos real.</h1>
+          <p className="acceso-bajada">
+            Tú pones la idea. {MARCA} te guía con preguntas, etapa por etapa, y la convierte en tres documentos listos para
+            que otra IA la construya.
+          </p>
+          <div className="recorrido-bloque">
+            <span className="recorrido-titulo">Siete etapas, una pregunta a la vez</span>
+            <ol className="recorrido" aria-label="Etapas del proceso">
+              {ETAPAS.map((etapa, indice) => (
+                <li key={etapa} className={indice === ETAPAS.length - 1 ? "recorrido-compuerta" : undefined}>
+                  {etapa}
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+        <p className="acceso-credito">Proyecto de Programación Profesional · TICS 420 · UAI</p>
       </section>
 
       <section className="acceso-formulario">
         <form className="acceso-caja" onSubmit={enviar} noValidate={false}>
-          <h2>{modo === "entrar" ? "Inicia sesión" : "Crea tu cuenta"}</h2>
+          <div className="acceso-encabezado">
+            <h2>{modo === "entrar" ? "Inicia sesión" : "Crea tu cuenta"}</h2>
+            <p className="secundario">
+              {modo === "entrar" ? "Sigue con tus proyectos donde los dejaste." : "Empieza con tu primera idea en un par de minutos."}
+            </p>
+          </div>
 
           {errorSso && <div className="aviso aviso-error">{ERRORES_SSO[errorSso] ?? "No se pudo iniciar sesión con Google."}</div>}
           {error && (
@@ -123,7 +126,7 @@ export function Acceso() {
             </>
           )}
 
-          <p className="pequeno secundario">
+          <p className="acceso-cambiar secundario">
             {modo === "entrar" ? `¿Primera vez en ${MARCA}? ` : "¿Ya tienes cuenta? "}
             <button
               type="button"
