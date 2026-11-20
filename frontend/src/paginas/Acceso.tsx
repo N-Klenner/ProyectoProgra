@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { urlApi } from "../api/cliente";
 import { api } from "../api/endpoints";
 import { useSesion } from "../auth/sesion";
@@ -136,6 +136,9 @@ export function Acceso() {
             </button>
           </p>
         </form>
+        <footer className="acceso-pie">
+          <Link to="/privacidad">Política de privacidad</Link>
+        </footer>
       </section>
     </main>
   );

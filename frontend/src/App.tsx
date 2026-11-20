@@ -4,12 +4,15 @@ import { Acceso } from "./paginas/Acceso";
 import { EspacioProyecto } from "./paginas/EspacioProyecto";
 import { Historial } from "./paginas/Historial";
 import { Miembros } from "./paginas/Miembros";
+import { Privacidad } from "./paginas/Privacidad";
 import { Proyectos } from "./paginas/Proyectos";
 
 export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Acceso />} />
+      {/* T91: pública, con o sin sesión (Google la pide para publicar el login). */}
+      <Route path="/privacidad" element={<Privacidad />} />
       <Route
         path="/"
         element={

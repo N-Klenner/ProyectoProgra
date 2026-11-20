@@ -376,6 +376,7 @@ code,
 }
 .acceso-formulario {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 2rem 1.25rem;
@@ -384,6 +385,17 @@ code,
   width: min(24rem, 100%);
   display: grid;
   gap: 1rem;
+}
+/* T91: enlace discreto a la política de privacidad, al pie del formulario. */
+.acceso-pie {
+  margin-top: 2rem;
+  font-size: var(--t-xs);
+}
+.acceso-pie a {
+  color: var(--grafito);
+}
+.acceso-pie a:hover {
+  color: var(--ultramar);
 }
 .separador-o {
   display: flex;
@@ -407,6 +419,45 @@ code,
   .acceso-relato {
     padding-block: 2rem;
   }
+}
+
+/* ---------- Política de privacidad (T91) ---------- */
+
+.privacidad {
+  min-height: 100vh;
+  padding: 2rem 1rem 4rem;
+}
+.privacidad-cabecera {
+  max-width: 44rem;
+  margin: 0 auto 2rem;
+}
+.privacidad-cabecera .marca {
+  text-decoration: none;
+  color: var(--tinta);
+}
+.privacidad-texto {
+  max-width: 44rem;
+  margin: 0 auto;
+  background: var(--superficie);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio);
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.privacidad-texto h1 {
+  margin-bottom: 0.25rem;
+}
+.privacidad-texto h2 {
+  margin-top: 1.75rem;
+}
+.privacidad-texto ul {
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.privacidad-volver {
+  margin-top: 2rem;
 }
 
 /* ---------- Lista de proyectos ---------- */
