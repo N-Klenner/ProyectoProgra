@@ -18,13 +18,23 @@ const CLAVE = ["sesion"];
 
 const esNoAutenticado = (error: unknown) => error instanceof ErrorApi && error.estado === 401;
 
+/** T93: solo cuenta como sesión una cuenta de verdad, con id y correo. Cualquier otra respuesta (vacía,
+ *  una página HTML de Vercel o del túnel, un objeto a medias) se trata como «sin sesión», nunca como un
+ *  usuario sin nombre ni correo. */
+export function esUsuarioValido(datos: unknown): datos is Usuario {
+  if (!datos || typeof datos !== "object") return false;
+  const u = datos as Partial<Usuario>;
+  return typeof u.id === "string" && u.id.length > 0 && typeof u.email === "string" && u.email.includes("@");
+}
+
 export function ProveedorSesion({ children }: { children: ReactNode }) {
   const cliente = useQueryClient();
   const consulta = useQuery({
     queryKey: CLAVE,
     queryFn: async () => {
       try {
-        return await api.yo();
+        const datos: unknown = await api.yo();
+        return esUsuarioValido(datos) ? datos : null;
       } catch (error) {
         if (esNoAutenticado(error)) return null;
         throw error;
@@ -54,6 +64,20 @@ export function ProveedorSesion({ children }: { children: ReactNode }) {
     cliente.setQueryData(CLAVE, null);
     cliente.removeQueries({ predicate: (q) => q.queryKey[0] !== CLAVE[0] });
   }, [cliente]);
+
+  // T93: al volver atrás desde Google, el navegador puede mostrar la página tal como quedó en memoria
+  // (bfcache), sin volver a cargarla. Se vuelve a preguntar a la API quién es la sesión, y si no hay
+  // ninguna, se olvida lo que hubiera en pantalla.
+  useEffect(() => {
+    const alVolver = (evento: PageTransitionEvent) => {
+      if (!evento.persisted) return;
+      void cliente.invalidateQueries({ queryKey: CLAVE }).then(() => {
+        if (!cliente.getQueryData(CLAVE)) olvidarSesion();
+      });
+    };
+    window.addEventListener("pageshow", alVolver);
+    return () => window.removeEventListener("pageshow", alVolver);
+  }, [cliente, olvidarSesion]);
 
   const salir = useCallback(async () => {
     try {

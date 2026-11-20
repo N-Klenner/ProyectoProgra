@@ -18,6 +18,7 @@ import { RielEtapas, esReabrible } from "../espacio/RielEtapas";
 import { codigoEnPantalla, preguntasDelChat } from "../espacio/fila";
 import { idTarjeta, sinPrefijoDeRespuesta } from "../espacio/TarjetaPregunta";
 import { VistaArtefacto } from "../espacio/VistaArtefacto";
+import { estadoAprobacion } from "../espacio/aprobacion";
 import { NOMBRE_ESTADO, NOMBRE_ROL } from "../lib/textos";
 
 const CON_PROPUESTA: TipoEtapa[] = ["datos", "api", "frontend", "arquitectura"];
@@ -59,6 +60,7 @@ export function EspacioProyecto() {
   const [pestana, setPestana] = useState<Pestana>("preguntas");
   const [editando, setEditando] = useState(false);
   const [porReabrir, setPorReabrir] = useState<EtapaResumen | null>(null);
+  const [confirmarForzar, setConfirmarForzar] = useState(false);
   const [eleccion, setEleccion] = useState<Eleccion | null>(null);
   const [pedidoDeFoco, setPedidoDeFoco] = useState(0);
 
@@ -166,6 +168,7 @@ export function EspacioProyecto() {
   const aprobar = useMutation({
     mutationFn: () => api.aprobar(id, tipo!),
     onSuccess: (nuevo) => {
+      setConfirmarForzar(false);
       cliente.setQueryData(["resumen", id], nuevo);
       setSeleccion(null);
       refrescar();
@@ -179,7 +182,13 @@ export function EspacioProyecto() {
       );
     },
     onError: (error) => {
-      if (error instanceof ErrorApi && error.codigo === "ETAPA_NO_APROBABLE") {
+      setConfirmarForzar(false);
+      if (error instanceof ErrorApi && error.codigo === "APROBAR_SOLO_OWNER") {
+        // T92: con pendientes solo aprueba el owner (la API es la que decide).
+        setPestana("aprobar");
+        avisar(error.message, "error");
+        cliente.invalidateQueries({ queryKey: ["etapa", id] });
+      } else if (error instanceof ErrorApi && error.codigo === "ETAPA_NO_APROBABLE") {
         // La lista completa ya se ve en la pestaña: el aviso solo dirige hacia ella.
         setPestana("aprobar");
         avisar("La etapa todavía no se puede aprobar: quedan preguntas bloqueantes. Revisa «Para aprobar».", "error");
@@ -292,6 +301,8 @@ export function EspacioProyecto() {
   const esActual = tipo === resumen.data.etapa_actual;
   const ocupadoPorOtro = Boolean(resumen.data.ocupado) && !trabajando;
   const resumenEtapa = resumen.data.etapas.find((e) => e.tipo === tipo)!;
+  // T92: solo el owner fuerza la aprobación; el editor aprueba cuando la etapa está lista.
+  const aprobacion = detalle ? estadoAprobacion(rol, detalle) : null;
 
   let motivoNoEscribir: string | null = null;
   if (!puedeEditar) motivoNoEscribir = "Tienes rol de lector: puedes leer la conversación, pero no escribir.";
@@ -373,8 +384,14 @@ export function EspacioProyecto() {
                 Pedir una propuesta completa
               </button>
             )}
-            {puedeEditar && esActual && tipo !== "revision" && (
-              <button type="button" className="boton boton-chico" onClick={() => aprobar.mutate()} disabled={ocupadoIA || aprobar.isPending}>
+            {aprobacion?.mostrar && esActual && tipo !== "revision" && (
+              <button
+                type="button"
+                className="boton boton-chico"
+                onClick={() => (aprobacion.forzar ? setConfirmarForzar(true) : aprobar.mutate())}
+                disabled={ocupadoIA || aprobar.isPending || !aprobacion.habilitado}
+                title={aprobacion.motivo ?? undefined}
+              >
                 Aprobar etapa
               </button>
             )}
@@ -450,6 +467,7 @@ export function EspacioProyecto() {
                 alVer={verEnChat}
                 alDescartar={(codigo) => cambiarPregunta.mutate({ codigo, cambio: { estado: "descartada" } })}
                 alCambiarBloqueante={(codigo, bloqueante) => cambiarPregunta.mutate({ codigo, cambio: { bloqueante } })}
+                esOwner={rol === "owner"}
                 alModificar={(pregunta, respuesta) => modificar.mutateAsync({ pregunta, respuesta }).then(() => true, esRespuestaDemorada)}
               />
             )}
@@ -476,9 +494,17 @@ export function EspacioProyecto() {
                   ) : !esActual ? (
                     <p className="secundario pequeno">Se revisa cuando esta sea la etapa actual.</p>
                   ) : detalle.faltantes_para_aprobar.length === 0 ? (
-                    <p className="listo">
-                      {detalle.pendientes.length === 0 ? "Lista para aprobar." : "Se puede aprobar. Lo de abajo puede quedar pendiente."}
-                    </p>
+                    aprobacion && aprobacion.sinResolver === 0 ? (
+                      <p className="listo">Lista para aprobar.</p>
+                    ) : rol === "owner" ? (
+                      <p className="listo">Como owner puedes aprobarla igual: lo de abajo quedará pendiente.</p>
+                    ) : (
+                      <p className="pequeno secundario" role="note">
+                        {rol === "viewer"
+                          ? "Tienes rol de lector: no puedes aprobar etapas."
+                          : "Todavía no está lista: resuelve los pendientes de abajo con Ideator. Solo el owner puede aprobarla con pendientes."}
+                      </p>
+                    )
                   ) : (
                     <>
                       <p className="pequeno secundario">Esto impide aprobar: son decisiones que solo tu equipo puede tomar.</p>
@@ -494,7 +520,10 @@ export function EspacioProyecto() {
                   <section style={{ display: "grid", gap: "0.5rem" }} aria-label="Pendientes de esta etapa">
                     <h3>Pendientes ({detalle.requisitos.filter((r) => !r.cumplido_a_mano).length})</h3>
                     <p className="pequeno secundario">
-                      No impiden aprobar la etapa, pero hay que resolverlos antes de generar los documentos. Muchos los
+                      {rol === "owner"
+                        ? "Solo tú, como owner, puedes aprobar la etapa con pendientes, y hay que resolverlos antes de generar los documentos."
+                        : "Mientras queden, solo el owner puede aprobar la etapa, y hay que resolverlos antes de generar los documentos."}{" "}
+                      Muchos los
                       corrige la IA sola en los próximos mensajes; también puedes pedírselo.{" "}
                       {rol === "owner"
                         ? "Si uno ya está cubierto, marca su casilla: deja de impedir la generación."
@@ -573,6 +602,15 @@ export function EspacioProyecto() {
         />
       )}
 
+      <Confirmar
+        titulo="Aprobar con pendientes"
+        texto={`La etapa tiene ${aprobacion?.sinResolver ?? 0} ${aprobacion?.sinResolver === 1 ? "pendiente" : "pendientes"} sin resolver. Como owner puedes aprobarla igual; quedará registrado en el historial y habrá que resolverlos antes de generar los documentos.`}
+        accion="Aprobar igual"
+        abierto={confirmarForzar}
+        alCerrar={() => setConfirmarForzar(false)}
+        alConfirmar={() => aprobar.mutate()}
+        ocupado={aprobar.isPending}
+      />
       <Confirmar
         titulo={`Reabrir ${porReabrir?.nombre.toLowerCase() ?? ""}`}
         texto="Podrás cambiarla de nuevo. Las etapas siguientes que ya se trabajaron quedarán por revisar y habrá que aprobarlas otra vez."

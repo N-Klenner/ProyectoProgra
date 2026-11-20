@@ -106,7 +106,7 @@ Las rutas de proyecto responden en este orden: **401** si no hay sesión, **404*
 | Código HTTP | `codigo` |
 | --- | --- |
 | 401 | `NO_AUTENTICADO`, `SESION_INVALIDA`, `CREDENCIALES_INVALIDAS` |
-| 403 | `SIN_ACCESO`, `ROL_INSUFICIENTE`, `INVITACION_AJENA` |
+| 403 | `SIN_ACCESO`, `ROL_INSUFICIENTE`, `INVITACION_AJENA`, `APROBAR_SOLO_OWNER` |
 | 404 | `PROYECTO_NO_ENCONTRADO`, `MIEMBRO_NO_ENCONTRADO`, `INVITACION_NO_ENCONTRADA`, `ETAPA_NO_ENCONTRADA`, `PREGUNTA_NO_ENCONTRADA`, `EXPORTACION_NO_ENCONTRADA`, `ARCHIVO_NO_ENCONTRADO`, `RUTA_NO_ENCONTRADA` |
 | 409 | `EMAIL_EN_USO`, `VERSION_DESACTUALIZADA`, `SIN_OWNER`, `YA_ES_MIEMBRO`, `INVITACION_PENDIENTE`, `INVITACION_NO_PENDIENTE`, `INVITACION_EXPIRADA`, `PROYECTO_OCUPADO`, `ETAPA_NO_ACTUAL`, `ETAPA_NO_EDITABLE`, `ETAPA_NO_APROBABLE`, `ETAPA_NO_REABRIBLE`, `PROPUESTA_NO_DISPONIBLE`, `PREGUNTA_NO_ABIERTA`, `PREGUNTA_DE_OTRA_ETAPA`, `PREPARACION_NO_DISPONIBLE`, `NO_LISTO_PARA_GENERAR` |
 | 422 | `DATOS_INVALIDOS` (con la lista de campos en `detalles`), `ARTEFACTO_INVALIDO` |
@@ -126,12 +126,12 @@ Cada proyecto avanza por seis etapas: `producto`, `datos`, `api`, `frontend`, `a
 | POST | `/etapas/{tipo}/mensajes` | Enviar un mensaje a Ideator (`{"contenido": "..."}`) | editor |
 | POST | `/etapas/{tipo}/proponer` | La IA propone el artefacto completo (Datos, API, Frontend, Arquitectura) | editor |
 | PUT | `/etapas/{tipo}/artefacto` | Edición manual: `{"artefacto": {...}, "version": n}`; 409 si la versión cambió, 422 si no cumple el esquema | editor |
-| POST | `/etapas/{tipo}/aprobar` | Aprobar; 409 `ETAPA_NO_APROBABLE` solo si quedan bloqueantes o etapas anteriores sin aprobar. Los pendientes no impiden aprobar | editor |
+| POST | `/etapas/{tipo}/aprobar` | Aprobar; 409 `ETAPA_NO_APROBABLE` si quedan bloqueantes o etapas anteriores sin aprobar (para todos). T92: con pendientes sin marcar solo aprueba el owner (aprobación forzada, auditoría `etapa_aprobada_forzada`); el editor recibe 403 `APROBAR_SOLO_OWNER` con la lista | editor (lista) / owner (forzar) |
 | PUT | `/etapas/{tipo}/requisitos` | Dar por cumplido (o no) un pendiente a mano: `{texto, cumplido, version}`. Lo marcado deja de impedir generar. 409 `VERSION_DESACTUALIZADA` si la etapa cambió, 422 `REQUISITO_NO_MARCABLE` si no es un pendiente (las bloqueantes nunca lo son). Queda en la auditoría | owner |
 | POST | `/etapas/{tipo}/reabrir` | Reabrir; las etapas siguientes quedan desactualizadas | editor |
 | GET | `/preguntas` | Preguntas (`estado=abierta\|respondida\|descartada`, `etapa`) | viewer |
 | POST | `/preguntas/{codigo}/responder` | Responder la pregunta en pantalla (`P-003`); la IA registra la decisión. Otra abierta: 409 `PREGUNTA_EN_ESPERA` (T74) | editor |
-| PATCH | `/preguntas/{codigo}` | `{"estado": "descartada"}` o `{"bloqueante": false}` | editor |
+| PATCH | `/preguntas/{codigo}` | `{"estado": "descartada"}` o `{"bloqueante": true/false}`. T92: quitar «bloqueante» o descartar una bloqueante abierta es solo del owner (403 `APROBAR_SOLO_OWNER`) | editor |
 | POST | `/preparacion` | Auditoría final: busca lo que la IA implementadora tendría que inventar | editor |
 | POST | `/exportaciones` | Generar los dos .md (201); 409 `NO_LISTO_PARA_GENERAR` con los pendientes | editor |
 | GET | `/exportaciones` | Documentos generados | viewer |
@@ -185,6 +185,7 @@ Cada proyecto avanza por seis etapas: `producto`, `datos`, `api`, `frontend`, `a
     - Se validan `state` (contra ataques CSRF), `nonce` y PKCE.
     - El `id_token` se valida con las claves públicas de Google: firma, audiencia, emisor y expiración.
     - Solo se aceptan emails verificados por Google.
+    - **Sin sesiones a medias (T93):** empezar el login con Google (`/auth/google/login`) cierra la sesión anterior de ese navegador, y solo el callback exitoso (state, código, `id_token` y email verificado) abre una nueva. Si la persona vuelve atrás desde Google sin elegir cuenta, cancela o vuelve con un `state` viejo, queda sin sesión. Las respuestas de `/auth/*` llevan `Cache-Control: no-store`, y el frontend vuelve a consultar `/auth/me` cuando el navegador restaura una página desde memoria; solo cuenta como sesión una cuenta con id y email.
     - **Cuentas vinculadas (T89):** si ya existe una cuenta con contraseña con ese email, Google se **vincula** a esa misma cuenta (no se crea otra ni se rechaza). Desde ahí la persona entra con Google o con su contraseña, indistintamente. Solo se vincula si Google marca el email como verificado, y nunca a una cuenta que ya tiene otra cuenta de Google (`error=sso_otra_cuenta_google`).
     - Al revés, quien creó la cuenta con Google le agrega una contraseña desde «Tu cuenta» (`POST /auth/password`). Registrarse con el email de una cuenta existente sigue respondiendo `EMAIL_EN_USO`, porque el registro no prueba que el email sea propio.
     - Riesgo aceptado: el registro con contraseña no verifica el email. Si alguien registrara primero el email de otra persona, al vincularse esa persona con Google, quien registró conserva la contraseña. La persona lo corrige entrando con Google y cambiando la contraseña desde «Tu cuenta» (con una sesión de Google no se pide la actual), lo que cierra las demás sesiones. Eliminarlo del todo requiere verificar el email al registrarse (fuera del alcance).

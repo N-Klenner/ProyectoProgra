@@ -10,7 +10,7 @@ import logging
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from ideator.config import Config as ConfigIA
 from ideator.config import cargar_config as cargar_config_ia
@@ -99,6 +99,16 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
         allow_headers=["*"],
     )
     registrar_manejadores(app)
+
+    @app.middleware("http")
+    async def sin_cache_en_autenticacion(request: Request, call_next):
+        """T93: nada de /auth se guarda en caché (navegador, Vercel ni Cloudflare). Así, al volver atrás
+        desde Google, el navegador vuelve a preguntar por la sesión en vez de reusar una respuesta vieja."""
+        respuesta = await call_next(request)
+        if "/auth/" in request.url.path:
+            respuesta.headers["Cache-Control"] = "no-store"
+            respuesta.headers["Pragma"] = "no-cache"
+        return respuesta
 
     for modulo in (salud, auth, sso, proyectos, miembros, invitaciones, auditoria, ideator, exportaciones):
         app.include_router(modulo.router)

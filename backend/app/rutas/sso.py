@@ -1,4 +1,15 @@
-"""Inicio de sesión con Google (SSO). El navegador llega aquí por redirección, no por fetch."""
+"""Inicio de sesión con Google (SSO). El navegador llega aquí por redirección, no por fetch.
+
+T93: nunca existe una sesión sin una cuenta con correo verificado por Google.
+- Empezar el login con Google cierra cualquier sesión anterior de este navegador: si la persona se
+  arrepiente y vuelve atrás sin elegir cuenta, queda sin sesión (no con la de antes ni con una a medias).
+- La única respuesta que pone la cookie de sesión es el callback, y solo después de validar `state`,
+  el código, el `id_token` (firma, audiencia, emisor, `nonce`) y que el correo esté verificado.
+- Cualquier salida con error (cancelar, volver con un `state` viejo, código repetido) borra la cookie
+  temporal y la de sesión.
+- La cookie temporal se usa una sola vez: el callback la borra siempre, así un callback viejo del
+  historial del navegador no sirve para entrar.
+"""
 
 import secrets
 from datetime import timedelta
@@ -12,7 +23,7 @@ from app.config import Config
 from app.db import obtener_sesion
 from app.dependencias import obtener_config
 from app.errores import ErrorApi
-from app.seguridad import crear_token, leer_token, poner_cookie_sesion
+from app.seguridad import borrar_cookie_sesion, crear_token, leer_token, poner_cookie_sesion
 from app.servicios import usuarios
 from app.sso_google import ErrorSSO, generar_pkce
 
@@ -41,6 +52,7 @@ def _proveedor(request: Request):
 def _volver_con_error(config: Config, codigo: str) -> RedirectResponse:
     respuesta = RedirectResponse(f"{config.frontend_url}/login?error={codigo}", status_code=302)
     respuesta.delete_cookie(COOKIE_OAUTH, path=ruta_cookie_oauth(config))
+    borrar_cookie_sesion(respuesta, config)  # T93: un intento fallido o cancelado no deja ninguna sesión
     return respuesta
 
 
@@ -65,6 +77,7 @@ def login_google(request: Request, config: Config = Depends(obtener_config)):
         samesite="lax",  # Lax permite que la cookie viaje en la redirección GET desde Google
         path=ruta_cookie_oauth(config),
     )
+    borrar_cookie_sesion(respuesta, config)  # T93: hasta que Google confirme la cuenta, no hay sesión
     return respuesta
 
 
@@ -87,7 +100,7 @@ def callback_google(
         datos = proveedor.intercambiar_codigo(code, guardado["verificador"], guardado["nonce"])
     except ErrorSSO:
         return _volver_con_error(config, "sso_fallido")
-    if not datos.email_verificado:
+    if not datos.email_verificado or not (datos.email or "").strip():
         return _volver_con_error(config, "sso_email_no_verificado")
 
     try:
@@ -96,6 +109,8 @@ def callback_google(
         if error_api.codigo == "IDENTIDAD_YA_VINCULADA":
             return _volver_con_error(config, "sso_otra_cuenta_google")
         raise
+    if not usuario.email:  # T93: defensa extra; una cuenta siempre tiene correo
+        return _volver_con_error(config, "sso_fallido")
     respuesta = RedirectResponse(config.frontend_url, status_code=302)
     respuesta.delete_cookie(COOKIE_OAUTH, path=ruta_cookie_oauth(config))
     poner_cookie_sesion(respuesta, usuario, config, metodo="google")

@@ -1,7 +1,9 @@
 """Proceso de definición: etapas, conversación con la IA, preguntas, aprobación y auditoría final.
 
 Lectura (GET): cualquier miembro (viewer). Cambios: editor u owner. Dar por cumplido a mano un
-pendiente de "Para aprobar": solo owner.
+pendiente de "Para aprobar": solo owner. Aprobar (T92): el editor solo cuando la etapa está lista (sin
+bloqueantes ni pendientes sin marcar); forzarla con pendientes, quitar «bloqueante» o descartar una
+bloqueante abierta: solo owner (403 APROBAR_SOLO_OWNER). Ver servicios/aprobacion.py.
 Las operaciones que cambian el proceso toman el bloqueo del proyecto (409 PROYECTO_OCUPADO si otro
 integrante tiene una en curso) y solo actúan sobre la etapa actual (409 ETAPA_NO_ACTUAL).
 
@@ -25,6 +27,7 @@ from ideator.esquemas.comunes import EstadoPregunta, Pregunta as PreguntaIA
 from ideator.esquemas.comunes import Etapa as EtapaIA
 from ideator.orquestador import Orquestador
 from ideator.orquestador.aplicar import describir_error_validacion
+from ideator.orquestador.compuertas import problemas_para_aprobar
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -50,7 +53,7 @@ from app.esquemas.ideator import (
 from app.modelos import Usuario
 from app.modelos_ideator import Mensaje
 from app.permisos import Acceso, Rol, requerir_rol
-from app.servicios import estado_ideator, requisitos, vistas_ideator
+from app.servicios import aprobacion, estado_ideator, requisitos, vistas_ideator
 from app.servicios.estado_ideator import ContextoIA
 
 router = APIRouter(prefix="/proyectos/{proyecto_id}", tags=["proceso de definición"])
@@ -361,6 +364,8 @@ def cambiar_pregunta(
     def operacion(orq: Orquestador):
         if orq.proyecto.pregunta(codigo) is None:
             raise ErrorApi(404, "PREGUNTA_NO_ENCONTRADA", f"No existe la pregunta {codigo}.")
+        # T92: quitarle lo de bloqueante o descartarla abierta es forzar el avance: solo el owner.
+        aprobacion.exigir_que_pueda_cambiar_pregunta(acceso.rol, orq.proyecto, codigo, datos.bloqueante, datos.estado)
         if datos.bloqueante is not None:
             orq.marcar_bloqueante(codigo, datos.bloqueante)
         if datos.estado == "descartada":
@@ -371,7 +376,7 @@ def cambiar_pregunta(
     return next(p for p in vistas_ideator.listar_preguntas(db, acceso.proyecto.id) if p.codigo == codigo_real)
 
 
-@router.post("/etapas/{tipo}/aprobar", response_model=ResumenIdeator, summary="Aprobar la etapa actual (409 con lo que falta)")
+@router.post("/etapas/{tipo}/aprobar", response_model=ResumenIdeator, summary="Aprobar la etapa actual (409 con lo que falta; con pendientes, solo el owner: 403 APROBAR_SOLO_OWNER)")
 def aprobar(
     tipo: str,
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
@@ -379,12 +384,22 @@ def aprobar(
     contexto: ContextoIA = Depends(contexto_ia),
 ):
     etapa = vistas_ideator.etapa_desde_ruta(tipo)
+    marcados = requisitos.marcados_por_etapa(db, acceso.proyecto.id).get(etapa.value, set())
 
     def operacion(orq: Orquestador):
         _exigir_actual(orq, etapa)
+        # Primero lo que impide a todos (bloqueantes, etapas anteriores); después, T92: con pendientes
+        # sin marcar solo aprueba el owner, y queda registrado como aprobación forzada.
+        problemas = [] if etapa == EtapaIA.REVISION else problemas_para_aprobar(orq.proyecto, etapa)
+        if problemas:
+            raise ErrorApi(409, "ETAPA_NO_APROBABLE", "La etapa todavía no se puede aprobar.", problemas)
+        faltan = [] if etapa == EtapaIA.REVISION else aprobacion.pendientes_sin_marcar(orq.proyecto, etapa, marcados)
+        forzada = aprobacion.exigir_que_pueda_aprobar(acceso.rol, faltan)
         problemas = orq.aprobar()
         if problemas:
             raise ErrorApi(409, "ETAPA_NO_APROBABLE", "La etapa todavía no se puede aprobar.", problemas)
+        if forzada:
+            orq.proyecto.registrar("etapa_aprobada_forzada", "; ".join(faltan), etapa)
 
     estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
     return _resumen(db, acceso, contexto)

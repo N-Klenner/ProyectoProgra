@@ -28,6 +28,8 @@ interface Props {
   /** La única abierta que se muestra (T75); las demás abiertas esperan su turno y no se listan.
    *  Sin este dato se listan todas, como antes. */
   enPantalla?: string | null;
+  /** T92: quitarle lo de bloqueante o descartar una bloqueante abierta es forzar el avance: solo el owner. */
+  esOwner?: boolean;
 }
 
 function peso(p: Pregunta): number {
@@ -100,6 +102,7 @@ export function IndicePreguntas({
   alCambiarBloqueante,
   alModificar,
   enPantalla,
+  esOwner = true,
 }: Props) {
   const [editando, setEditando] = useState<string | null>(null);
   // Una sola pregunta a la vez (T75): de las abiertas se ve la que está en pantalla; las demás esperan su turno.
@@ -167,12 +170,12 @@ export function IndicePreguntas({
                       Responder
                     </button>
                   )}
-                  {abierta && (
+                  {abierta && (esOwner || !p.bloqueante) && (
                     <button type="button" className="boton boton-texto boton-chico" disabled={ocupado} onClick={() => alCambiarBloqueante(p.codigo, !p.bloqueante)}>
                       {p.bloqueante ? "No bloquea" : "Marcar como bloqueante"}
                     </button>
                   )}
-                  {abierta && (
+                  {abierta && (esOwner || !p.bloqueante) && (
                     <button type="button" className="boton boton-texto boton-chico" disabled={ocupado} onClick={() => alDescartar(p.codigo)}>
                       Descartar
                     </button>
@@ -183,6 +186,9 @@ export function IndicePreguntas({
                     </button>
                   )}
                 </div>
+              )}
+              {puedeEditar && !esOwner && abierta && p.bloqueante && editando !== p.codigo && (
+                <p className="pequeno secundario">Solo el owner puede quitarle lo bloqueante o descartarla.</p>
               )}
               {puedeEditar && !respondible && p.estado !== "descartada" && (
                 <p className="pequeno secundario">
