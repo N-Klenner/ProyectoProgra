@@ -281,6 +281,11 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
     if etapa == Etapa.FRONTEND:
         frontend = proyecto.artefacto(Etapa.FRONTEND)
         return _frontend(frontend, proyecto.artefacto(Etapa.API)) + _roles_frontend(frontend, proyecto.artefacto(Etapa.PRODUCTO))
+    if etapa == Etapa.PRUEBAS:
+        # T94: origen verificado de cada prueba, IDs repetidos, datos de ejemplo y sobreajuste.
+        from ideator.orquestador.origen import problemas_pruebas
+
+        return [Problema(severidad, Etapa.PRUEBAS, texto) for severidad, texto in problemas_pruebas(proyecto)]
     if etapa == Etapa.ARQUITECTURA:
         return _arquitectura(proyecto.artefacto(Etapa.ARQUITECTURA))
     return []

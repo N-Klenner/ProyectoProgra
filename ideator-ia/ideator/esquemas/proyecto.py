@@ -1,4 +1,4 @@
-"""Estado completo de un proyecto de Ideator."""
+"""Estado completo de un proyecto de ThinkIT."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import unicodedata
 import uuid
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from ideator.esquemas.artefactos import ARTEFACTOS
 from ideator.esquemas.comunes import (
@@ -38,6 +38,43 @@ class EstadoEtapaProyecto(Base):
     versiones_aprobadas: list[VersionArtefacto] = Field(default_factory=list)
 
 
+def agregar_etapa_pruebas(datos: dict) -> dict:
+    """Completa un proyecto guardado antes de T94, que tenía seis etapas, con la etapa Pruebas.
+
+    Si el proyecto todavía no aprueba Frontend, Pruebas queda bloqueada y se llega a ella normalmente. Si ya la
+    aprobó, Pruebas queda en curso y pasa a ser la etapa actual; Arquitectura y Revisión, si ya se habían
+    trabajado, quedan por revisar, igual que al reabrir una etapa (ver `Orquestador.reabrir`). La migración
+    0007 del backend hace lo mismo en la base de datos.
+    """
+    etapas = datos.get("etapas")
+    if not isinstance(etapas, dict) or not etapas or Etapa.PRUEBAS.value in {str(getattr(k, "value", k)) for k in etapas}:
+        return datos
+
+    def estado_de(nombre: str) -> str:
+        fila = etapas.get(nombre) or etapas.get(Etapa(nombre)) or {}
+        valor = fila.get("estado") if isinstance(fila, dict) else getattr(fila, "estado", None)
+        return str(getattr(valor, "value", valor) or EstadoEtapa.BLOQUEADA.value)
+
+    datos = {**datos, "etapas": dict(etapas)}
+    frontend_aprobada = estado_de("frontend") == EstadoEtapa.APROBADA.value
+    datos["etapas"][Etapa.PRUEBAS.value] = {
+        "estado": (EstadoEtapa.EN_CURSO if frontend_aprobada else EstadoEtapa.BLOQUEADA).value,
+        "artefacto": ARTEFACTOS[Etapa.PRUEBAS]().model_dump(mode="json"),
+    }
+    actual = str(getattr(datos.get("etapa_actual"), "value", datos.get("etapa_actual")) or "producto")
+    if frontend_aprobada and actual in ("arquitectura", "revision"):
+        for posterior in ("arquitectura", "revision"):
+            if estado_de(posterior) in (EstadoEtapa.APROBADA.value, EstadoEtapa.EN_CURSO.value):
+                clave = posterior if posterior in datos["etapas"] else Etapa(posterior)
+                fila = datos["etapas"][clave]
+                fila = dict(fila) if isinstance(fila, dict) else fila.model_dump()
+                fila["estado"] = EstadoEtapa.DESACTUALIZADA.value
+                datos["etapas"][clave] = fila
+        datos["etapa_actual"] = Etapa.PRUEBAS.value
+        datos["preparacion_en_version"] = None
+    return datos
+
+
 def slug(texto: str) -> str:
     base = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
     base = re.sub(r"[^a-zA-Z0-9]+", "-", base).strip("-").lower()
@@ -57,6 +94,11 @@ class Proyecto(Base):
     auditoria: list[EventoAuditoria] = Field(default_factory=list)
     version_global: int = 0
     preparacion_en_version: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _completar_etapas(cls, datos):
+        return agregar_etapa_pruebas(datos) if isinstance(datos, dict) else datos
 
     @classmethod
     def nuevo(cls, nombre: str, idea_inicial: str) -> "Proyecto":

@@ -64,7 +64,7 @@ def desde_proveedor_externo(db: Session, proveedor: str, subject: str, email: st
     if usuario is not None:
         if any(i.proveedor == proveedor for i in usuario.identidades):
             raise ErrorApi(
-                409, "IDENTIDAD_YA_VINCULADA", "Esa cuenta de Ideator ya está vinculada a otra cuenta de Google."
+                409, "IDENTIDAD_YA_VINCULADA", "Esa cuenta de ThinkIT ya está vinculada a otra cuenta de Google."
             )
     else:
         usuario = Usuario(email=normalizar_email(email), nombre=(nombre or email.split("@")[0])[:120])

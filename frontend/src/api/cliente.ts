@@ -51,7 +51,7 @@ export async function pedir<T>(ruta: string, opciones: Opciones = {}): Promise<T
       body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined,
     });
   } catch {
-    throw new ErrorApi(0, "SIN_CONEXION", `No se pudo conectar con el servidor de Ideator (${URL_API}). Revisa que el backend esté encendido.`);
+    throw new ErrorApi(0, "SIN_CONEXION", `No se pudo conectar con el servidor de ThinkIT (${URL_API}). Revisa que el backend esté encendido.`);
   }
   if (respuesta.status === 204) return undefined as T;
   const texto = await respuesta.text();
@@ -70,14 +70,14 @@ export async function pedir<T>(ruta: string, opciones: Opciones = {}): Promise<T
       throw new ErrorApi(
         respuesta.status,
         RESPUESTA_DEMORADA,
-        "La respuesta está tardando más de lo que permite la conexión pública, pero Ideator sigue trabajando. El resultado aparecerá solo cuando termine.",
+        "La respuesta está tardando más de lo que permite la conexión pública, pero ThinkIT sigue trabajando. El resultado aparecerá solo cuando termine.",
       );
     }
     if (!error?.codigo && ESTADOS_SIN_API.has(respuesta.status)) {
       throw new ErrorApi(
         respuesta.status,
         "SIN_CONEXION",
-        "No se pudo llegar a la API de Ideator. Revisa que Docker y el túnel estén encendidos y que Vercel tenga la URL actual del túnel.",
+        "No se pudo llegar a la API de ThinkIT. Revisa que Docker y el túnel estén encendidos y que Vercel tenga la URL actual del túnel.",
       );
     }
     throw new ErrorApi(

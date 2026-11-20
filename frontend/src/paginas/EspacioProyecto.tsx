@@ -21,7 +21,7 @@ import { VistaArtefacto } from "../espacio/VistaArtefacto";
 import { estadoAprobacion } from "../espacio/aprobacion";
 import { NOMBRE_ESTADO, NOMBRE_ROL } from "../lib/textos";
 
-const CON_PROPUESTA: TipoEtapa[] = ["datos", "api", "frontend", "arquitectura"];
+const CON_PROPUESTA: TipoEtapa[] = ["datos", "api", "frontend", "pruebas", "arquitectura"];
 type Pestana = "preguntas" | "artefacto" | "aprobar" | "revision";
 
 /** Lo que eligió el usuario en el cuadro de mensajes: responder una pregunta (código) o escribir un
@@ -105,7 +105,7 @@ export function EspacioProyecto() {
     refrescar();
   };
 
-  // Al crear el proyecto, Ideator inicia sola la conversación a partir de la idea (T53): una sola vez
+  // Al crear el proyecto, ThinkIT inicia sola la conversación a partir de la idea (T53): una sola vez
   // por proyecto en esta pestaña. Si falla, el usuario puede reintentar o escribir él mismo.
   const [errorInicio, setErrorInicio] = useState<string | null>(null);
   const iniciados = useRef(new Set<string>());
@@ -229,16 +229,16 @@ export function EspacioProyecto() {
     onError: alFallar,
   });
 
-  // Lo que Ideator está haciendo por un pedido de esta pestaña. T88: se suma generar los documentos y el
-  // texto se muestra en el indicador «Ideator está pensando…» junto con el tiempo transcurrido.
+  // Lo que ThinkIT está haciendo por un pedido de esta pestaña. T88: se suma generar los documentos y el
+  // texto se muestra en el indicador «ThinkIT está pensando…» junto con el tiempo transcurrido.
   const pedidos = [
-    [iniciar, "Ideator está leyendo tu idea y preparando la primera pregunta"],
-    [enviar, "Ideator está leyendo tu mensaje y pensando la respuesta"],
-    [proponer, "Ideator está preparando una propuesta completa"],
-    [responder, "Ideator está registrando tu respuesta y pensando la siguiente pregunta"],
-    [modificar, "Ideator está registrando el cambio de respuesta"],
-    [preparar, "Ideator está ejecutando la auditoría final del proyecto completo"],
-    [generar, "Ideator está generando los documentos"],
+    [iniciar, "ThinkIT está leyendo tu idea y preparando la primera pregunta"],
+    [enviar, "ThinkIT está leyendo tu mensaje y pensando la respuesta"],
+    [proponer, "ThinkIT está preparando una propuesta completa"],
+    [responder, "ThinkIT está registrando tu respuesta y pensando la siguiente pregunta"],
+    [modificar, "ThinkIT está registrando el cambio de respuesta"],
+    [preparar, "ThinkIT está ejecutando la auditoría final del proyecto completo"],
+    [generar, "ThinkIT está generando los documentos"],
   ] as const;
   const enCurso = pedidos.find(([m]) => m.isPending);
   const trabajando = enCurso ? enCurso[1] : null;
@@ -252,7 +252,7 @@ export function EspacioProyecto() {
     ? { texto: enCurso[1], desde: enCurso[0].submittedAt || Date.now() }
     : ocupado
       ? {
-          texto: ocupadoPorMi ? "Ideator sigue trabajando en tu último pedido" : `Ideator está trabajando en un pedido de ${ocupado.por}`,
+          texto: ocupadoPorMi ? "ThinkIT sigue trabajando en tu último pedido" : `ThinkIT está trabajando en un pedido de ${ocupado.por}`,
           desde: inicioDesdeApi(ocupado.desde),
         }
       : null;
@@ -309,8 +309,8 @@ export function EspacioProyecto() {
   else if (!esActual && resumenEtapa.estado === "aprobada") motivoNoEscribir = "Esta etapa está aprobada. Para cambiarla, reábrela desde el panel de etapas.";
   else if (!esActual && esReabrible(resumen.data, tipo)) motivoNoEscribir = "Esta etapa no es la actual. Para seguir trabajando en ella, reábrela desde el panel de etapas.";
   else if (!esActual) motivoNoEscribir = "Esta etapa se habilita cuando apruebes las anteriores.";
-  else if (ocupadoPorOtro && ocupadoPorMi) motivoNoEscribir = "Ideator está terminando tu último pedido. Podrás escribir cuando termine.";
-  else if (ocupadoPorOtro) motivoNoEscribir = `${resumen.data.ocupado!.por} está trabajando con Ideator. Podrás escribir cuando termine.`;
+  else if (ocupadoPorOtro && ocupadoPorMi) motivoNoEscribir = "ThinkIT está terminando tu último pedido. Podrás escribir cuando termine.";
+  else if (ocupadoPorOtro) motivoNoEscribir = `${resumen.data.ocupado!.por} está trabajando con ThinkIT. Podrás escribir cuando termine.`;
 
   // Las mismas preguntas se ven como tarjetas en el chat y en el índice del panel derecho (T70).
   const preguntasEtapa =
@@ -332,21 +332,21 @@ export function EspacioProyecto() {
     tarjeta?.focus({ preventScroll: true });
   };
 
-  // T88: cuando Ideator terminó y no dejó ninguna pregunta en pantalla, el chat dice qué sigue, para que
+  // T88: cuando ThinkIT terminó y no dejó ninguna pregunta en pantalla, el chat dice qué sigue, para que
   // no parezca que la página quedó pegada esperando algo.
   let siguientePaso: string | null = null;
   if (esActual && !motivoNoEscribir && !actividad && !enPantalla && detalle) {
     if (tipo === "revision") {
       siguientePaso = resumen.data.listo_para_generar
-        ? "Ideator no tiene más preguntas. Ya puedes generar los documentos desde el panel Documentos."
+        ? "ThinkIT no tiene más preguntas. Ya puedes generar los documentos desde el panel Documentos."
         : !resumen.data.preparacion_al_dia
-          ? "Ideator no tiene más preguntas por ahora. El siguiente paso es «Ejecutar auditoría final» en el panel Documentos: revisa el proyecto completo con tus últimas respuestas."
-          : "Ideator no tiene más preguntas. Revisa «Antes de generar» en el panel Documentos para ver qué falta.";
+          ? "ThinkIT no tiene más preguntas por ahora. El siguiente paso es «Ejecutar auditoría final» en el panel Documentos: revisa el proyecto completo con tus últimas respuestas."
+          : "ThinkIT no tiene más preguntas. Revisa «Antes de generar» en el panel Documentos para ver qué falta.";
     } else {
       siguientePaso =
         detalle.faltantes_para_aprobar.length === 0
-          ? `Ideator no tiene preguntas pendientes en esta etapa. Puedes seguir conversando${CON_PROPUESTA.includes(tipo) ? ", pedir una propuesta completa" : ""} o aprobar la etapa.`
-          : "Ideator no tiene una pregunta en pantalla. Revisa «Para aprobar» para ver qué falta antes de aprobar la etapa.";
+          ? `ThinkIT no tiene preguntas pendientes en esta etapa. Puedes seguir conversando${CON_PROPUESTA.includes(tipo) ? ", pedir una propuesta completa" : ""} o aprobar la etapa.`
+          : "ThinkIT no tiene una pregunta en pantalla. Revisa «Para aprobar» para ver qué falta antes de aprobar la etapa.";
     }
   }
 
@@ -457,8 +457,8 @@ export function EspacioProyecto() {
                 objetivo={objetivo}
                 vacio={
                   actividad && esActual
-                    ? "Ideator está pensando; si tiene una pregunta, aparecerá aquí y en el chat."
-                    : esActual ? "Sin preguntas por ahora. Ideator las hará en el chat y quedarán anotadas aquí." : "Esta etapa no tiene preguntas."}
+                    ? "ThinkIT está pensando; si tiene una pregunta, aparecerá aquí y en el chat."
+                    : esActual ? "Sin preguntas por ahora. ThinkIT las hará en el chat y quedarán anotadas aquí." : "Esta etapa no tiene preguntas."}
                 alElegir={(codigo) => {
                   elegirObjetivo(codigo);
                   verEnChat(codigo);
@@ -481,7 +481,13 @@ export function EspacioProyecto() {
                     </button>
                   </div>
                 )}
-                <VistaArtefacto tipo={tipo} artefacto={detalle.artefacto} catalogo={catalogo.data ?? []} />
+                <VistaArtefacto
+                  tipo={tipo}
+                  artefacto={detalle.artefacto}
+                  catalogo={catalogo.data ?? []}
+                  origenPruebas={detalle.origen_pruebas}
+                  cobertura={detalle.cobertura}
+                />
               </>
             )}
 
@@ -502,7 +508,7 @@ export function EspacioProyecto() {
                       <p className="pequeno secundario" role="note">
                         {rol === "viewer"
                           ? "Tienes rol de lector: no puedes aprobar etapas."
-                          : "Todavía no está lista: resuelve los pendientes de abajo con Ideator. Solo el owner puede aprobarla con pendientes."}
+                          : "Todavía no está lista: resuelve los pendientes de abajo con ThinkIT. Solo el owner puede aprobarla con pendientes."}
                       </p>
                     )
                   ) : (

@@ -1,4 +1,8 @@
-"""Generación y descarga de los dos documentos Markdown, y catálogo de arquitecturas base."""
+"""Generación y descarga de los documentos Markdown, y catálogo de arquitecturas base.
+
+Desde T96 son tres: especificacion-producto.md, arquitectura.md y pruebas.md. Una exportación anterior a
+la migración 0007 no tiene pruebas.md y se sigue descargando con los dos que tenía.
+"""
 
 from __future__ import annotations
 
@@ -32,19 +36,28 @@ router = APIRouter(tags=["documentos"])
 
 ESPECIFICACION = "especificacion-producto.md"
 ARQUITECTURA = "arquitectura.md"
-ARCHIVOS = (ESPECIFICACION, ARQUITECTURA)
+PRUEBAS = "pruebas.md"
+ARCHIVOS = (ESPECIFICACION, ARQUITECTURA, PRUEBAS)
+
+
+def _contenidos(exportacion: Exportacion) -> dict[str, str]:
+    """Los documentos de una exportación, en orden. Las anteriores a T96 no traen pruebas.md."""
+    contenidos = {ESPECIFICACION: exportacion.especificacion_md, ARQUITECTURA: exportacion.arquitectura_md}
+    if exportacion.pruebas_md is not None:
+        contenidos[PRUEBAS] = exportacion.pruebas_md
+    return contenidos
 
 
 def _salida(exportacion: Exportacion, generado_por: str | None) -> ExportacionSalida:
     return ExportacionSalida(
         id=exportacion.id, version_contenido=exportacion.version_contenido, generado_por=generado_por,
-        creado_en=exportacion.creado_en, archivos=list(ARCHIVOS),
+        creado_en=exportacion.creado_en, archivos=list(_contenidos(exportacion)),
     )
 
 
 @router.post(
     "/proyectos/{proyecto_id}/exportaciones", status_code=201, response_model=ExportacionSalida,
-    summary="Generar los dos .md (409 con la lista de pendientes si el proyecto no está listo)",
+    summary="Generar los tres .md (409 con la lista de pendientes si el proyecto no está listo)",
 )
 def generar(
     datos: ExportacionEntrada | None = None,
@@ -68,6 +81,7 @@ def generar(
             id=nueva_id, proyecto_id=acceso.proyecto.id, generado_por=acceso.usuario.id,
             version_contenido=ia.version_global,
             especificacion_md=documentos[ESPECIFICACION], arquitectura_md=documentos[ARQUITECTURA],
+            pruebas_md=documentos[PRUEBAS],
         )
         db.add(exportacion)  # se confirma junto con el resto de la operación
         ia.registrar("documentos_generados", f"Exportación {nueva_id} (versión {ia.version_global})", EtapaIA.REVISION)
@@ -104,16 +118,17 @@ def descargar_archivo(
     db: Session = Depends(obtener_sesion),
 ):
     exportacion = _exportacion(db, acceso, exportacion_id)
-    if nombre not in ARCHIVOS:
-        raise ErrorApi(404, "ARCHIVO_NO_ENCONTRADO", f"Archivos disponibles: {', '.join(ARCHIVOS)}.")
-    contenido = exportacion.especificacion_md if nombre == ESPECIFICACION else exportacion.arquitectura_md
+    contenidos = _contenidos(exportacion)
+    if nombre not in contenidos:
+        raise ErrorApi(404, "ARCHIVO_NO_ENCONTRADO", f"Archivos disponibles: {', '.join(contenidos)}.")
+    contenido = contenidos[nombre]
     return Response(
         contenido, media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
     )
 
 
-@router.get("/proyectos/{proyecto_id}/exportaciones/{exportacion_id}/zip", summary="Descargar los dos .md en un zip")
+@router.get("/proyectos/{proyecto_id}/exportaciones/{exportacion_id}/zip", summary="Descargar los .md en un zip")
 def descargar_zip(
     exportacion_id: str,
     acceso: Acceso = Depends(requerir_rol(Rol.VIEWER)),
@@ -122,9 +137,9 @@ def descargar_zip(
     exportacion = _exportacion(db, acceso, exportacion_id)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archivo:
-        archivo.writestr(ESPECIFICACION, exportacion.especificacion_md)
-        archivo.writestr(ARQUITECTURA, exportacion.arquitectura_md)
-    nombre = f"{slug(acceso.proyecto.nombre)}-ideator.zip"
+        for nombre_archivo, contenido in _contenidos(exportacion).items():
+            archivo.writestr(nombre_archivo, contenido)
+    nombre = f"{slug(acceso.proyecto.nombre)}-thinkit.zip"
     return Response(
         buffer.getvalue(), media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},

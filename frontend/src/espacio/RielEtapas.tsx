@@ -65,7 +65,7 @@ export function RielEtapas({ resumen, seleccionada, alSeleccionar, puedeEditar, 
         {resumen.ocupado && (
           <p className="ocupado" role="status">
             <span className="pulso" aria-hidden="true" />
-            {resumen.ocupado.por} está trabajando con Ideator
+            {resumen.ocupado.por} está trabajando con ThinkIT
           </p>
         )}
         {puedeEditar && reabrible && (

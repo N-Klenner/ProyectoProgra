@@ -1,4 +1,4 @@
-"""Puente entre las tablas de Ideator y el núcleo de IA (paquete `ideator`).
+"""Puente entre las tablas de ThinkIT y el núcleo de IA (paquete `ideator`).
 
 Cada operación que modifica el proceso sigue estos pasos:
 
@@ -15,14 +15,14 @@ Si algo falla en cualquier paso, no se guarda nada y el bloqueo se libera.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TypeVar
 
 from ideator.diferencias import resumen_etapa
 from ideator.esquemas.artefactos import ARTEFACTOS
-from ideator.esquemas.comunes import ORDEN_ETAPAS, EstadoEtapa
+from ideator.esquemas.comunes import ORDEN_ETAPAS, Agente, EstadoEtapa
 from ideator.esquemas.proyecto import Proyecto as ProyectoIA
 from ideator.orquestador import ErrorIdeator, Orquestador
 from ideator.proveedores import ErrorProveedor, ProveedorLLM
@@ -48,7 +48,8 @@ ESTADO_HTTP = {
 class ContextoIA:
     """Lo que necesita el orquestador del núcleo. Se arma una vez al crear la app."""
 
-    obtener_proveedor: Callable[[], ProveedorLLM]
+    # Un proveedor para los tres agentes o, desde T95, uno por agente ({Agente: ProveedorLLM}).
+    obtener_proveedor: Callable[[], ProveedorLLM | Mapping[Agente, ProveedorLLM]]
     max_reintentos: int = 2
     historial_turnos: int = 8
     bloqueo_segundos: int = 1900
@@ -60,7 +61,7 @@ class ContextoIA:
 
 
 def asegurar(db: Session, proyecto: Proyecto) -> EstadoIdeator:
-    """Crea el estado y las seis etapas la primera vez que se abre el proyecto."""
+    """Crea el estado y las siete etapas la primera vez que se abre el proyecto."""
     estado = db.get(EstadoIdeator, proyecto.id)
     if estado is not None:
         return estado
@@ -131,7 +132,8 @@ def cargar(db: Session, proyecto: Proyecto, estado: EstadoIdeator, max_mensajes:
             ],
             "supuestos": [{"id": s.codigo, "etapa": s.etapa, "texto": s.texto, "creado_en": s.creado_en} for s in supuestos],
             "mensajes": [
-                {"rol": m.rol, "etapa": m.etapa, "contenido": m.contenido, "creado_en": m.creado_en} for m in mensajes
+                {"rol": m.rol, "etapa": m.etapa, "contenido": m.contenido, "agente": m.agente, "creado_en": m.creado_en}
+                for m in mensajes
             ],
             "auditoria": [],
             "version_global": estado.version_contenido,
@@ -216,7 +218,7 @@ def guardar(
         db.add(Mensaje(
             proyecto_id=proyecto_id, etapa=mensaje.etapa.value, rol=mensaje.rol,
             autor_id=actor_id if mensaje.rol == "usuario" else None, contenido=mensaje.contenido,
-            creado_en=mensaje.creado_en,
+            agente=mensaje.agente.value if mensaje.agente else None, creado_en=mensaje.creado_en,
         ))
 
     # T82: qué cambió en cada artefacto. Se adjunta al último "artefacto_actualizado" de esa etapa en
@@ -275,7 +277,7 @@ def tomar_bloqueo(db: Session, proyecto_id: uuid.UUID, usuario_id: uuid.UUID, se
         nombre = quien.nombre if quien else "Otro integrante"
         raise ErrorApi(
             409, "PROYECTO_OCUPADO",
-            f"{nombre} está trabajando con Ideator en este proyecto. Intenta de nuevo en unos segundos.",
+            f"{nombre} está trabajando con ThinkIT en este proyecto. Intenta de nuevo en unos segundos.",
             {"ocupado_por": nombre, "desde": estado.ocupado_desde.isoformat() if estado.ocupado_desde else None},
         )
     db.commit()
@@ -327,7 +329,7 @@ def ejecutar(
         antes = ia.model_copy(deep=True)
         db.commit()  # cierra la transacción de lectura antes de llamar a la IA
         orquestador = Orquestador(
-            ia, contexto.obtener_proveedor(),
+            ia, contexto.obtener_proveedor(),  # T95: un proveedor por agente (ver main.crear_contexto_ia)
             max_reintentos=contexto.max_reintentos, historial_turnos=contexto.historial_turnos,
         )
         resultado = operacion(orquestador)

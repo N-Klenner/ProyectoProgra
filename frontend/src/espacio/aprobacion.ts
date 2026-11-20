@@ -40,6 +40,6 @@ export function estadoAprobacion(rol: Rol, detalle: EtapaDetalle): EstadoAprobac
     habilitado: false,
     forzar: false,
     sinResolver,
-    motivo: `Quedan ${sinResolver} ${sinResolver === 1 ? "pendiente" : "pendientes"}. Solo el owner puede aprobar la etapa así; resuélvelos con Ideator o pídele al owner que la apruebe.`,
+    motivo: `Quedan ${sinResolver} ${sinResolver === 1 ? "pendiente" : "pendientes"}. Solo el owner puede aprobar la etapa así; resuélvelos con ThinkIT o pídele al owner que la apruebe.`,
   };
 }

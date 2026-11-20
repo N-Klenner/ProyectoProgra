@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, EstadoPregunta, Etapa, Pregunta
 from ideator.esquemas.proyecto import Proyecto, Supuesto
 from ideator.esquemas.respuestas import RespuestaPreparacion
+from ideator.orquestador.agentes import AGENTE_AUDITORIA
 from ideator.orquestador.compuertas import CAMPOS_DOCUMENTOS, pendientes, valor_campo
 from ideator.orquestador.lenguaje import (
     MAX_PREGUNTAS_AUDITORIA,
@@ -31,6 +32,7 @@ CAMPOS_RECOMENDADOS: dict[Etapa, list[str]] = {
     Etapa.PRODUCTO: ["definiciones", "reglas_negocio", "seguridad", "restricciones", "riesgos"],
     Etapa.DATOS: ["relaciones"],
     Etapa.FRONTEND: ["formatos"],
+    Etapa.PRUEBAS: ["datos_prueba"],
     Etapa.ARQUITECTURA: [
         "componentes", "estructura_repositorio", "alternativas_descartadas", "despliegue_produccion", "riesgos_tecnicos",
     ],
@@ -203,7 +205,7 @@ def revisar_con_ia(orquestador: "Orquestador") -> ResultadoPreparacion:
 
     proyecto = orquestador.proyecto
     if proyecto.etapa_actual != Etapa.REVISION:
-        raise ErrorIdeator("La preparación se ejecuta en la Revisión final, después de aprobar las cinco etapas.", "PREPARACION_NO_DISPONIBLE")
+        raise ErrorIdeator("La preparación se ejecuta en la Revisión final, después de aprobar las seis etapas.", "PREPARACION_NO_DISPONIBLE")
 
     # Antes de buscar vacíos, se cierran las preguntas de una auditoría anterior cuyo dato ya se completó.
     cerradas = orquestador.cerrar_auditoria_cumplida()
@@ -216,6 +218,7 @@ def revisar_con_ia(orquestador: "Orquestador") -> ResultadoPreparacion:
         construir_mensajes_preparacion(proyecto),
         "respuesta_preparacion",
         lambda r: ([], None),
+        AGENTE_AUDITORIA,  # T95: la auditoría final es del Constructor
     )
 
     def clave(texto: str) -> str:

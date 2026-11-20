@@ -71,7 +71,7 @@ export function EditorArtefacto({ proyectoId, etapa, abierto, alCerrar, alGuarda
       </p>
       {conflicto && (
         <div className="aviso aviso-error" role="alert">
-          Otro integrante o Ideator cambiaron esta etapa mientras editabas. Tus cambios no se guardaron.{" "}
+          Otro integrante o ThinkIT cambiaron esta etapa mientras editabas. Tus cambios no se guardaron.{" "}
           <button type="button" className="boton boton-texto boton-chico" onClick={cargarActual}>
             Cargar la versión actual
           </button>

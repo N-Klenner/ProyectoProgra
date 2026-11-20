@@ -15,7 +15,7 @@ function conversacion(alEnviar: (c: string) => Promise<boolean>) {
     <Conversacion etapa={etapa} mensajes={[]} cargando={false} puedeEscribir motivoNoEscribir={null} trabajando={null}
       textoPendiente={null} ultimoTurno={null} alEnviar={alEnviar} />,
   );
-  return screen.getByLabelText("Mensaje para Ideator");
+  return screen.getByLabelText("Mensaje para ThinkIT");
 }
 
 describe("Conversacion", () => {

@@ -44,7 +44,7 @@ def exigir_que_pueda_aprobar(rol: Rol, faltan: list[str]) -> bool:
         raise ErrorApi(
             403, CODIGO_SOLO_OWNER,
             "La etapa todavía tiene pendientes. Solo el owner del proyecto puede aprobarla así; "
-            "resuélvelos con Ideator o pídele al owner que la apruebe.",
+            "resuélvelos con ThinkIT o pídele al owner que la apruebe.",
             faltan,
         )
     return True

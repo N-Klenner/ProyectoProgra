@@ -14,15 +14,19 @@ from ideator.orquestador import cola
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.consistencia import verificar_etapa
 from ideator.orquestador.orquestador import necesita_inicio
+from ideator.orquestador.origen import cobertura, resumen_origen
 from ideator.preparacion import auditoria_hecha, problemas_para_generar
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errores import ErrorApi
 from app.esquemas.ideator import (
+    CoberturaSalida,
+    CriterioCubierto,
     EtapaDetalle,
     EtapaResumen,
     Ocupado,
+    OrigenPrueba,
     PreguntaSalida,
     ProblemaSalida,
     RequisitoSalida,
@@ -153,4 +157,19 @@ def detalle(db: Session, ia: ProyectoIA, proyecto_id: uuid.UUID, etapa: EtapaIA)
         versiones_aprobadas=[
             VersionAprobada(version=v.version, aprobada_en=v.aprobada_en, aprobada_por=nombre) for v, nombre in versiones
         ],
+        **(_vista_pruebas(ia) if etapa == EtapaIA.PRUEBAS else {}),
     )
+
+
+def _vista_pruebas(ia: ProyectoIA) -> dict:
+    """Origen verificado y cobertura de la etapa Pruebas (T94), para la insignia y la matriz de la interfaz."""
+    return {
+        "origen_pruebas": {ident: OrigenPrueba(**datos) for ident, datos in resumen_origen(ia).items()},
+        "cobertura": [
+            CoberturaSalida(
+                id=c.id, tipo=c.tipo, titulo=c.titulo, pruebas=c.pruebas, con_borde=c.con_borde,
+                criterios=[CriterioCubierto(criterio=criterio, pruebas=ids) for criterio, ids in c.criterios],
+            )
+            for c in cobertura(ia)
+        ],
+    }

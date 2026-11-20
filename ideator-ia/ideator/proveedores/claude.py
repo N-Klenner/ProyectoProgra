@@ -6,7 +6,7 @@ Cómo se obtiene el JSON con esquema fijo (T76):
   Claude, en el prompt de sistema, que responda llamándola. Se usa `tool_choice` "auto": los modelos
   vigentes (Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.1/5.2) rechazan con un 400 el uso
   forzado (`{"type": "tool"}` o `{"type": "any"}`).
-- No se usa la salida estructurada (`output_config.format`) porque el esquema de Ideator tiene un
+- No se usa la salida estructurada (`output_config.format`) porque el esquema de ThinkIT tiene un
   campo libre (`Cambio.valor`, de tipo Any) que ese modo no admite, y supera sus límites de campos
   opcionales. El orquestador valida igual cada respuesta con Pydantic y reintenta si no sirve.
 - No se manda `temperature`: el SDK 2.x de Anthropic ya no lo acepta y la versión de la API que ese
@@ -80,7 +80,7 @@ class ProveedorClaude(ProveedorLLM):
         """Cuerpo de la solicitud a la API de Messages (separado para poder probarlo)."""
         herramienta = {
             "name": nombre_esquema,
-            "description": "Entrega la respuesta estructurada de Ideator. Llámala una vez con la respuesta completa.",
+            "description": "Entrega la respuesta estructurada de ThinkIT. Llámala una vez con la respuesta completa.",
             "input_schema": esquema,
         }
         parametros = {

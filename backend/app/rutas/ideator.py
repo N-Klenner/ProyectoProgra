@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.db import obtener_sesion
 from app.errores import ErrorApi
+from app.marca import MARCA
 from app.esquemas.ideator import (
     ArtefactoCambio,
     EtapaDetalle,
@@ -122,6 +123,7 @@ def _turno(db: Session, acceso: Acceso, contexto: ContextoIA, resultado) -> Turn
         supuestos_nuevos=[vistas_ideator.supuesto_desde_ia(s) for s in resultado.supuestos_nuevos],
         contradicciones=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.contradicciones],
         reintentos=resultado.reintentos,
+        agente=resultado.agente.value,
         resumen=_resumen(db, acceso, contexto),
     )
 
@@ -167,7 +169,9 @@ def mensajes(
     return [
         MensajeSalida(
             id=m.id, etapa=m.etapa, rol=m.rol, autor_id=m.autor_id,
-            autor_nombre=nombre if m.rol == "usuario" else "Ideator", contenido=m.contenido, creado_en=m.creado_en,
+            autor_nombre=nombre if m.rol == "usuario" else MARCA, contenido=m.contenido,
+            # T96: los mensajes anteriores a la migración 0007 no tienen agente: eran del Entrevistador.
+            agente=None if m.rol == "usuario" else (m.agente or "entrevistador"), creado_en=m.creado_en,
         )
         for m, nombre in filas
     ]
@@ -188,7 +192,7 @@ def preguntas(
 # --- Conversación con la IA ------------------------------------------------------------------
 
 
-@router.post("/etapas/{tipo}/mensajes", response_model=TurnoSalida, summary="Enviar un mensaje a Ideator en la etapa actual")
+@router.post("/etapas/{tipo}/mensajes", response_model=TurnoSalida, summary="Enviar un mensaje a ThinkIT en la etapa actual")
 def enviar_mensaje(
     tipo: str,
     datos: MensajeEntrada,

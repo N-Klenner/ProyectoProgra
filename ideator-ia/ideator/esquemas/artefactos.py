@@ -223,7 +223,70 @@ class ArtefactoFrontend(Base):
 
 
 # ---------------------------------------------------------------------------
-# Etapa 5: Arquitectura
+# Etapa 5: Pruebas (T94)
+# ---------------------------------------------------------------------------
+
+
+class CasoPrueba(Base):
+    id: str = Field(description="Identificador estable, ej. 'PR-01'.")
+    nombre: str = Field(description="Qué verifica, en una frase, ej. 'No lista sucursales sin stock'.")
+    tipo: Literal["unitaria", "funcional"] = Field(
+        default="unitaria",
+        description="'unitaria': una regla o cálculo aislado. 'funcional': un caso de uso completo desde la pantalla o la API.",
+    )
+    clase: Literal["normal", "borde", "error", "permiso"] = Field(
+        default="normal",
+        description=(
+            "'normal': el caso habitual. 'borde': el límite de una regla (justo en el umbral, vacío, máximo). "
+            "'error': datos inválidos o una dependencia que falla. 'permiso': alguien sin el rol necesario."
+        ),
+    )
+    origen: str = Field(
+        description=(
+            "ID de lo que justifica la prueba: 'RF-02' (requisito), 'RN-01' (regla), 'CB-03' (caso borde), "
+            "'DEF-01' (definición), 'EP-04' (endpoint), 'P-012' (respuesta del usuario) o 'usuario' (lo pidió el "
+            "equipo en este chat)."
+        )
+    )
+    cita: str = Field(
+        description=(
+            "Copia textual del criterio, regla, caso borde o respuesta de 'origen' que esta prueba verifica. "
+            "El sistema la compara con la especificación aprobada y descarta la prueba si no está ahí."
+        )
+    )
+    componente: str | None = Field(
+        default=None, description="Qué se prueba: un endpoint ('EP-03'), una pantalla ('PANT-02') o la regla/cálculo."
+    )
+    dado: str = Field(description="Situación inicial y datos de entrada concretos.")
+    cuando: str = Field(description="La acción que se ejecuta.")
+    entonces: str = Field(description="El resultado esperado, verificable (valor, código HTTP, mensaje, estado).")
+
+
+class ConjuntoDatos(Base):
+    nombre: str = Field(description="Nombre corto, ej. 'sucursales_de_ejemplo'.")
+    entidad: str = Field(description="Entidad del modelo de datos a la que pertenecen los registros.")
+    proposito: str = Field(default="", description="Para qué sirven: pruebas, una demo, un gráfico, la carga inicial.")
+    registros: str = Field(
+        description="Arreglo JSON de objetos cuyas claves son atributos de la entidad, ej. '[{\"id\": 1, \"nombre\": \"Centro\"}]'."
+    )
+
+
+class ArtefactoPruebas(Base):
+    enfoque: str | None = Field(
+        default=None, description="En 2 a 4 frases: qué se cubre con pruebas unitarias y qué con funcionales."
+    )
+    casos: list[CasoPrueba] = Field(
+        default_factory=list,
+        description="Pruebas derivadas de la especificación aprobada, cada una con su origen y la cita que verifica.",
+    )
+    datos_prueba: list[ConjuntoDatos] = Field(
+        default_factory=list,
+        description="Datos de ejemplo para las pruebas, la demo y los gráficos: registros concretos de las entidades.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Etapa 6: Arquitectura
 # ---------------------------------------------------------------------------
 
 
@@ -304,7 +367,13 @@ class ArtefactoArquitectura(Base):
     ambientes: list[Ambiente] = Field(default_factory=list)
     observabilidad: list[str] = Field(default_factory=list, description="Logs, métricas, trazas, health checks.")
     estructura_repositorio: str | None = None
-    pruebas: list[str] = Field(default_factory=list, description="Pruebas unitarias y funcionales esperadas.")
+    pruebas: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Cómo se automatizan las pruebas de la etapa Pruebas: herramienta por capa, carpeta, comando para correrlas "
+            "y en qué momento corren (por ejemplo, en la integración continua)."
+        ),
+    )
     despliegue_produccion: list[str] = Field(
         default_factory=list,
         description="Pasos para publicar en producción: dónde corre, cómo se obtiene HTTPS, cómo se actualiza y respalda.",
@@ -315,7 +384,7 @@ class ArtefactoArquitectura(Base):
 
 
 # ---------------------------------------------------------------------------
-# Etapa 6: Revisión final
+# Etapa 7: Revisión final
 # ---------------------------------------------------------------------------
 
 
@@ -336,6 +405,7 @@ ARTEFACTOS: dict[Etapa, type[Base]] = {
     Etapa.DATOS: ArtefactoDatos,
     Etapa.API: ArtefactoApi,
     Etapa.FRONTEND: ArtefactoFrontend,
+    Etapa.PRUEBAS: ArtefactoPruebas,
     Etapa.ARQUITECTURA: ArtefactoArquitectura,
     Etapa.REVISION: ArtefactoRevision,
 }

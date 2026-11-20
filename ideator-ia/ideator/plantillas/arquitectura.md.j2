@@ -1,6 +1,6 @@
 # Arquitectura: {{ nombre }}
 
-> Generado por Ideator · {{ fecha }}
+> Generado por ThinkIT · {{ fecha }}
 > Complementa `especificacion-producto.md`, que define qué construir. Este documento define cómo.
 
 ## 0. Cómo usar este documento
@@ -119,7 +119,9 @@ No se fijaron decisiones internas adicionales: sigue las convenciones del stack 
 - {{ o }}
 {% endfor %}
 
-## 11. Pruebas esperadas
+## 11. Automatización de las pruebas
+
+Las pruebas que hay que automatizar están en `pruebas.md` ({{ pruebas_verificadas | length }} casos, cada uno con su origen). Así se automatizan:
 
 {% for p in arq.pruebas %}
 - {{ p }}

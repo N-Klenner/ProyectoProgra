@@ -1,7 +1,9 @@
 // Tipos que reflejan las respuestas del backend (ver backend/app/esquemas).
 
 export type Rol = "owner" | "editor" | "viewer";
-export type TipoEtapa = "producto" | "datos" | "api" | "frontend" | "arquitectura" | "revision";
+export type TipoEtapa = "producto" | "datos" | "api" | "frontend" | "pruebas" | "arquitectura" | "revision";
+/** T95: los tres agentes de IA. */
+export type Agente = "entrevistador" | "constructor" | "pruebas";
 export type EstadoEtapa = "bloqueada" | "en_curso" | "desactualizada" | "aprobada";
 export type EstadoPregunta = "abierta" | "respondida" | "descartada";
 
@@ -160,6 +162,28 @@ export interface EtapaDetalle {
   /** Los mismos pendientes con la marca manual del owner (T50). */
   requisitos: RequisitoEtapa[];
   versiones_aprobadas: { version: number; aprobada_en: string; aprobada_por: string | null }[];
+  /** T96: solo en la etapa Pruebas. Origen verificado de cada prueba, por su ID. */
+  origen_pruebas?: Record<string, OrigenPrueba>;
+  /** T96: solo en la etapa Pruebas. Requisitos, reglas y casos borde con las pruebas que los verifican. */
+  cobertura?: CoberturaElemento[];
+}
+
+export interface OrigenPrueba {
+  verificado: boolean;
+  motivo: string | null;
+  tipo: string | null;
+  /** "usuario": lo decidió el equipo; "diseño": del diseño técnico aprobado. */
+  nivel: "usuario" | "diseño" | null;
+  titulo: string | null;
+}
+
+export interface CoberturaElemento {
+  id: string;
+  tipo: string;
+  titulo: string;
+  pruebas: string[];
+  con_borde: boolean;
+  criterios: { criterio: string; pruebas: string[] }[];
 }
 
 export interface Mensaje {
@@ -169,6 +193,8 @@ export interface Mensaje {
   autor_id: string | null;
   autor_nombre: string | null;
   contenido: string;
+  /** T96: qué agente respondió; null en los mensajes del usuario. */
+  agente?: Agente | null;
   creado_en: string;
 }
 
@@ -184,6 +210,8 @@ export interface Turno {
   supuestos_nuevos: Supuesto[];
   contradicciones: Pregunta[];
   reintentos: number;
+  /** T96: qué agente respondió. */
+  agente?: Agente;
   resumen: ResumenIdeator;
 }
 

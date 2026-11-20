@@ -1,7 +1,10 @@
-# Ideator · Núcleo de IA
+# ThinkIT · Núcleo de IA
 
-Paquete de Python con la "inteligencia" de Ideator: entrevista al usuario etapa por etapa y genera
-`especificacion-producto.md` y `arquitectura.md`, listos para que otra IA implemente el producto.
+Paquete de Python con la "inteligencia" de ThinkIT: entrevista al usuario etapa por etapa y genera
+`especificacion-producto.md`, `arquitectura.md` y `pruebas.md`, listos para que otra IA implemente el producto.
+
+Las etapas son siete: Producto → Datos → API → Frontend → **Pruebas** (T94) → Arquitectura → Revisión.
+El trabajo lo reparten **tres agentes** (T95): Entrevistador, Constructor y Gestor de pruebas.
 
 Se usa desde la terminal mientras no existe la app web. Después, el backend FastAPI importa este
 paquete tal cual (ver [Integración con el backend](#integración-con-el-backend)).
@@ -10,7 +13,7 @@ paquete tal cual (ver [Integración con el backend](#integración-con-el-backend
 
 | # | Módulo | Carpeta | Qué hace |
 | --- | --- | --- | --- |
-| 1 | Plantillas de los .md | `ideator/plantillas/`, `ideator/exportar.py` | Arma los dos documentos desde los artefactos aprobados. El DDL, los diagramas Mermaid, el docker-compose (con comando y health check de cada servicio, T78) y la matriz de trazabilidad se calculan en código, no los escribe la IA. |
+| 1 | Plantillas de los .md | `ideator/plantillas/`, `ideator/exportar.py` | Arma los tres documentos desde los artefactos aprobados. El DDL, los diagramas Mermaid, el docker-compose (con comando y health check de cada servicio, T78) y la matriz de trazabilidad se calculan en código, no los escribe la IA. |
 | 2 | Esquemas | `ideator/esquemas/` | Modelos Pydantic del artefacto de cada etapa, de las preguntas y de las respuestas de la IA. |
 | 3 | Prompts | `ideator/prompts/` | Reglas comunes, prompt de cada etapa y armado del contexto. Los textos están en `textos.py` para ajustarlos sin tocar la lógica. |
 | 4 | Orquestador | `ideator/orquestador/` | Ciclo de cada turno, validación con reintentos, compuertas de aprobación, reapertura en cascada y chequeos de consistencia. |
@@ -62,7 +65,7 @@ El proyecto se guarda en `proyectos/` después de cada acción.
 | `/responder P-003 texto` | Responder una pregunta concreta |
 | `/preguntas` | Preguntas abiertas |
 | `/artefacto [etapa]` | Lo registrado en una etapa, en JSON |
-| `/estado` | Estado de las seis etapas, con errores y advertencias de consistencia |
+| `/estado` | Estado de las siete etapas, con errores y advertencias de consistencia |
 | `/proponer` | La IA propone el artefacto completo (Datos, API, Frontend, Arquitectura) |
 | `/aprobar` | Aprueba la etapa si no quedan bloqueantes; lo que falte queda como pendiente |
 | `/reabrir <etapa>` | Reabre una etapa; las posteriores quedan desactualizadas |
@@ -74,7 +77,7 @@ El proyecto se guarda en `proyectos/` después de cada acción.
 ### Flujo típico
 
 1. **Producto:** conversa hasta responder las preguntas bloqueantes y aprueba con `/aprobar` (los pendientes se pueden resolver después).
-2. **Datos, API, Frontend y Arquitectura:** usa `/proponer` para partir con una propuesta completa, corrígela conversando y aprueba.
+2. **Datos, API, Frontend, Pruebas y Arquitectura:** usa `/proponer` para partir con una propuesta completa, corrígela conversando y aprueba.
 3. **Revisión:** ejecuta `/preparar`, responde las preguntas que aparezcan y luego `/generar`.
 
 ## Cómo funciona un turno
@@ -102,10 +105,39 @@ El proyecto se guarda en `proyectos/` después de cada acción.
 
 **Para generar los documentos:**
 
-- Las cinco etapas están aprobadas.
+- Las seis etapas están aprobadas.
 - No quedan bloqueantes ni pendientes en ninguna etapa.
 - Los campos que necesitan las plantillas están completos.
 - La auditoría `/preparar` se ejecuta una vez (T87). Responder sus preguntas no la invalida; solo reabrir una etapa obliga a repetirla. `--forzar` omite solo este requisito.
+
+## Etapa Pruebas: pruebas con origen verificado (T94)
+
+Entre Frontend y Arquitectura, el Gestor de pruebas convierte lo aprobado en pruebas unitarias y funcionales (`ArtefactoPruebas`: `enfoque`, `casos`, `datos_prueba`). Cada caso trae `tipo` (unitaria o funcional), `clase` (normal, borde, error o permiso), `dado`/`cuando`/`entonces` y, sobre todo, **su origen**:
+
+- `origen`: el ID de lo que la justifica. Puede ser un requisito (RF-02), una regla (RN-01), un caso borde (CB-03, numerado por su orden en Producto), una definición (DEF-01), un endpoint (EP-04), una respuesta del equipo (P-012) o `usuario` (lo pidió el equipo en el chat).
+- `cita`: la copia textual del criterio, regla, caso borde o respuesta que verifica.
+
+`orquestador/origen.py` comprueba **en código, sin IA**, que el ID exista y que la cita esté en ese elemento, con la misma tolerancia que el respaldo de Producto (T65). Una prueba que la IA propone sin origen verificable se descarta antes de guardarse y se informa como «no registrado» (`casos.PR-03: la cita no aparece en RF-01`). Una editada a mano que no pasa queda como pendiente y no llega a `pruebas.md`. Los supuestos nunca certifican una prueba: los decidió la IA, no el equipo.
+
+**Sin sobreajuste.** La cobertura (`origen.cobertura`) exige, como pendientes de la etapa, pruebas para cada criterio de aceptación, regla y caso borde, y en cada requisito al menos una prueba de clase borde, error o permiso además de la normal. Así una implementación que solo cumple el ejemplo feliz no pasa. Dos pruebas del mismo origen con los mismos datos generan una advertencia.
+
+**Datos de prueba.** `datos_prueba` trae registros de ejemplo (JSON) de las entidades del modelo, para las pruebas, la demo y los gráficos. Se revisa que la entidad exista y que las columnas sean suyas.
+
+**Proyectos anteriores a T94.** `Proyecto` completa solo la etapa nueva (`agregar_etapa_pruebas`): si Frontend ya estaba aprobada, Pruebas queda en curso y es la etapa actual, y Arquitectura y Revisión quedan por revisar, como al reabrir.
+
+## Los tres agentes (T95)
+
+`orquestador/agentes.py` reparte el trabajo. Cada agente tiene su prompt (`prompts/textos.py`: `REGLAS_COMUNES`, `REGLAS_CONSTRUCTOR`, `REGLAS_PRUEBAS`), su contexto (`agentes.recortar_contexto`), lo que puede modificar (`agentes.puede_escribir`, exigido en código) y, si se configura, su modelo (`IDEATOR_MODELO_ENTREVISTADOR`, `IDEATOR_MODELO_CONSTRUCTOR`, `IDEATOR_MODELO_PRUEBAS`; vacío = el mismo para los tres).
+
+| Agente | Cuándo trabaja | Qué puede escribir |
+| --- | --- | --- |
+| Entrevistador | Mensaje libre y respuestas en todas las etapas menos Pruebas; el primer turno | La etapa actual (en Producto, solo con la cita del usuario); en la Revisión, cualquiera |
+| Constructor | «Proponer» en Datos, API, Frontend y Arquitectura; la auditoría final | La etapa técnica que propone y los supuestos |
+| Gestor de pruebas | Todo en la etapa Pruebas | Solo la etapa Pruebas, con origen verificado |
+
+**Cómo se comunican.** No se llaman entre ellos: cada mensaje entre agentes sería otra llamada al modelo. Se comunican por el estado del proyecto que el orquestador les entrega (patrón pizarra): lo aprobado, la fila de preguntas (cualquiera deja preguntas; el usuario ve una a la vez y su respuesta queda para todos), los pendientes y la cobertura, y los supuestos. Cada respuesta queda marcada con su agente (`Mensaje.agente`, `ResultadoTurno.agente`).
+
+**Costo.** Un turno sigue siendo una llamada a la IA, igual que con un solo agente. Lo que cambia es el tamaño de cada llamada: el Gestor recibe lo aprobado recortado (los requisitos ya van palabra por palabra en `fuentes_de_pruebas`) y las etapas posteriores reciben las pruebas resumidas. En un proyecto del tamaño del ejemplo (12 requisitos, 8 tablas, 8 endpoints, 30 pruebas), «Proponer» en Pruebas baja de unos 13 500 a unos 6 700 tokens de entrada y en Arquitectura de unos 15 800 a unos 11 900, lo que deja espacio para la respuesta con un contexto de 16 384.
 
 ## Cambiar a Claude
 
@@ -143,10 +175,10 @@ El orquestador no depende de la terminal. En el backend FastAPI:
 ```python
 from ideator.esquemas import Proyecto
 from ideator.orquestador import Orquestador
-from ideator.proveedores import crear_proveedor
+from ideator.proveedores import crear_equipo
 from ideator.config import cargar_config
 
-orquestador = Orquestador(proyecto, crear_proveedor(cargar_config()))
+orquestador = Orquestador(proyecto, crear_equipo(cargar_config()))  # un proveedor por agente (T95)
 orquestador.iniciar()                        # POST /proyectos/{id}/ideator/iniciar (primera pregunta)
 resultado = orquestador.turno(mensaje)      # POST /proyectos/{id}/etapas/{tipo}/mensajes
 orquestador.proponer()                       # POST .../proponer

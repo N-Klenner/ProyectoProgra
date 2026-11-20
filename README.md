@@ -1,11 +1,17 @@
-# Ideator
+# ThinkIT
 
 Aplicación web donde un equipo define un producto de software conversando con una IA, etapa por etapa:
-**Producto → Datos → API → Frontend → Arquitectura → Revisión**.
+**Producto → Datos → API → Frontend → Pruebas → Arquitectura → Revisión**.
 
-Ideator hace preguntas y marca las **bloqueantes** (solo las decisiones vitales), que se tienen que responder antes de aprobar la etapa. Lo demás que falte queda como pendiente y se exige antes de generar. También detecta contradicciones entre etapas. Al final genera dos documentos autocontenidos, `especificacion-producto.md` y `arquitectura.md`, para que otra IA implemente el sistema a partir de ellos.
+ThinkIT hace preguntas y marca las **bloqueantes** (solo las decisiones vitales), que se tienen que responder antes de aprobar la etapa. Lo demás que falte queda como pendiente y se exige antes de generar. También detecta contradicciones entre etapas. Al final genera tres documentos autocontenidos, `especificacion-producto.md`, `pruebas.md` y `arquitectura.md`, para que otra IA implemente el sistema a partir de ellos.
 
 Proyecto semestral de Programación Profesional (TICS 420, UAI).
+
+> **Nombre.** La aplicación se llamaba Ideator y desde T98–T101 se llama **ThinkIT**. El cambio es solo en lo que ve
+> el usuario: interfaz, mensajes de la API, prompts de los agentes y documentos generados. Los nombres internos se
+> mantienen a propósito: la carpeta `ideator-ia`, el paquete Python `ideator` (`python -m ideator`), las variables
+> `IDEATOR_*`, la base de datos `ideator`, la tabla `estado_ideator`, las rutas `/proyectos/{id}/ideator` y las cookies
+> `ideator_*`. Renombrarlos rompería el `.env`, la base local y los imports sin ningún cambio visible.
 
 ## Estructura
 
@@ -64,7 +70,7 @@ Después de cambiar `backend/.env`, reinicien la API con `docker compose up -d a
 Cada carpeta se puede correr por separado; los comandos completos están en su README.
 
 ```bash
-# Núcleo: CLI para conversar con Ideator en la terminal
+# Núcleo: CLI para conversar con ThinkIT en la terminal
 cd ideator-ia && pip install -e ".[dev]" && python -m ideator probar
 
 # Backend (necesita un PostgreSQL; puede ser el del compose: docker compose up db)

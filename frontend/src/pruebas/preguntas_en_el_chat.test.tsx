@@ -22,7 +22,7 @@ function pregunta(codigo: string, cambios: Partial<Pregunta> = {}): Pregunta {
 }
 
 const mensaje = (id: number, rol: Mensaje["rol"], contenido: string, creado_en: string): Mensaje => ({
-  id, etapa: "producto", rol, autor_id: rol === "usuario" ? "u-1" : null, autor_nombre: rol === "usuario" ? "Ana" : "Ideator", contenido, creado_en,
+  id, etapa: "producto", rol, autor_id: rol === "usuario" ? "u-1" : null, autor_nombre: rol === "usuario" ? "Ana" : "ThinkIT", contenido, creado_en,
 });
 
 const etapa = { tipo: "producto" } as EtapaDetalle;
@@ -58,7 +58,7 @@ describe("intercalar preguntas y mensajes", () => {
 describe("qué pregunta responde el cuadro de mensajes", () => {
   const respondibles = [pregunta("P-001"), pregunta("P-002")];
 
-  it("por defecto, la abierta más antigua: se responden en el orden en que Ideator las entregó", () => {
+  it("por defecto, la abierta más antigua: se responden en el orden en que ThinkIT las entregó", () => {
     expect(objetivoVigente(null, respondibles)).toBe("P-001");
     expect(objetivoVigente(null, [])).toBeNull();
   });
@@ -119,7 +119,7 @@ describe("Conversacion con preguntas", () => {
     expect(screen.getByText("Mensaje libre: no responde P-002.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Volver a responder P-002" }));
     expect(props.alCambiarObjetivo).toHaveBeenCalledWith("P-002");
-    await userEvent.type(screen.getByLabelText("Mensaje para Ideator"), "Otra idea{Enter}");
+    await userEvent.type(screen.getByLabelText("Mensaje para ThinkIT"), "Otra idea{Enter}");
     expect(props.alEnviar).toHaveBeenCalledWith("Otra idea");
     expect(props.alResponder).not.toHaveBeenCalled();
   });
@@ -182,7 +182,7 @@ describe("IndicePreguntas", () => {
     indice();
     const codigos = screen.getAllByRole("listitem").map((li) => within(li).getByTitle("Ver en el chat").textContent);
     expect(codigos).toEqual(["P-003", "P-002", "P-001", "P-004"]);
-    expect(screen.getByText(/1 respondida\. Ideator hace una pregunta a la vez/)).toBeInTheDocument();
+    expect(screen.getByText(/1 respondida\. ThinkIT hace una pregunta a la vez/)).toBeInTheDocument();
   });
 
   it("mantiene «No bloquea», «Descartar» y elegir qué pregunta responder", async () => {

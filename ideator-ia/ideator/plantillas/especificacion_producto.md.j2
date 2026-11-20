@@ -1,13 +1,14 @@
 # Especificación del producto: {{ nombre }}
 
-> Generado por Ideator · {{ fecha }}
+> Generado por ThinkIT · {{ fecha }}
 
 ## 0. Instrucciones para la IA implementadora
 
 - Este documento y `arquitectura.md` contienen toda la información necesaria. No dependen de ninguna conversación previa.
 - `arquitectura.md` fija tecnologías, estructura del repositorio y despliegue. Este documento fija **qué** construir.
+- `pruebas.md` trae las pruebas que la implementación debe pasar, cada una con el requisito, regla o caso borde de este documento que verifica. Son el criterio de terminado.
 - Implementa solo lo que está dentro del alcance (sección 5). No agregues nada de "Fuera de alcance".
-- Respeta los identificadores: U (usuarios), RF (requisitos funcionales), RN (reglas de negocio), EP (endpoints) y PANT (pantallas). Úsalos en comentarios, nombres de pruebas y mensajes de commit.
+- Respeta los identificadores: U (usuarios), RF (requisitos funcionales), RN (reglas de negocio), DEF (definiciones), CB (casos borde), EP (endpoints), PANT (pantallas) y PR (pruebas). Úsalos en comentarios, nombres de pruebas y mensajes de commit.
 - Las reglas de negocio y la autorización se aplican en el **backend**; la interfaz nunca es la única barrera.
 - Si encuentras un vacío, elige la opción más simple coherente con este documento y regístrala en la sección "Supuestos de implementación" del README.
 
@@ -75,7 +76,7 @@
 **Definiciones**
 
 {% for d in producto.definiciones %}
-- **{{ d.termino }}:** {{ d.definicion }}
+- **DEF-{{ "%02d" | format(loop.index) }} · {{ d.termino }}:** {{ d.definicion }}
 {% endfor %}
 
 **Reglas**
@@ -94,16 +95,16 @@ No se definieron reglas de negocio adicionales a los requisitos.
 ## 9. Casos borde
 
 {% if producto.casos_borde | selectattr("donde") | list %}
-| Situación | Comportamiento esperado | Dónde |
-| --- | --- | --- |
+| ID | Situación | Comportamiento esperado | Dónde |
+| --- | --- | --- | --- |
 {% for c in producto.casos_borde %}
-| {{ c.situacion | celda }} | {{ c.comportamiento | celda }} | {{ c.donde | celda }} |
+| CB-{{ "%02d" | format(loop.index) }} | {{ c.situacion | celda }} | {{ c.comportamiento | celda }} | {{ c.donde | celda }} |
 {% endfor %}
 {% else %}
-| Situación | Comportamiento esperado |
-| --- | --- |
+| ID | Situación | Comportamiento esperado |
+| --- | --- | --- |
 {% for c in producto.casos_borde %}
-| {{ c.situacion | celda }} | {{ c.comportamiento | celda }} |
+| CB-{{ "%02d" | format(loop.index) }} | {{ c.situacion | celda }} | {{ c.comportamiento | celda }} |
 {% endfor %}
 {% endif %}
 
@@ -297,10 +298,10 @@ Boceto (armado con los componentes y acciones de la pantalla):
 
 ## 14. Matriz de trazabilidad
 
-| RF | Endpoints | Pantallas | Entidades |
-| --- | --- | --- | --- |
+| RF | Endpoints | Pantallas | Entidades | Pruebas |
+| --- | --- | --- | --- | --- |
 {% for t in trazabilidad %}
-| {{ t.rf }} | {{ t.endpoints }} | {{ t.pantallas }} | {{ t.entidades }} |
+| {{ t.rf }} | {{ t.endpoints }} | {{ t.pantallas }} | {{ t.entidades }} | {{ t.pruebas }} |
 {% endfor %}
 
 ## 15. Supuestos, decisiones y riesgos

@@ -1,4 +1,4 @@
-// T75: Ideator muestra una sola pregunta a la vez. Reproduce la prueba de Nico, donde P-005 (mapa) y P-006
+// T75: ThinkIT muestra una sola pregunta a la vez. Reproduce la prueba de Nico, donde P-005 (mapa) y P-006
 // (tiempo de viaje) aparecían juntas en pantalla, y P-004, una «contradicción» que no lo era.
 import { render, screen, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
@@ -22,7 +22,7 @@ function pregunta(codigo: string, cambios: Partial<Pregunta> = {}): Pregunta {
 }
 
 const mensaje = (id: number, rol: Mensaje["rol"], contenido: string, creado_en: string): Mensaje => ({
-  id, etapa: "producto", rol, autor_id: rol === "usuario" ? "u-1" : null, autor_nombre: rol === "usuario" ? "Nicolas" : "Ideator", contenido, creado_en,
+  id, etapa: "producto", rol, autor_id: rol === "usuario" ? "u-1" : null, autor_nombre: rol === "usuario" ? "Nicolas" : "ThinkIT", contenido, creado_en,
 });
 
 const MAPA = pregunta("P-005", {

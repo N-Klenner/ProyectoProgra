@@ -39,7 +39,7 @@ def historial(
 
 
 def _fila_etapa(db: Session, acceso: Acceso, tipo: str) -> Etapa | None:
-    """None si el proyecto todavía no tiene estado de Ideator (recién creado, sin turnos)."""
+    """None si el proyecto todavía no tiene estado de ThinkIT (recién creado, sin turnos)."""
     etapa = vistas_ideator.etapa_desde_ruta(tipo)
     return db.scalar(select(Etapa).where(Etapa.proyecto_id == acceso.proyecto.id, Etapa.tipo == etapa.value))
 

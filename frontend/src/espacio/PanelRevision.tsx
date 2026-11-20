@@ -22,7 +22,7 @@ interface Props {
   alIrAEtapa: (tipo: TipoEtapa) => void;
 }
 
-const DOCUMENTOS = ["especificacion-producto.md", "arquitectura.md"];
+const DOCUMENTOS = ["especificacion-producto.md", "pruebas.md", "arquitectura.md"];
 
 export function PanelRevision({ proyectoId, resumen, exportaciones, ultimaPreparacion, puedeEditar, enRevision, trabajando, alPreparar, alGenerar, generando, alIrAEtapa }: Props) {
   const [vista, setVista] = useState<{ ruta: string; nombre: string; previa?: boolean } | null>(null);

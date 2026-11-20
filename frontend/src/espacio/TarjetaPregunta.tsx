@@ -2,7 +2,7 @@ import type { Pregunta } from "../api/tipos";
 
 /** Tarjeta de una pregunta dentro del chat (T70).
  *
- *  Ideator entrega la pregunta en la conversación y espera la respuesta. No tiene cuadro propio: se
+ *  ThinkIT entrega la pregunta en la conversación y espera la respuesta. No tiene cuadro propio: se
  *  responde desde el cuadro de mensajes de abajo, que la toma como destino («Respondiendo a P-001»).
  *  Las opciones sugeridas se envían con un clic, y la orientación se copia al cuadro de abajo para
  *  editarla antes de enviar. Descartar, cambiar si bloquea y modificar la respuesta están en el

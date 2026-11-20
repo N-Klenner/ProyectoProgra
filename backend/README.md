@@ -1,4 +1,4 @@
-# Ideator · Backend
+# ThinkIT · Backend
 
 API REST en FastAPI + PostgreSQL con:
 
@@ -7,7 +7,7 @@ API REST en FastAPI + PostgreSQL con:
 - Proyectos privados con roles (`owner`, `editor`, `viewer`).
 - Invitaciones por email.
 - Control de concurrencia y registro de auditoría.
-- **El proceso de definición con IA** (parte 3): seis etapas, conversación, preguntas bloqueantes, aprobación, reapertura, auditoría final y generación de los dos documentos Markdown, usando el núcleo `ideator-ia/` del mismo repositorio.
+- **El proceso de definición con IA** (parte 3): siete etapas (desde T96, con Pruebas), tres agentes de IA, conversación, preguntas bloqueantes, aprobación, reapertura, auditoría final y generación de los tres documentos Markdown, usando el núcleo `ideator-ia/` del mismo repositorio.
 
 ## Levantar con Docker (recomendado)
 
@@ -115,16 +115,16 @@ Las rutas de proyecto responden en este orden: **401** si no hay sesión, **404*
 
 ## Proceso de definición con IA
 
-Cada proyecto avanza por seis etapas: `producto`, `datos`, `api`, `frontend`, `arquitectura` y `revision`. El estado se crea solo la primera vez que se abre el proyecto. Leer requiere el rol **viewer**; hacer cambios, **editor**.
+Cada proyecto avanza por siete etapas: `producto`, `datos`, `api`, `frontend`, `pruebas` (T96), `arquitectura` y `revision`. El estado se crea solo la primera vez que se abre el proyecto. La migración 0007 agrega la etapa Pruebas a los proyectos que ya existían: si ya habían aprobado Frontend, Pruebas queda en curso como etapa actual y Arquitectura y Revisión quedan por revisar. Leer requiere el rol **viewer**; hacer cambios, **editor**.
 
 | Método | Ruta (bajo `/proyectos/{id}`) | Qué hace | Rol |
 | --- | --- | --- | --- |
 | GET | `/ideator` | Resumen: etapa actual, estado de cada etapa, bloqueantes, si se puede generar, si alguien está ocupando el proyecto y si falta iniciar la conversación (`necesita_inicio`) | viewer |
 | POST | `/ideator/iniciar` | Primer turno automático de un proyecto recién creado: la IA lee la idea inicial, registra lo que ya está claro y hace la pregunta más importante. 409 `YA_INICIADO` si ya hay conversación; si la IA falla no se guarda nada y se puede reintentar | editor |
-| GET | `/etapas/{tipo}` | Artefacto, preguntas, supuestos, problemas de consistencia, lo que impide aprobar (`faltantes_para_aprobar`), los pendientes (`pendientes`, y en `requisitos` con la marca manual del owner) y versiones aprobadas | viewer |
-| GET | `/etapas/{tipo}/mensajes` | Conversación de la etapa (`limite`, `antes_de`) | viewer |
-| POST | `/etapas/{tipo}/mensajes` | Enviar un mensaje a Ideator (`{"contenido": "..."}`) | editor |
-| POST | `/etapas/{tipo}/proponer` | La IA propone el artefacto completo (Datos, API, Frontend, Arquitectura) | editor |
+| GET | `/etapas/{tipo}` | Artefacto, preguntas, supuestos, problemas de consistencia, lo que impide aprobar (`faltantes_para_aprobar`), los pendientes (`pendientes`, y en `requisitos` con la marca manual del owner) y versiones aprobadas. En `pruebas`, además, `origen_pruebas` (por cada prueba: si su origen está verificado, el tipo y el nivel de la fuente y el motivo si no) y `cobertura` (requisitos, reglas y casos borde con sus pruebas) | viewer |
+| GET | `/etapas/{tipo}/mensajes` | Conversación de la etapa (`limite`, `antes_de`). Cada respuesta trae `agente`: `entrevistador`, `constructor` o `pruebas` (T96) | viewer |
+| POST | `/etapas/{tipo}/mensajes` | Enviar un mensaje a ThinkIT (`{"contenido": "..."}`). Lo responde el Entrevistador, o el Gestor de pruebas en `pruebas`; el turno informa `agente` | editor |
+| POST | `/etapas/{tipo}/proponer` | La IA propone el artefacto completo (Datos, API, Frontend y Arquitectura, con el Constructor; Pruebas, con el Gestor de pruebas) | editor |
 | PUT | `/etapas/{tipo}/artefacto` | Edición manual: `{"artefacto": {...}, "version": n}`; 409 si la versión cambió, 422 si no cumple el esquema | editor |
 | POST | `/etapas/{tipo}/aprobar` | Aprobar; 409 `ETAPA_NO_APROBABLE` si quedan bloqueantes o etapas anteriores sin aprobar (para todos). T92: con pendientes sin marcar solo aprueba el owner (aprobación forzada, auditoría `etapa_aprobada_forzada`); el editor recibe 403 `APROBAR_SOLO_OWNER` con la lista | editor (lista) / owner (forzar) |
 | PUT | `/etapas/{tipo}/requisitos` | Dar por cumplido (o no) un pendiente a mano: `{texto, cumplido, version}`. Lo marcado deja de impedir generar. 409 `VERSION_DESACTUALIZADA` si la etapa cambió, 422 `REQUISITO_NO_MARCABLE` si no es un pendiente (las bloqueantes nunca lo son). Queda en la auditoría | owner |
@@ -133,10 +133,10 @@ Cada proyecto avanza por seis etapas: `producto`, `datos`, `api`, `frontend`, `a
 | POST | `/preguntas/{codigo}/responder` | Responder la pregunta en pantalla (`P-003`); la IA registra la decisión. Otra abierta: 409 `PREGUNTA_EN_ESPERA` (T74) | editor |
 | PATCH | `/preguntas/{codigo}` | `{"estado": "descartada"}` o `{"bloqueante": true/false}`. T92: quitar «bloqueante» o descartar una bloqueante abierta es solo del owner (403 `APROBAR_SOLO_OWNER`) | editor |
 | POST | `/preparacion` | Auditoría final: busca lo que la IA implementadora tendría que inventar | editor |
-| POST | `/exportaciones` | Generar los dos .md (201); 409 `NO_LISTO_PARA_GENERAR` con los pendientes | editor |
-| GET | `/exportaciones` | Documentos generados | viewer |
-| GET | `/exportaciones/{exp_id}/archivos/{nombre}` | Descargar `especificacion-producto.md` o `arquitectura.md` | viewer |
-| GET | `/exportaciones/{exp_id}/zip` | Descargar ambos en un zip | viewer |
+| POST | `/exportaciones` | Generar los tres .md (201); 409 `NO_LISTO_PARA_GENERAR` con los pendientes | editor |
+| GET | `/exportaciones` | Documentos generados (`archivos` dice cuáles trae cada exportación: las anteriores a T96 no tienen `pruebas.md`) | viewer |
+| GET | `/exportaciones/{exp_id}/archivos/{nombre}` | Descargar `especificacion-producto.md`, `arquitectura.md` o `pruebas.md` | viewer |
+| GET | `/exportaciones/{exp_id}/zip` | Descargar todos en un zip | viewer |
 | GET | `/vista-previa/{nombre}` | Cómo saldría el `.md` ahora, sin generar ni guardar nada (T80) | viewer |
 | GET | `/arquitecturas-base` (sin prefijo) | Catálogo de las cinco arquitecturas | Autenticado |
 
@@ -145,8 +145,10 @@ Cada proyecto avanza por seis etapas: `producto`, `datos`, `api`, `frontend`, `a
 1. Al entrar a un proyecto nuevo (`necesita_inicio: true`), `POST /ideator/iniciar`: la IA hace la primera pregunta a partir de la idea. Después, conversar con `POST /etapas/producto/mensajes`.
 2. Responder las preguntas, que traen opciones sugeridas.
 3. `POST /etapas/producto/aprobar`.
-4. En Datos, API, Frontend y Arquitectura: `POST /proponer`, corregir conversando o con `PUT /artefacto`, y aprobar.
+4. En Datos, API, Frontend, Pruebas y Arquitectura: `POST /proponer`, corregir conversando o con `PUT /artefacto`, y aprobar.
 5. En la Revisión: `POST /preparacion`, responder lo que aparezca, `POST /exportaciones` y descargar.
+
+**Pruebas con origen verificado y tres agentes (T94–T96).** En la etapa `pruebas` el núcleo descarta toda prueba cuyo origen (RF, RN, CB, DEF, EP, P o «usuario») no exista o cuya cita no esté en ese elemento; el turno la informa en `campos_descartados` («casos.PR-03: la cita no aparece en RF-01»). Las respuestas las escriben tres agentes con su propio prompt: Entrevistador (mensajes), Constructor («Proponer» en las etapas técnicas y la auditoría final) y Gestor de pruebas (etapa Pruebas). Cada uno puede usar su propio modelo con `IDEATOR_MODELO_ENTREVISTADOR`, `IDEATOR_MODELO_CONSTRUCTOR` e `IDEATOR_MODELO_PRUEBAS` (vacías = el mismo modelo para los tres). Ver el README de `ideator-ia`.
 
 **Una pregunta a la vez (T72–T74).** Las preguntas abiertas de la etapa actual (en la Revisión, de todas) forman una fila y solo se muestra la primera: `pregunta_en_pantalla` y `preguntas_en_espera` en `GET /ideator` y en el `resumen` de cada turno. El orden lo calcula el núcleo (contradicciones, bloqueantes, resto), así que no hay migración. Cada turno informa `preguntas_retiradas`: las que la IA sacó de la fila porque ya no aplican (quedan descartadas con «Ya no aplica: …»).
 

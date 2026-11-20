@@ -5,6 +5,8 @@ import { urlApi } from "../api/cliente";
 import { api } from "../api/endpoints";
 import { useSesion } from "../auth/sesion";
 import { textoError } from "../componentes/avisos";
+import { Marca } from "../componentes/Marca";
+import { MARCA } from "../lib/marca";
 import { ERRORES_SSO } from "../lib/textos";
 
 const ETAPAS = [
@@ -12,6 +14,7 @@ const ETAPAS = [
   "Modelo de datos",
   "Backend y API",
   "Pantallas y navegación",
+  "Pruebas: cada una con su origen",
   "Arquitectura y despliegue",
   "Revisión final y documentos",
 ];
@@ -50,14 +53,12 @@ export function Acceso() {
   return (
     <main className="acceso">
       <section className="acceso-relato" aria-labelledby="titulo-acceso">
-        <span className="marca">
-          <img src="/icono.svg" alt="" />
-          Ideator
-        </span>
-        <h1 id="titulo-acceso">De una idea a una especificación que otra IA puede construir.</h1>
+        <Marca />
+        <h1 id="titulo-acceso">Piénsalo. Nosotros lo hacemos real.</h1>
         <p>
-          Tu equipo responde las preguntas de Ideator etapa por etapa. Nada avanza mientras quede una decisión bloqueante
-          sin tomar, y al final descargan los dos documentos listos para implementar.
+          Tú pones la idea y {MARCA} te hace las preguntas correctas, etapa por etapa, hasta dejarla en tres documentos
+          (especificación, pruebas y arquitectura) que otra IA puede construir sin adivinar. Nada avanza mientras quede
+          una decisión bloqueante sin tomar.
         </p>
         <ol className="recorrido" aria-label="Etapas del proceso">
           {ETAPAS.map((etapa, indice) => (
@@ -123,7 +124,7 @@ export function Acceso() {
           )}
 
           <p className="pequeno secundario">
-            {modo === "entrar" ? "¿Primera vez en Ideator? " : "¿Ya tienes cuenta? "}
+            {modo === "entrar" ? `¿Primera vez en ${MARCA}? ` : "¿Ya tienes cuenta? "}
             <button
               type="button"
               className="boton boton-texto boton-chico"

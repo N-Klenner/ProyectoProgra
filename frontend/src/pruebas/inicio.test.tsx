@@ -5,7 +5,7 @@ import type { EtapaDetalle, Mensaje, ResumenIdeator, Turno } from "../api/tipos"
 import { EspacioProyecto } from "../paginas/EspacioProyecto";
 import { renderConApp, simularApi, USUARIO } from "./utilidades";
 
-// T53: al entrar a un proyecto recién creado, Ideator inicia sola la conversación.
+// T53: al entrar a un proyecto recién creado, ThinkIT inicia sola la conversación.
 
 const PROYECTO = {
   id: "p-1", nombre: "Farmacias", idea_inicial: "Comparar precios de farmacias", creado_por: "u-1", version: 1,
@@ -33,7 +33,7 @@ const ETAPA: EtapaDetalle = {
 
 const MENSAJES: Mensaje[] = [
   { id: 1, etapa: "producto", rol: "usuario", autor_id: "u-1", autor_nombre: "Ana", contenido: "Idea inicial: Comparar precios de farmacias", creado_en: "2026-11-16T12:00:00Z" },
-  { id: 2, etapa: "producto", rol: "asistente", autor_id: null, autor_nombre: "Ideator", contenido: "Hola. Entiendo que quieres comparar precios.", creado_en: "2026-11-16T12:00:05Z" },
+  { id: 2, etapa: "producto", rol: "asistente", autor_id: null, autor_nombre: "ThinkIT", contenido: "Hola. Entiendo que quieres comparar precios.", creado_en: "2026-11-16T12:00:05Z" },
 ];
 
 function turno(): Turno {
@@ -97,7 +97,7 @@ describe("inicio automático de la conversación", () => {
       },
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("LM Studio no responde");
-    expect(screen.getByLabelText("Mensaje para Ideator")).toBeEnabled(); // también puede escribir él mismo
+    expect(screen.getByLabelText("Mensaje para ThinkIT")).toBeEnabled(); // también puede escribir él mismo
     await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(await screen.findByText("Hola. Entiendo que quieres comparar precios.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

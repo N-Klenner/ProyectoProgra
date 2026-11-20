@@ -1,4 +1,4 @@
-"""Fila de preguntas: Ideator muestra una sola pregunta a la vez (T72).
+"""Fila de preguntas: ThinkIT muestra una sola pregunta a la vez (T72).
 
 Pedido por Nico: «que el programa solo sea capaz de entregar una pregunta a la vez», y que la IA «piense
 en 3 preguntas pero las muestre de a 1 en orden». Se eligió que la siguiente aparezca cuando la IA termina

@@ -118,7 +118,7 @@ def cambiar(db: Session, acceso: Acceso, ia: ProyectoIA, etapa: EtapaIA, texto: 
             raise ErrorApi(
                 422, "REQUISITO_NO_MARCABLE",
                 "Este dato lo necesitan los documentos finales: no se puede dar por cumplido. Complétalo "
-                "conversando con Ideator o con «Editar a mano».",
+                "conversando con ThinkIT o con «Editar a mano».",
             )
         if existente is not None:  # ya estaba marcado: nada que hacer
             db.rollback()

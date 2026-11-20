@@ -1,0 +1,71 @@
+# Plan de pruebas: {{ nombre }}
+
+> Generado por ThinkIT · {{ fecha }}
+
+## 0. Instrucciones para la IA implementadora
+
+- Cada prueba de este documento verifica algo aprobado en `especificacion-producto.md`. Su **origen** es el ID de ese elemento (RF requisito, RN regla, CB caso borde, DEF definición, EP endpoint o P respuesta del equipo) y su **cita** es el texto exacto que verifica. ThinkIT comprobó cada cita contra la especificación: ninguna prueba es inventada.
+- Escribe una prueba automatizada por cada caso, con su ID en el nombre (por ejemplo `test_pr_03_...`), con las herramientas y la carpeta que fija la sección 11 de `arquitectura.md`.
+- Implementa la **regla citada**, no solo el ejemplo. Los casos borde, de error y de permisos están para que una implementación que solo cumple el ejemplo no pase.
+- No cambies el resultado esperado de una prueba para que pase. Si una prueba contradice la especificación, gana la especificación y lo registras en el README.
+- Los datos de la sección 4 sirven para correr las pruebas, para la demo y para lo que la app muestre en listas o gráficos. Son ejemplos: no agregan reglas.
+
+## 1. Enfoque
+
+{{ pruebas.enfoque or "No se definió un enfoque." }}
+
+## 2. Cobertura
+
+| Elemento | Qué es | Pruebas | Caso borde o error |
+| --- | --- | --- | --- |
+{% for c in cobertura %}
+| {{ c.id | celda }} | {{ c.titulo | celda }} | {{ (c.pruebas | join(", ")) or "—" }} | {{ "Sí" if c.con_borde else "No" }} |
+{% endfor %}
+{% if cobertura | selectattr("criterios") | list %}
+
+**Criterios de aceptación**
+
+| Requisito | Criterio | Pruebas |
+| --- | --- | --- |
+{% for c in cobertura %}
+{% for criterio, ids in c.criterios %}
+| {{ c.id | celda }} | {{ criterio | celda }} | {{ (ids | join(", ")) or "—" }} |
+{% endfor %}
+{% endfor %}
+{% endif %}
+
+## 3. Pruebas
+
+{% for caso in pruebas_verificadas %}
+### {{ caso.id }} · {{ caso.nombre }}
+
+- **Tipo:** {{ caso.tipo }} · **Clase:** {{ caso.clase }}{% if caso.componente %} · **Qué se prueba:** {{ caso.componente }}{% endif %}
+
+- **Origen:** {{ caso.origen }}{% if origenes[caso.id].tipo %} ({{ origenes[caso.id].tipo }}{% if origenes[caso.id].nivel == "usuario" %}, decidido por el equipo{% else %}, del diseño aprobado{% endif %}){% endif %} · «{{ caso.cita }}»
+- **Dado:** {{ caso.dado }}
+- **Cuando:** {{ caso.cuando }}
+- **Entonces:** {{ caso.entonces }}
+
+{% else %}
+No hay pruebas con origen verificado.
+
+{% endfor %}
+{% if pruebas_sin_origen %}
+> Quedaron fuera {{ pruebas_sin_origen | length }} pruebas sin origen verificable: {{ pruebas_sin_origen | join(", ") }}.
+
+{% endif %}
+## 4. Datos de prueba
+
+{% for d in pruebas.datos_prueba %}
+### {{ d.nombre }} · tabla `{{ d.entidad }}`
+
+{% if d.proposito %}{{ d.proposito }}
+
+{% endif %}
+```json
+{{ registros_legibles(d.registros) }}
+```
+
+{% else %}
+No se definieron datos de prueba.
+{% endfor %}

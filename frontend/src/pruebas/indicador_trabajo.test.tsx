@@ -6,7 +6,7 @@ import { IndicadorTrabajo, inicioDesdeApi } from "../espacio/IndicadorTrabajo";
 import { EspacioProyecto } from "../paginas/EspacioProyecto";
 import { renderConApp, simularApi, USUARIO } from "./utilidades";
 
-// T88: mientras la IA trabaja se ve «Ideator está …» con el tiempo transcurrido, en el chat y en el panel;
+// T88: mientras la IA trabaja se ve «ThinkIT está …» con el tiempo transcurrido, en el chat y en el panel;
 // desaparece al terminar o fallar. Si terminó y no dejó pregunta en pantalla, el chat dice qué sigue.
 
 const PROYECTO = {
@@ -37,7 +37,7 @@ const etapa = (tipo: TipoEtapa): EtapaDetalle => ({
 
 const mensajes = (tipo: TipoEtapa): Mensaje[] => [
   { id: 1, etapa: tipo, rol: "usuario", autor_id: "u-1", autor_nombre: "Ana", contenido: "Hola", creado_en: "2026-11-17T00:00:00Z" },
-  { id: 2, etapa: tipo, rol: "asistente", autor_id: null, autor_nombre: "Ideator", contenido: "Registré lo que dijiste.", creado_en: "2026-11-17T00:00:05Z" },
+  { id: 2, etapa: tipo, rol: "asistente", autor_id: null, autor_nombre: "ThinkIT", contenido: "Registré lo que dijiste.", creado_en: "2026-11-17T00:00:05Z" },
 ];
 
 const turno = (): Turno => ({
@@ -85,10 +85,10 @@ describe("IndicadorTrabajo", () => {
 
   it("anuncia el texto una vez y muestra el tiempo transcurrido, que avanza solo", () => {
     vi.useFakeTimers();
-    render(<IndicadorTrabajo actividad={{ texto: "Ideator está pensando", desde: Date.now() - 5000 }} />);
+    render(<IndicadorTrabajo actividad={{ texto: "ThinkIT está pensando", desde: Date.now() - 5000 }} />);
     const estado = screen.getByRole("status");
     expect(estado).toHaveAttribute("aria-live", "polite");
-    expect(estado).toHaveTextContent("Ideator está pensando…");
+    expect(estado).toHaveTextContent("ThinkIT está pensando…");
     expect(estado).toHaveTextContent("5 s");
     act(() => vi.advanceTimersByTime(60_000));
     expect(estado).toHaveTextContent("1 min 5 s");
@@ -96,9 +96,9 @@ describe("IndicadorTrabajo", () => {
   });
 
   it("la copia del panel no se anuncia dos veces", () => {
-    render(<IndicadorTrabajo actividad={{ texto: "Ideator está pensando", desde: Date.now() }} anunciar={false} compacto />);
+    render(<IndicadorTrabajo actividad={{ texto: "ThinkIT está pensando", desde: Date.now() }} anunciar={false} compacto />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.getByTestId("indicador-trabajo")).toHaveTextContent("Ideator está pensando…");
+    expect(screen.getByTestId("indicador-trabajo")).toHaveTextContent("ThinkIT está pensando…");
   });
 
   it("lee la hora de la API como UTC aunque venga sin zona horaria", () => {
@@ -112,14 +112,14 @@ describe("indicador en el espacio de trabajo", () => {
   it("al enviar un mensaje se ve en el chat y en el panel, y desaparece cuando la IA responde", async () => {
     montar("producto", { "POST /proyectos/p-1/etapas/producto/mensajes": { cuerpo: turno() } });
     const soltar = retener("/proyectos/p-1/etapas/producto/mensajes");
-    await userEvent.type(await screen.findByLabelText("Mensaje para Ideator"), "Quiero comparar farmacias{Enter}");
+    await userEvent.type(await screen.findByLabelText("Mensaje para ThinkIT"), "Quiero comparar farmacias{Enter}");
 
     const [chat, panel] = await screen.findAllByTestId("indicador-trabajo"); // chat y panel
     expect(chat).toHaveAttribute("role", "status");
-    expect(chat).toHaveTextContent("Ideator está leyendo tu mensaje y pensando la respuesta…");
+    expect(chat).toHaveTextContent("ThinkIT está leyendo tu mensaje y pensando la respuesta…");
     expect(panel).not.toHaveAttribute("role");
-    expect(within(screen.getByRole("tabpanel")).getByText(/Ideator está pensando; si tiene una pregunta/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Mensaje para Ideator")).toBeDisabled();
+    expect(within(screen.getByRole("tabpanel")).getByText(/ThinkIT está pensando; si tiene una pregunta/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Mensaje para ThinkIT")).toBeDisabled();
 
     soltar();
     await waitFor(() => expect(screen.queryByTestId("indicador-trabajo")).not.toBeInTheDocument());
@@ -130,7 +130,7 @@ describe("indicador en el espacio de trabajo", () => {
       "POST /proyectos/p-1/etapas/producto/mensajes": { estado: 503, cuerpo: { error: { codigo: "IA_NO_DISPONIBLE", mensaje: "LM Studio no responde" } } },
     });
     const soltar = retener("/proyectos/p-1/etapas/producto/mensajes");
-    await userEvent.type(await screen.findByLabelText("Mensaje para Ideator"), "Hola{Enter}");
+    await userEvent.type(await screen.findByLabelText("Mensaje para ThinkIT"), "Hola{Enter}");
     expect(await screen.findAllByTestId("indicador-trabajo")).toHaveLength(2);
     soltar();
     await waitFor(() => expect(screen.queryByTestId("indicador-trabajo")).not.toBeInTheDocument());
@@ -142,15 +142,15 @@ describe("indicador en el espacio de trabajo", () => {
     montar("producto", { "GET /proyectos/p-1/ideator": { cuerpo: resumen("producto", { ocupado: { por: "Beto", desde } }) } });
     await waitFor(() => expect(screen.getAllByTestId("indicador-trabajo")).toHaveLength(2));
     const indicadores = screen.getAllByTestId("indicador-trabajo");
-    expect(indicadores[0]).toHaveTextContent("Ideator está trabajando en un pedido de Beto…");
+    expect(indicadores[0]).toHaveTextContent("ThinkIT está trabajando en un pedido de Beto…");
     expect(indicadores[0]).toHaveTextContent(/1 min 3\d s/);
   });
 
   it("después de recargar la página reconoce que el turno en curso es propio", async () => {
     const desde = new Date().toISOString();
     montar("producto", { "GET /proyectos/p-1/ideator": { cuerpo: resumen("producto", { ocupado: { por: USUARIO.nombre, desde } }) } });
-    expect((await screen.findAllByTestId("indicador-trabajo"))[0]).toHaveTextContent("Ideator sigue trabajando en tu último pedido…");
-    expect(screen.getByText("Ideator está terminando tu último pedido. Podrás escribir cuando termine.")).toBeInTheDocument();
+    expect((await screen.findAllByTestId("indicador-trabajo"))[0]).toHaveTextContent("ThinkIT sigue trabajando en tu último pedido…");
+    expect(screen.getByText("ThinkIT está terminando tu último pedido. Podrás escribir cuando termine.")).toBeInTheDocument();
   });
 
   it("en la Revisión final se ve mientras corre la auditoría final", async () => {
@@ -161,7 +161,7 @@ describe("indicador en el espacio de trabajo", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Ejecutar auditoría final" }));
     const indicadores = await screen.findAllByTestId("indicador-trabajo");
     expect(indicadores).toHaveLength(2);
-    expect(indicadores[1]).toHaveTextContent("Ideator está ejecutando la auditoría final del proyecto completo…");
+    expect(indicadores[1]).toHaveTextContent("ThinkIT está ejecutando la auditoría final del proyecto completo…");
     soltar();
     await waitFor(() => expect(screen.queryByTestId("indicador-trabajo")).not.toBeInTheDocument());
   });
@@ -173,7 +173,7 @@ describe("indicador en el espacio de trabajo", () => {
     });
     const soltar = retener("/proyectos/p-1/exportaciones");
     await userEvent.click(await screen.findByRole("button", { name: "Generar documentos" }));
-    expect((await screen.findAllByTestId("indicador-trabajo"))[0]).toHaveTextContent("Ideator está generando los documentos…");
+    expect((await screen.findAllByTestId("indicador-trabajo"))[0]).toHaveTextContent("ThinkIT está generando los documentos…");
     soltar();
     await waitFor(() => expect(screen.queryByTestId("indicador-trabajo")).not.toBeInTheDocument());
   });

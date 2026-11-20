@@ -44,7 +44,7 @@ def test_generar_cuando_todo_esta_listo(orquestador, proyecto_completo, tmp_path
     assert problemas_para_generar(proyecto_completo) == []
     rutas = orquestador.generar(str(tmp_path))
     nombres = sorted(r.name for r in rutas)
-    assert nombres == ["arquitectura.md", "especificacion-producto.md"]
+    assert nombres == ["arquitectura.md", "especificacion-producto.md", "pruebas.md"]  # T94
 
 
 def test_cambio_en_la_revision_no_invalida_la_auditoria(orquestador, proyecto_completo, falso):

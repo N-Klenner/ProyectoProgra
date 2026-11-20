@@ -14,13 +14,15 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from ideator.config import Config as ConfigIA
 from ideator.config import cargar_config as cargar_config_ia
-from ideator.proveedores import ProveedorLLM, crear_proveedor
+from ideator.esquemas.comunes import Agente
+from ideator.proveedores import ProveedorLLM, crear_equipo
 from ideator.proveedores.claude import REINTENTOS_RED_CLAUDE
 
 from app import __version__
 from app.config import Config
 from app.db import crear_fabrica, crear_motor
 from app.errores import registrar_manejadores
+from app.marca import MARCA
 from app.rutas import auditoria, auth, exportaciones, ideator, invitaciones, miembros, proyectos, salud, sso
 from app.servicios.estado_ideator import ContextoIA, liberar_bloqueos_huerfanos
 from app.sso_google import ProveedorGoogle
@@ -30,12 +32,14 @@ def crear_contexto_ia(config_ia: ConfigIA) -> ContextoIA:
     """El proveedor de IA (LM Studio, Claude o falso) se crea en el primer uso: si falta una credencial,
     la API arranca igual y las rutas de IA responden 503 IA_NO_DISPONIBLE con el motivo."""
     candado = threading.Lock()
-    creado: list[ProveedorLLM] = []
+    creado: list[dict[Agente, ProveedorLLM]] = []
 
-    def obtener_proveedor() -> ProveedorLLM:
+    def obtener_proveedor() -> dict[Agente, ProveedorLLM]:
+        # T95: un proveedor por agente (Entrevistador, Constructor y Gestor de pruebas). Sin
+        # IDEATOR_MODELO_<AGENTE>, los tres comparten el mismo.
         with candado:
             if not creado:
-                creado.append(crear_proveedor(config_ia))
+                creado.append(crear_equipo(config_ia))
             return creado[0]
 
     # El bloqueo dura más que la peor operación posible: todos los intentos agotando el tiempo de espera.
@@ -73,11 +77,11 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
 
     app = FastAPI(
         lifespan=ciclo_de_vida,
-        title="Ideator API",
+        title=f"{MARCA} API",
         version=__version__,
         description=(
             "Usuarios, autenticación (contraseña y Google), proyectos, roles e invitaciones, "
-            "y el proceso de definición por etapas con IA hasta generar los dos documentos Markdown."
+            "y el proceso de definición por etapas con IA hasta generar los tres documentos Markdown (especificación, pruebas y arquitectura)."
         ),
     )
     motor = crear_motor(config.database_url)

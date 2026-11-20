@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { Marca } from "../componentes/Marca";
 
 /**
  * T91: política de privacidad pública (sin sesión). Google la exige para publicar el
@@ -17,10 +18,7 @@ export function Privacidad() {
   return (
     <main className="privacidad">
       <header className="privacidad-cabecera">
-        <Link to="/login" className="marca">
-          <img src="/icono.svg" alt="" />
-          Ideator
-        </Link>
+        <Marca a="/login" />
       </header>
 
       <article className="privacidad-texto">
@@ -28,7 +26,7 @@ export function Privacidad() {
         <p className="secundario pequeno">Última actualización: {ACTUALIZADA}</p>
 
         <p>
-          Ideator es un proyecto académico del ramo Programación Profesional (TICS 420) de la Universidad Adolfo Ibáñez. No
+          ThinkIT es un proyecto académico del ramo Programación Profesional (TICS 420) de la Universidad Adolfo Ibáñez. No
           es un servicio comercial. Esta página explica qué datos guarda la aplicación, para qué los usa y cómo pedir que se
           borren.
         </p>
@@ -69,7 +67,7 @@ export function Privacidad() {
 
         <h2>La inteligencia artificial</h2>
         <p>
-          Para generar cada respuesta, Ideator envía al modelo de IA el contenido del proyecto: su nombre, la idea, la
+          Para generar cada respuesta, ThinkIT envía al modelo de IA el contenido del proyecto: su nombre, la idea, la
           conversación de la etapa, las preguntas y respuestas y lo ya definido. Tu correo y tu contraseña no se envían. El
           modelo puede ser uno que corre en el computador del equipo (LM Studio) o Claude, de Anthropic, a través de su API.
           Por eso te recomendamos no escribir datos personales o sensibles dentro de un proyecto.
@@ -98,11 +96,11 @@ export function Privacidad() {
           </li>
           <li>
             Para borrar tu cuenta y todos tus datos, escribe a{" "}
-            <a href={`mailto:${CONTACTO_PRIVACIDAD}?subject=Ideator%3A%20borrar%20mi%20cuenta`}>{CONTACTO_PRIVACIDAD}</a>{" "}
+            <a href={`mailto:${CONTACTO_PRIVACIDAD}?subject=ThinkIT%3A%20borrar%20mi%20cuenta`}>{CONTACTO_PRIVACIDAD}</a>{" "}
             desde el correo de tu cuenta. Lo hacemos en un plazo de 30 días y te avisamos por correo.
           </li>
           <li>
-            Si entraste con Google, también puedes quitarle el acceso a Ideator en{" "}
+            Si entraste con Google, también puedes quitarle el acceso a ThinkIT en{" "}
             <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">
               la configuración de tu cuenta de Google
             </a>

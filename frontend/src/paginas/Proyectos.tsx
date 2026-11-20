@@ -97,7 +97,7 @@ export function Proyectos() {
         {proyectos.isError && <div className="aviso aviso-error">{(proyectos.error as Error).message}</div>}
         {proyectos.data && proyectos.data.length === 0 && (
           <div className="vacio">
-            <p>Todavía no tienes proyectos. Crea uno con tu idea y Ideator empezará a hacerte preguntas.</p>
+            <p>Todavía no tienes proyectos. Crea uno con tu idea y ThinkIT empezará a hacerte preguntas.</p>
             <button type="button" className="boton" onClick={() => setCreando(true)}>
               Crear mi primer proyecto
             </button>
@@ -165,7 +165,7 @@ export function Proyectos() {
               maxLength={5000}
               placeholder="Qué quieres construir y qué problema resuelve."
             />
-            <span className="ayuda">Ideator parte desde aquí. No te preocupes por los detalles técnicos.</span>
+            <span className="ayuda">ThinkIT parte desde aquí. No te preocupes por los detalles técnicos.</span>
           </div>
           <div className="dialogo-acciones">
             <button type="button" className="boton boton-secundario" onClick={() => setCreando(false)}>

@@ -1,12 +1,12 @@
-# Ideator · Frontend
+# ThinkIT · Frontend
 
-Aplicación web de Ideator en React + TypeScript + Vite. Usa la API del backend (`backend/`) para:
+Aplicación web de ThinkIT en React + TypeScript + Vite. Usa la API del backend (`backend/`) para:
 
 - **Acceso:** registro, inicio de sesión con contraseña y con Google (si el SSO está configurado).
 - **Proyectos:** lista, creación e invitaciones pendientes (unirse o rechazar).
 - **Espacio de trabajo:**
     - Riel de las seis etapas, con su estado, las preguntas bloqueantes y quién está ocupando el proyecto.
-    - Conversación con Ideator, con una espera explícita mientras el modelo responde.
+    - Conversación con ThinkIT, con una espera explícita mientras el modelo responde.
     - Preguntas con opciones sugeridas. Las bloqueantes se marcan como compuertas en amarillo.
     - Una sola pregunta a la vez (T75): en el chat y en el índice se ve solo la que está en pantalla (`pregunta_en_pantalla` de la API) y se avisa cuántas esperan. Se responde esa o se escribe un mensaje libre. Lo que la IA retira de la fila se ve en el índice como «Ya no aplica» (`espacio/fila.ts`).
     - «Lo definido» de cada etapa, con el diagrama entidad-relación y el mapa de navegación dibujados con Mermaid.
@@ -64,9 +64,9 @@ src/
 ## Cómo se comporta con varios integrantes
 
 - **Actualización automática.** El resumen del proceso se consulta cada 4 segundos. Si otro integrante cambia algo (aprueba, responde, edita), la etapa y las preguntas se recargan solas, y la conversación se refresca cada 6 segundos.
-- **Proyecto ocupado.** Mientras otro integrante tiene una operación con la IA en curso, el riel muestra «X está trabajando con Ideator» y el campo de mensaje queda deshabilitado. Si alguien intenta igual, el backend responde 409 y la interfaz lo explica.
+- **Proyecto ocupado.** Mientras otro integrante tiene una operación con la IA en curso, el riel muestra «X está trabajando con ThinkIT» y el campo de mensaje queda deshabilitado. Si alguien intenta igual, el backend responde 409 y la interfaz lo explica.
 - **Edición con versión.** La edición manual envía la versión que viste. Si cambió mientras editabas, no se pierde nada: se avisa y se ofrece cargar la versión actual.
-- **Sin pasos de más.** Las acciones de IA pueden tardar minutos con un modelo local. Mientras tanto se muestra tu mensaje, un cronómetro y lo que está haciendo Ideator.
+- **Sin pasos de más.** Las acciones de IA pueden tardar minutos con un modelo local. Mientras tanto se muestra tu mensaje, un cronómetro y lo que está haciendo ThinkIT.
 
 ## Decisiones de diseño
 

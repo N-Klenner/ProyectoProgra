@@ -1,24 +1,45 @@
-/* Ideator · sistema visual
-   Papel frío, tinta, y un solo color fuerte: el amarillo de señalización para lo que bloquea. */
+/* ThinkIT · sistema visual (T98)
+   Paleta «Violeta chispa»: papel lila muy claro, tinta violeta oscura, violeta como color principal y el
+   ámbar de señalización, que sigue marcando solo lo que bloquea. Las fuentes son de Google Fonts y se
+   sirven desde la misma app con @fontsource (main.tsx), sin pedir nada a fonts.googleapis.com. */
 
 :root {
-  --papel: #f6f7f9;
+  --papel: #f7f6fb;
   --superficie: #ffffff;
-  --tinta: #1b2433;
-  --grafito: #5a6475;
-  --linea: #dce0e7;
-  --linea-fuerte: #b9c0cc;
-  --senal: #f4c430;
-  --senal-suave: #fff6d6;
-  --aprobado: #2e7d4f;
-  --aprobado-suave: #e6f2ea;
-  --ultramar: #2a44b8;
-  --ultramar-suave: #eef1fc;
-  --peligro: #b3261e;
-  --peligro-suave: #fbeceb;
+  --tinta: #1c1838;
+  --grafito: #5d5878;
+  --linea: #e2dfee;
+  --linea-fuerte: #c3bdd9;
+  --senal: #ffb020;
+  --senal-suave: #fff4dc;
+  --senal-borde: #e09a10;
+  --senal-texto: #7a4e00;
+  --aprobado: #1e8a5a;
+  --aprobado-suave: #e5f4ec;
+  --aprobado-borde: #b3dcc6;
+  --aprobado-texto: #155c3c;
+  /* Color principal (botones, enlaces, foco). Conserva el nombre --ultramar para no tocar las clases. */
+  --ultramar: #5b3fd6;
+  --ultramar-hover: #4a30c0;
+  --ultramar-suave: #efebfd;
+  --ultramar-borde: #d3c9f7;
+  --ultramar-texto: #3a249a;
+  --peligro: #c4314b;
+  --peligro-suave: #fcebee;
+  --peligro-borde: #efb6c0;
+  --peligro-texto: #861a2e;
 
-  --texto: "IBM Plex Sans", system-ui, sans-serif;
-  --codigo: "IBM Plex Mono", ui-monospace, monospace;
+  /* Panel oscuro del inicio de sesión */
+  --relato-fondo: linear-gradient(160deg, #1c1838 0%, #2b2160 100%);
+  --relato-texto: #e6e3f5;
+  --relato-suave: #bdb7da;
+  --relato-linea: #3a3270;
+  --relato-numero: #9a92c4;
+  --relato-acento: #b9a8ff;
+
+  --texto: "Inter", system-ui, sans-serif;
+  --titulos: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --codigo: "JetBrains Mono", ui-monospace, monospace;
 
   /* Escala tipográfica (razón 1.2, base 15px) */
   --t-xs: 0.75rem;
@@ -28,9 +49,11 @@
   --t-xl: 1.35rem;
   --t-xxl: 1.95rem;
 
-  --radio: 6px;
-  --radio-chico: 4px;
-  --sombra-capa: 0 12px 32px rgba(27, 36, 51, 0.18);
+  --radio: 10px;
+  --radio-chico: 6px;
+  --radio-boton: 999px;
+  --sombra-capa: 0 12px 32px rgba(28, 24, 56, 0.18);
+  --velo: rgba(28, 24, 56, 0.45);
   color-scheme: light;
 }
 
@@ -56,8 +79,10 @@ h2,
 h3,
 h4 {
   margin: 0;
+  font-family: var(--titulos);
   line-height: 1.25;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 h1 {
@@ -129,9 +154,9 @@ code,
   gap: 0.4rem;
   min-height: 2.25rem;
   padding: 0.4rem 0.9rem;
-  border: 1px solid var(--tinta);
-  border-radius: var(--radio);
-  background: var(--tinta);
+  border: 1px solid var(--ultramar);
+  border-radius: var(--radio-boton);
+  background: var(--ultramar);
   color: #fff;
   font: inherit;
   font-weight: 500;
@@ -140,35 +165,42 @@ code,
   white-space: nowrap;
 }
 .boton:hover {
-  background: #2b3850;
+  background: var(--ultramar-hover);
+  border-color: var(--ultramar-hover);
 }
 .boton:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 .boton-secundario {
+  border-radius: var(--radio);
   background: var(--superficie);
   color: var(--tinta);
   border-color: var(--linea-fuerte);
 }
 .boton-secundario:hover {
+  border-color: var(--linea-fuerte);
   background: var(--papel);
 }
 .boton-texto {
+  border-radius: var(--radio);
   background: transparent;
   border-color: transparent;
   color: var(--ultramar);
   padding-inline: 0.4rem;
 }
 .boton-texto:hover {
+  border-color: transparent;
   background: var(--ultramar-suave);
 }
 .boton-peligro {
+  border-radius: var(--radio);
   background: var(--superficie);
   color: var(--peligro);
-  border-color: #e3b4b1;
+  border-color: var(--peligro-borde);
 }
 .boton-peligro:hover {
+  border-color: var(--peligro-borde);
   background: var(--peligro-suave);
 }
 .boton-chico {
@@ -227,19 +259,19 @@ code,
   font-size: var(--t-s);
 }
 .aviso-error {
-  border-color: #e3b4b1;
+  border-color: var(--peligro-borde);
   background: var(--peligro-suave);
-  color: #7a1a14;
+  color: var(--peligro-texto);
 }
 .aviso-ok {
-  border-color: #b6d7c2;
+  border-color: var(--aprobado-borde);
   background: var(--aprobado-suave);
-  color: #1d5235;
+  color: var(--aprobado-texto);
 }
 .aviso-info {
-  border-color: #c9d1f3;
+  border-color: var(--ultramar-borde);
   background: var(--ultramar-suave);
-  color: #1f3290;
+  color: var(--ultramar-texto);
 }
 .aviso ul {
   margin: 0.35rem 0 0;
@@ -276,13 +308,20 @@ code,
   align-items: center;
   gap: 0.5rem;
   color: var(--tinta);
-  font-weight: 600;
+  font-family: var(--titulos);
+  font-weight: 500;
   font-size: var(--t-l);
+  letter-spacing: -0.015em;
   text-decoration: none;
 }
 .marca img {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
+}
+/* «Think» en peso medio e «IT» en negrita con el color principal. */
+.marca b {
+  font-weight: 700;
+  color: var(--ultramar);
 }
 .barra-centro {
   flex: 1;
@@ -325,8 +364,8 @@ code,
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
 }
 .acceso-relato {
-  background: var(--tinta);
-  color: #e9ecf2;
+  background: var(--relato-fondo);
+  color: var(--relato-texto);
   padding: 3.5rem clamp(1.5rem, 5vw, 4.5rem);
   display: flex;
   flex-direction: column;
@@ -334,6 +373,9 @@ code,
 }
 .acceso-relato .marca {
   color: #fff;
+}
+.acceso-relato .marca b {
+  color: var(--relato-acento);
 }
 .acceso-relato h1 {
   color: #fff;
@@ -343,7 +385,7 @@ code,
 }
 .acceso-relato p {
   max-width: 44ch;
-  color: #c4cad6;
+  color: var(--relato-suave);
 }
 .recorrido {
   list-style: none;
@@ -360,13 +402,13 @@ code,
   grid-template-columns: 2rem 1fr;
   gap: 0.75rem;
   padding: 0.6rem 0;
-  border-top: 1px solid #33405a;
-  color: #d8dde7;
+  border-top: 1px solid var(--relato-linea);
+  color: var(--relato-texto);
 }
 .recorrido li::before {
   content: counter(paso);
   font-family: var(--codigo);
-  color: #8e99ad;
+  color: var(--relato-numero);
 }
 .recorrido li.recorrido-compuerta {
   color: #fff;
@@ -539,7 +581,7 @@ code,
   align-items: center;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  border: 1px solid #c9d1f3;
+  border: 1px solid var(--ultramar-borde);
   background: var(--ultramar-suave);
   border-radius: var(--radio);
 }
@@ -565,7 +607,7 @@ code,
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(27, 36, 51, 0.45);
+  background: var(--velo);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -635,6 +677,9 @@ code,
   gap: 2px;
 }
 .etapa-riel {
+  /* T97: contiene sus textos ocultos (.oculto-visual); sin esto, en el celular la etapa elegida al final del
+     riel desplazable ensanchaba toda la página. */
+  position: relative;
   width: 100%;
   display: grid;
   grid-template-columns: 1.6rem 1fr auto;
@@ -689,9 +734,9 @@ code,
   color: #fff;
 }
 .etapa-desactualizada .etapa-riel-numero {
-  border-color: #b38a00;
+  border-color: var(--senal-borde);
   border-style: dashed;
-  color: #6b5200;
+  color: var(--senal-texto);
 }
 .etapa-bloqueada {
   color: var(--grafito);
@@ -777,7 +822,7 @@ code,
 }
 .mensaje-usuario .mensaje-cuerpo {
   background: var(--tinta);
-  color: #f2f4f8;
+  color: var(--relato-texto);
 }
 .mensaje-asistente .mensaje-cuerpo {
   background: var(--superficie);
@@ -801,7 +846,7 @@ code,
   flex-wrap: wrap;
   gap: 0.35rem 0.75rem;
 }
-/* T88: indicador «Ideator está pensando…». Va en una franja fija sobre el cuadro de mensajes y, en
+/* T88: indicador «ThinkIT está pensando…». Va en una franja fija sobre el cuadro de mensajes y, en
    versión compacta, arriba del panel lateral. */
 .pensando {
   display: flex;
@@ -859,7 +904,7 @@ code,
 .pensando-franja + .redactor {
   border-top: 0;
 }
-/* T88: qué sigue cuando Ideator terminó y no dejó una pregunta en pantalla. */
+/* T88: qué sigue cuando ThinkIT terminó y no dejó una pregunta en pantalla. */
 .siguiente-paso {
   align-self: stretch;
   max-width: 44rem;
@@ -957,7 +1002,7 @@ code,
   background: var(--superficie);
 }
 .pregunta-bloqueante {
-  border-color: #d9ad1e;
+  border-color: var(--senal-borde);
   background: var(--senal-suave);
   border-left: 0;
   padding-left: 1.3rem;
@@ -1135,7 +1180,7 @@ code,
   border-radius: var(--radio);
   padding: 0.75rem;
   overflow-x: auto;
-  background: #fbfcfd;
+  background: #fcfbfe;
 }
 .diagrama svg {
   max-width: 100%;
@@ -1174,7 +1219,7 @@ code,
   padding: 0.2rem 0.6rem;
   border-radius: var(--radio);
   background: var(--senal-suave);
-  border: 1px solid #e3c45e;
+  border: 1px solid var(--senal-borde);
   font-size: var(--t-s);
 }
 
@@ -1424,7 +1469,7 @@ code,
   background: var(--superficie);
 }
 .indice-bloqueante {
-  border-color: #d9ad1e;
+  border-color: var(--senal-borde);
   border-left: 4px solid var(--senal);
   background: var(--senal-suave);
 }
@@ -1535,7 +1580,7 @@ code,
   padding: 0.4rem 0.55rem;
   font-size: var(--t-xs);
   color: var(--grafito);
-  background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(27, 36, 51, 0.03) 8px 16px);
+  background: repeating-linear-gradient(135deg, transparent 0 8px, rgba(28, 24, 56, 0.03) 8px 16px);
 }
 .boceto-acciones {
   display: flex;
@@ -1693,4 +1738,101 @@ code,
 .campos-cuenta {
   display: grid;
   gap: 0.75rem;
+}
+
+/* T97: agente que respondió cada mensaje (Entrevistador, Constructor, Gestor de pruebas) */
+.etiqueta-agente {
+  display: inline-block;
+  font-size: var(--t-xs);
+  font-weight: 600;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--linea-fuerte);
+  background: var(--papel);
+  color: var(--grafito);
+  margin-left: 0.4rem;
+  vertical-align: 1px;
+}
+.agente-constructor {
+  background: var(--ultramar-suave);
+  border-color: var(--ultramar);
+  color: var(--ultramar);
+}
+.agente-pruebas {
+  background: var(--aprobado-suave);
+  border-color: var(--aprobado);
+  color: var(--aprobado);
+}
+
+/* T97: etapa Pruebas, origen certificado de cada prueba y cobertura */
+.artefacto .lista-pruebas {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.prueba {
+  border: 1px solid var(--linea);
+  border-radius: var(--radio);
+  padding: 0.6rem 0.75rem;
+  background: var(--superficie);
+  display: grid;
+  gap: 0.35rem;
+}
+.prueba-pasos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 0.6rem;
+  margin: 0;
+  font-size: var(--t-s);
+}
+.prueba-pasos dt {
+  font-weight: 600;
+  color: var(--grafito);
+}
+.prueba-pasos dd {
+  margin: 0;
+}
+.prueba-cita {
+  margin: 0;
+  padding-left: 0.6rem;
+  border-left: 3px solid var(--linea-fuerte);
+  color: var(--grafito);
+  font-size: var(--t-s);
+}
+.origen-chip {
+  justify-self: start;
+  font-size: var(--t-xs);
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radio-chico);
+  border: 1px solid var(--linea-fuerte);
+  overflow-wrap: anywhere;
+}
+.origen-verificado {
+  background: var(--aprobado-suave);
+  border-color: var(--aprobado);
+  color: var(--aprobado);
+}
+.origen-sin-verificar {
+  background: var(--peligro-suave);
+  border-color: var(--peligro);
+  color: var(--peligro);
+}
+.cobertura-ok {
+  color: var(--aprobado);
+}
+.cobertura-falta {
+  color: var(--peligro);
+  font-weight: 600;
+}
+.datos-prueba pre {
+  font-family: var(--codigo);
+  font-size: var(--t-xs);
+  background: var(--papel);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-chico);
+  padding: 0.5rem;
+  overflow-x: auto;
+  white-space: pre;
 }

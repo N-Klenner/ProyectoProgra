@@ -12,6 +12,7 @@ const ETAPAS: Record<string, string> = {
   datos: "Modelo de datos",
   api: "Backend y API",
   frontend: "Frontend",
+  pruebas: "Pruebas",
   arquitectura: "Arquitectura",
   revision: "Revisión final",
 };

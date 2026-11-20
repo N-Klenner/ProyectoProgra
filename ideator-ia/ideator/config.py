@@ -39,6 +39,10 @@ class Config:
     historial_turnos: int = 8
     timeout_s: float = 600.0
     carpeta_proyectos: str = "proyectos"
+    # T95: modelo de cada agente. Vacío = el modelo del proveedor (LMSTUDIO_MODELO o CLAUDE_MODELO).
+    modelo_entrevistador: str | None = None
+    modelo_constructor: str | None = None
+    modelo_pruebas: str | None = None
 
 
 def cargar_config() -> Config:
@@ -58,4 +62,7 @@ def cargar_config() -> Config:
         historial_turnos=int(os.getenv("IDEATOR_HISTORIAL_TURNOS", "8")),
         timeout_s=float(os.getenv("IDEATOR_TIMEOUT_S", "600")),
         carpeta_proyectos=os.getenv("IDEATOR_CARPETA_PROYECTOS", "proyectos"),
+        modelo_entrevistador=_limpiar(os.getenv("IDEATOR_MODELO_ENTREVISTADOR")),
+        modelo_constructor=_limpiar(os.getenv("IDEATOR_MODELO_CONSTRUCTOR")),
+        modelo_pruebas=_limpiar(os.getenv("IDEATOR_MODELO_PRUEBAS")),
     )

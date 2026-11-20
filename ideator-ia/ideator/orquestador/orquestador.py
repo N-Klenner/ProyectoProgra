@@ -11,7 +11,7 @@ Un turno:
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,8 +19,10 @@ from pydantic import ValidationError
 
 from ideator.esquemas.artefactos import ARTEFACTOS
 from ideator.esquemas.comunes import (
+    NOMBRES_AGENTE,
     NOMBRES_ETAPA,
     ORDEN_ETAPAS,
+    Agente,
     EstadoEtapa,
     EstadoPregunta,
     Etapa,
@@ -31,7 +33,7 @@ from ideator.esquemas.comunes import (
 )
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import Cambio, RespuestaTurno, crear_modelo_propuesta
-from ideator.orquestador import cola, contradicciones
+from ideator.orquestador import agentes, cola, contradicciones, origen
 from ideator.orquestador.aplicar import aplicar_cambios, describir_error_validacion, extraer_json
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
@@ -41,7 +43,7 @@ from ideator.prompts.constructor import construir_mensajes, construir_sistema
 from ideator.prompts.textos import INSTRUCCION_INICIAR, INSTRUCCION_PROPONER
 from ideator.proveedores.base import ProveedorLLM, esquema_para_llm
 
-ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.ARQUITECTURA}
+ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.PRUEBAS, Etapa.ARQUITECTURA}
 
 # Una bloqueante es una decisión vital que solo el usuario puede tomar. Para que la IA no trabe el
 # avance, se acepta como máximo esta cantidad de bloqueantes nuevas por turno (las demás quedan
@@ -83,6 +85,7 @@ class ResultadoTurno:
     # Preguntas que la IA sacó de la fila porque ya no aplican (T72).
     preguntas_retiradas: list[Pregunta] = field(default_factory=list)
     reintentos: int = 0
+    agente: Agente = Agente.ENTREVISTADOR  # T95: qué agente respondió
 
 
 def necesita_inicio(proyecto: Proyecto) -> bool:
@@ -122,12 +125,20 @@ class Orquestador:
     def __init__(
         self,
         proyecto: Proyecto,
-        proveedor: ProveedorLLM,
+        proveedor: ProveedorLLM | Mapping[Agente, ProveedorLLM],
         max_reintentos: int = 2,
         historial_turnos: int = 8,
     ) -> None:
+        """`proveedor` es uno solo para los tres agentes o, desde T95, uno por agente (ver
+        `proveedores.crear_equipo`): así el Entrevistador puede usar un modelo rápido y el Constructor y el
+        Gestor de pruebas uno más capaz. Un agente que no está en el diccionario usa el del Entrevistador."""
         self.proyecto = proyecto
-        self.proveedor = proveedor
+        if isinstance(proveedor, Mapping):
+            self.proveedores: dict[Agente, ProveedorLLM] = dict(proveedor)
+            self.proveedor = self.proveedores.get(Agente.ENTREVISTADOR) or next(iter(self.proveedores.values()))
+        else:
+            self.proveedores = {}
+            self.proveedor = proveedor
         self.max_reintentos = max_reintentos
         self.historial_turnos = historial_turnos
         # Pregunta que el usuario está respondiendo en este turno: la IA no la puede retirar (T72).
@@ -136,6 +147,9 @@ class Orquestador:
     @property
     def etapa(self) -> Etapa:
         return self.proyecto.etapa_actual
+
+    def proveedor_de(self, agente: Agente) -> ProveedorLLM:
+        return self.proveedores.get(agente, self.proveedor)
 
     # ------------------------------------------------------------------
     # Llamada a la IA con validación y reintentos
@@ -148,12 +162,14 @@ class Orquestador:
         mensajes: list[dict],
         nombre_esquema: str,
         validar: Callable[[Any], tuple[list[str], Any]],
+        agente: Agente = Agente.ENTREVISTADOR,
     ) -> tuple[Any, Any, int]:
         esquema = esquema_para_llm(modelo_respuesta)
         conversacion = list(mensajes)
         errores: list[str] = []
+        proveedor = self.proveedor_de(agente)
         for intento in range(self.max_reintentos + 1):
-            texto = self.proveedor.generar_json(sistema, conversacion, esquema, nombre_esquema)
+            texto = proveedor.generar_json(sistema, conversacion, esquema, nombre_esquema)
             try:
                 respuesta = modelo_respuesta.model_validate(extraer_json(texto))
                 errores, extra = validar(respuesta)
@@ -176,7 +192,7 @@ class Orquestador:
                 },
             ]
         raise ErrorIdeator(
-            f"La IA no entregó una respuesta válida después de {self.max_reintentos + 1} intentos. "
+            f"La IA ({NOMBRES_AGENTE[agente]}) no entregó una respuesta válida después de {self.max_reintentos + 1} intentos. "
             f"Últimos problemas: {'; '.join(errores)}",
             "IA_RESPUESTA_INVALIDA",
             errores,
@@ -199,6 +215,7 @@ class Orquestador:
         cambios: list[Cambio],
         mensaje_usuario: str | None = None,
         campos_permitidos: set[str] | None = None,
+        agente: Agente = Agente.ENTREVISTADOR,
     ) -> tuple[list[str], tuple[dict[Etapa, tuple[dict, list[str]]], list[str]]]:
         """Agrupa los cambios por etapa destino y los aplica en copias. No modifica el proyecto.
 
@@ -224,6 +241,9 @@ class Orquestador:
                     )
                     continue
                 destino = etapa
+            if not agentes.puede_escribir(agente, etapa, destino):  # T95: cada agente escribe solo lo suyo
+                errores.append(f"El {NOMBRES_AGENTE[agente]} no puede modificar la etapa {NOMBRES_ETAPA[destino]}.")
+                continue
             grupos.setdefault(destino, []).append(cambio)
 
         textos = textos_del_usuario(self.proyecto, mensaje_usuario)
@@ -234,6 +254,11 @@ class Orquestador:
             for cambio, motivo in fuera:
                 nombre = cambio.campo if destino == etapa else f"{destino.value}.{cambio.campo}"
                 descartados.append(f"{nombre}: {motivo}")
+            if destino == Etapa.PRUEBAS:
+                lista = self._filtrar_pruebas(
+                    lista, textos, prefijo="" if destino == etapa else "pruebas.", descartados=descartados,
+                    reemplazar=origen.pide_quitar(mensaje_usuario),
+                )
             if not lista:
                 continue
             nuevo, errs, campos = aplicar_cambios(self.proyecto.etapas[destino].artefacto, lista, ARTEFACTOS[destino])
@@ -243,19 +268,45 @@ class Orquestador:
                 plan[destino] = (nuevo, campos)
         return errores, (plan, descartados)
 
+    def _filtrar_pruebas(
+        self, cambios: list[Cambio], textos: list[str], prefijo: str, descartados: list[str], reemplazar: bool = False,
+    ) -> list[Cambio]:
+        """Quita de los cambios de "casos" las pruebas sin origen verificable (T94).
+
+        Igual que el respaldo de Producto (T65), un descarte no es un error: no provoca reintento y el resto
+        de las pruebas se guarda. Cada descarte queda como "casos.PR-03: motivo". Las pruebas que la IA no
+        reenvió se mantienen, salvo que el usuario haya pedido quitar alguna (`reemplazar`).
+        """
+        catalogo = origen.fuentes(self.proyecto)
+        salida = []
+        for cambio in cambios:
+            if cambio.campo.strip() != "casos":
+                salida.append(cambio)
+                continue
+            valor, fuera = origen.filtrar_casos(cambio.valor, catalogo, textos)
+            descartados.extend(f"{prefijo}casos.{motivo}" for motivo in fuera)
+            actuales = self.proyecto.etapas[Etapa.PRUEBAS].artefacto.get("casos") or []
+            valor = origen.combinar_casos(actuales, valor, reemplazar)
+            salida.append(cambio.model_copy(update={"valor": valor}))
+        return salida
+
     def turno(self, mensaje_usuario: str) -> ResultadoTurno:
+        """Mensaje libre (o respuesta a una pregunta). Lo atiende el agente de la etapa (T95): el Gestor de
+        pruebas en Pruebas y el Entrevistador en las demás."""
         etapa = self.etapa
         self._verificar_editable(etapa)
-        sistema = construir_sistema(etapa)
-        mensajes = construir_mensajes(self.proyecto, etapa, mensaje_usuario, self.historial_turnos)
+        agente = agentes.agente_de_turno(etapa)
+        sistema = construir_sistema(etapa, agente)
+        mensajes = construir_mensajes(self.proyecto, etapa, mensaje_usuario, self.historial_turnos, agente)
         respuesta, plan, reintentos = self._llamar(
             RespuestaTurno,
             sistema,
             mensajes,
             "respuesta_turno",
-            lambda r: self._preparar_cambios(etapa, r.cambios, mensaje_usuario),
+            lambda r: self._preparar_cambios(etapa, r.cambios, mensaje_usuario, agente=agente),
+            agente,
         )
-        return self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos)
+        return self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
 
     def iniciar(self) -> ResultadoTurno:
         """Primer turno automático al crear el proyecto: la IA lee la idea inicial, registra lo que ya
@@ -268,8 +319,8 @@ class Orquestador:
         if not necesita_inicio(self.proyecto):
             raise ErrorIdeator("La conversación de este proyecto ya comenzó.", "YA_INICIADO")
         etapa = Etapa.PRODUCTO
-        sistema = construir_sistema(etapa)
-        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_INICIAR, self.historial_turnos)
+        sistema = construir_sistema(etapa, Agente.ENTREVISTADOR)
+        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_INICIAR, self.historial_turnos, Agente.ENTREVISTADOR)
 
         def validar(respuesta: RespuestaTurno):
             # En el primer turno solo cuenta la idea inicial (la instrucción no la escribió el usuario) y
@@ -282,7 +333,7 @@ class Orquestador:
                 )
             return errores, plan
 
-        respuesta, plan, reintentos = self._llamar(RespuestaTurno, sistema, mensajes, "respuesta_turno", validar)
+        respuesta, plan, reintentos = self._llamar(RespuestaTurno, sistema, mensajes, "respuesta_turno", validar, Agente.ENTREVISTADOR)
         # Pocas preguntas cortas para empezar (T69); en el primer turno no hay nada que resolver ni contradecir.
         respuesta = respuesta.model_copy(
             update={
@@ -293,28 +344,41 @@ class Orquestador:
             }
         )
         idea = (self.proyecto.idea_inicial or "").strip()
-        return self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos)
+        return self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos, Agente.ENTREVISTADOR)
 
     def proponer(self) -> ResultadoTurno:
-        """La IA propone el artefacto completo de la etapa a partir de las aprobadas."""
+        """La IA propone el artefacto completo de la etapa a partir de las aprobadas: el Constructor en las
+        etapas técnicas y el Gestor de pruebas en Pruebas (T95)."""
         etapa = self.etapa
         self._verificar_editable(etapa)
         if etapa not in ETAPAS_CON_PROPUESTA:
-            raise ErrorIdeator("La propuesta automática está disponible en las etapas Datos, API, Frontend y Arquitectura.", "PROPUESTA_NO_DISPONIBLE")
+            raise ErrorIdeator("La propuesta automática está disponible en las etapas Datos, API, Frontend, Pruebas y Arquitectura.", "PROPUESTA_NO_DISPONIBLE")
+        agente = agentes.agente_de_propuesta(etapa)
         modelo = crear_modelo_propuesta(ARTEFACTOS[etapa])
-        sistema = construir_sistema(etapa)
-        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_PROPONER, self.historial_turnos)
+        sistema = construir_sistema(etapa, agente)
+        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_PROPONER, self.historial_turnos, agente)
         propuesta, _, reintentos = self._llamar(
-            modelo, sistema, mensajes, f"propuesta_{etapa.value}", lambda r: ([], None)
+            modelo, sistema, mensajes, f"propuesta_{etapa.value}", lambda r: ([], None), agente
         )
         artefacto = propuesta.artefacto.model_dump(mode="json")
+        descartados: list[str] = []
+        if etapa == Etapa.PRUEBAS:
+            # T94: en la propuesta también se guardan solo las pruebas con origen verificable.
+            casos, fuera = origen.filtrar_casos(
+                artefacto.get("casos", []), origen.fuentes(self.proyecto), textos_del_usuario(self.proyecto, None)
+            )
+            # Las pruebas que pidió el equipo (origen «usuario») no las reemplaza una propuesta nueva.
+            pedidas = [c for c in self.proyecto.etapas[etapa].artefacto.get("casos") or [] if str(c.get("origen", "")).lower() == origen.ORIGEN_USUARIO]
+            ids = {str(c.get("id", "")).upper() for c in casos if isinstance(c, dict)}
+            artefacto["casos"] = casos + [c for c in pedidas if str(c.get("id", "")).upper() not in ids]
+            descartados = [f"casos.{motivo}" for motivo in fuera]
         respuesta = RespuestaTurno(
             mensaje=propuesta.mensaje,
             preguntas_nuevas=propuesta.preguntas_nuevas,
             supuestos_nuevos=propuesta.supuestos_nuevos,
         )
-        plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, [])
-        return self._registrar(etapa, "[Pedí una propuesta completa de esta etapa]", respuesta, plan, reintentos)
+        plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
+        return self._registrar(etapa, "[Pedí una propuesta completa de esta etapa]", respuesta, plan, reintentos, agente)
 
     def responder(self, id_pregunta: str, texto: str) -> ResultadoTurno:
         """Responde una pregunta concreta pasando la respuesta por la IA para que la registre.
@@ -347,12 +411,13 @@ class Orquestador:
         respuesta: RespuestaTurno,
         plan_y_descartes: tuple[dict[Etapa, tuple[dict, list[str]]], list[str]],
         reintentos: int,
+        agente: Agente = Agente.ENTREVISTADOR,
     ) -> ResultadoTurno:
         from ideator.preparacion import preguntas_de_la_revision
 
         p = self.proyecto
         plan, descartados = plan_y_descartes
-        resultado = ResultadoTurno(mensaje=respuesta.mensaje, reintentos=reintentos, campos_descartados=descartados)
+        resultado = ResultadoTurno(mensaje=respuesta.mensaje, reintentos=reintentos, campos_descartados=descartados, agente=agente)
         for detalle in descartados:
             p.registrar("cambio_descartado", detalle, etapa)
 
@@ -490,7 +555,7 @@ class Orquestador:
                 resultado.supuestos_nuevos.append(p.agregar_supuesto(etapa, texto.strip()))
 
         p.mensajes.append(Mensaje(rol="usuario", etapa=etapa, contenido=mensaje_usuario))
-        p.mensajes.append(Mensaje(rol="asistente", etapa=etapa, contenido=respuesta.mensaje))
+        p.mensajes.append(Mensaje(rol="asistente", etapa=etapa, contenido=respuesta.mensaje, agente=agente))
         resultado.preguntas_resueltas.extend(self.cerrar_auditoria_cumplida())
         return resultado
 

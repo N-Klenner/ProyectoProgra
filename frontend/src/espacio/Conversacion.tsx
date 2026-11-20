@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { EtapaDetalle, Mensaje, Pregunta, Turno } from "../api/tipos";
 import { formatoFecha } from "../lib/formato";
+import { DESCRIPCION_AGENTE, NOMBRE_AGENTE } from "../lib/textos";
 import { IndicadorTrabajo, type Actividad } from "./IndicadorTrabajo";
 import { TarjetaPregunta, idTarjeta } from "./TarjetaPregunta";
 
@@ -10,11 +11,11 @@ interface Props {
   cargando: boolean;
   puedeEscribir: boolean;
   motivoNoEscribir: string | null;
-  trabajando: string | null; // texto de lo que está haciendo Ideator por un pedido de esta pestaña, o null
-  /** Lo que Ideator está haciendo ahora, pedido aquí o por otro integrante / otra pestaña (T88). Mientras
-   *  exista se muestra el indicador «Ideator está pensando…» sobre el cuadro de mensajes. */
+  trabajando: string | null; // texto de lo que está haciendo ThinkIT por un pedido de esta pestaña, o null
+  /** Lo que ThinkIT está haciendo ahora, pedido aquí o por otro integrante / otra pestaña (T88). Mientras
+   *  exista se muestra el indicador «ThinkIT está pensando…» sobre el cuadro de mensajes. */
   actividad?: Actividad | null;
-  /** Qué hacer ahora cuando Ideator terminó y no dejó ninguna pregunta en pantalla (T88). */
+  /** Qué hacer ahora cuando ThinkIT terminó y no dejó ninguna pregunta en pantalla (T88). */
   siguientePaso?: string | null;
   textoPendiente: string | null; // lo que el usuario acaba de enviar, mientras llega la respuesta
   ultimoTurno: Turno | null;
@@ -47,11 +48,12 @@ export const ACCIONES = new Map<string, string>([
 ]);
 
 const INVITACION: Record<string, string> = {
-  producto: "Cuéntale a Ideator tu idea: qué quieres construir y qué problema resuelve.",
+  producto: "Cuéntale a ThinkIT tu idea: qué quieres construir y qué problema resuelve.",
   datos: "Pide una propuesta del modelo de datos o describe las entidades que imaginas.",
   api: "Pide una propuesta de los endpoints a partir del modelo aprobado.",
   frontend: "Pide una propuesta de pantallas o describe cómo debería navegarse.",
-  arquitectura: "Pide a Ideator que recomiende una de las arquitecturas base y la justifique.",
+  pruebas: "Pide una propuesta de pruebas: cada una saldrá de un requisito, regla o caso borde ya aprobado.",
+  arquitectura: "Pide a ThinkIT que recomiende una de las arquitecturas base y la justifique.",
   revision: "Ejecuta la auditoría final para ver qué falta definir antes de generar los documentos.",
 };
 
@@ -72,7 +74,7 @@ type Elemento = { tipo: "mensaje"; mensaje: Mensaje } | { tipo: "pregunta"; preg
  *  puede aparecer varios turnos después del que la creó:
  *  - la que está abierta (la que está en pantalla) va al final, debajo del último mensaje;
  *  - una respondida en el chat va justo antes de su respuesta («Respuesta a P-002»);
- *  - el resto (resuelta por la IA, descartada...) va después del mensaje de Ideator del turno que la
+ *  - el resto (resuelta por la IA, descartada...) va después del mensaje de ThinkIT del turno que la
  *    creó, como en T70; si no tiene ese mensaje (la auditoría final), al final. */
 export function intercalar(mensajes: Mensaje[], preguntas: Pregunta[]): Elemento[] {
   const ordenadas = [...preguntas].sort((a, b) => a.codigo.localeCompare(b.codigo));
@@ -131,8 +133,13 @@ function NotaTurno({ turno }: { turno: Turno }) {
   if (turno.campos_cambiados.length) partes.push(`Registró: ${turno.campos_cambiados.join(", ")}`);
   // T67: lo que la IA dedujo sin que nadie lo dijera no se registra; se avisa para que el equipo lo
   // conteste en la conversación si sí lo quiere.
-  const descartados = (turno.campos_descartados ?? []).map((d) => d.split(":")[0].trim());
+  // T97: las pruebas sin origen verificable llegan como «casos.PR-03: motivo» (o «pruebas.casos.…» en la Revisión).
+  const todos = turno.campos_descartados ?? [];
+  const esPrueba = (d: string) => /^(pruebas\.)?casos\./.test(d);
+  const descartados = todos.filter((d) => !esPrueba(d)).map((d) => d.split(":")[0].trim());
   if (descartados.length) partes.push(`No registró, porque nadie lo dijo: ${descartados.join(", ")}`);
+  const pruebas = todos.filter(esPrueba).map((d) => d.replace(/^(pruebas\.)?casos\./, ""));
+  if (pruebas.length) partes.push(`No guardó estas pruebas, porque su origen no se pudo verificar: ${pruebas.join("; ")}`);
   // Las preguntas nuevas y las contradicciones ya aparecen como tarjetas en el chat (T70).
   if (turno.preguntas_resueltas.length) partes.push(`Resueltas: ${turno.preguntas_resueltas.join(", ")}`);
   // T75: la IA revisó la fila y sacó lo que ya no aplicaba (se ve en el índice como «Ya no aplica»).
@@ -214,7 +221,7 @@ export function Conversacion({
         {!cargando && mensajes.length === 0 && !trabajando && !errorInicio && <p className="secundario">{INVITACION[etapa.tipo]}</p>}
         {errorInicio && !trabajando && (
           <div className="aviso aviso-error" role="alert" style={{ display: "grid", gap: "0.5rem" }}>
-            <span>Ideator no pudo leer tu idea para hacer la primera pregunta: {errorInicio}</span>
+            <span>ThinkIT no pudo leer tu idea para hacer la primera pregunta: {errorInicio}</span>
             <span>Puedes reintentar o escribirle tú el primer mensaje.</span>
             {alReintentarInicio && (
               <div>
@@ -248,14 +255,20 @@ export function Conversacion({
           }
           const m = elemento.mensaje;
           return m.rol === "usuario" && ACCIONES.has(m.contenido) ? (
-            // Acciones registradas por Ideator (por ejemplo, pedir una propuesta), no texto escrito
+            // Acciones registradas por ThinkIT (por ejemplo, pedir una propuesta), no texto escrito
             <p key={m.id} className="mensaje-accion">
               {m.autor_nombre ?? "Un integrante"} {ACCIONES.get(m.contenido)}, {formatoFecha(m.creado_en)}
             </p>
           ) : (
           <div key={m.id} className={`mensaje mensaje-${m.rol}`}>
             <span className="mensaje-autor">
-              {m.autor_nombre ?? (m.rol === "asistente" ? "Ideator" : "Integrante")}, {formatoFecha(m.creado_en)}
+              {m.autor_nombre ?? (m.rol === "asistente" ? "ThinkIT" : "Integrante")}, {formatoFecha(m.creado_en)}
+              {m.rol === "asistente" && (
+                // T97: qué agente respondió (los mensajes anteriores a T96 llegan como del Entrevistador)
+                <span className={`etiqueta-agente agente-${m.agente ?? "entrevistador"}`} title={DESCRIPCION_AGENTE[m.agente ?? "entrevistador"]}>
+                  {NOMBRE_AGENTE[m.agente ?? "entrevistador"]}
+                </span>
+              )}
             </span>
             {m.rol === "usuario" ? <CuerpoUsuario contenido={m.contenido} /> : <div className="mensaje-cuerpo">{m.contenido}</div>}
           </div>
@@ -319,7 +332,7 @@ export function Conversacion({
               </div>
             )}
             <label className="oculto-visual" htmlFor="mensaje">
-              {destino ? `Respuesta a ${destino.codigo}` : "Mensaje para Ideator"}
+              {destino ? `Respuesta a ${destino.codigo}` : "Mensaje para ThinkIT"}
             </label>
             <div className="redactor-fila">
               <textarea

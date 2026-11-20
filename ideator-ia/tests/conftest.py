@@ -122,6 +122,54 @@ FRONTEND = {
     "formatos": ["Precio: $1.990"],
 }
 
+# T94: pruebas con origen verificado (citan textos del PRODUCTO y la API de arriba).
+PRUEBAS = {
+    "enfoque": "Unitarias para las reglas de búsqueda y stock; funcionales para buscar y ver una sucursal.",
+    "casos": [
+        {
+            "id": "PR-01", "nombre": "Sugiere desde 3 caracteres", "tipo": "unitaria", "clase": "normal",
+            "origen": "RF-01", "cita": "Sugerencias desde 3 caracteres", "componente": "EP-01",
+            "dado": "Existe 'Paracetamol 500 mg'", "cuando": "Se escribe 'par'", "entonces": "Aparece 'Paracetamol 500 mg'",
+        },
+        {
+            "id": "PR-02", "nombre": "No sugiere con 2 caracteres", "tipo": "unitaria", "clase": "borde",
+            "origen": "RF-01", "cita": "Sugerencias desde 3 caracteres", "componente": "EP-01",
+            "dado": "Existe 'Paracetamol 500 mg'", "cuando": "Se escribe 'pa'", "entonces": "Responde 422 sin sugerencias",
+        },
+        {
+            "id": "PR-03", "nombre": "Lista solo sucursales con stock", "tipo": "funcional", "clase": "normal",
+            "origen": "RF-02", "cita": "Solo con stock", "componente": "EP-02",
+            "dado": "Sucursal A con 4 unidades y B con 0", "cuando": "Se listan las sucursales", "entonces": "Solo aparece A",
+        },
+        {
+            "id": "PR-04", "nombre": "Sucursal inexistente", "tipo": "funcional", "clase": "error",
+            "origen": "EP-02", "cita": "404 No existe", "componente": "EP-02",
+            "dado": "No existe la sucursal 999", "cuando": "Se pide su detalle", "entonces": "Responde 404",
+        },
+        {
+            "id": "PR-05", "nombre": "Stock cero no se muestra", "tipo": "unitaria", "clase": "borde",
+            "origen": "RN-01", "cita": "Solo sucursales con stock", "componente": "Regla de stock",
+            "dado": "Sucursal con cantidad 0", "cuando": "Se arma la lista", "entonces": "No aparece",
+        },
+        {
+            "id": "PR-06", "nombre": "Sin conexión", "tipo": "funcional", "clase": "error",
+            "origen": "CB-01", "cita": "Sin conexión: Mensaje y reintentar", "componente": "PANT-01",
+            "dado": "El teléfono no tiene internet", "cuando": "Se busca", "entonces": "Se ve un mensaje y el botón Reintentar",
+        },
+        {
+            "id": "PR-07", "nombre": "Sucursal sin stock no aparece", "tipo": "funcional", "clase": "borde",
+            "origen": "RF-02", "cita": "Solo con stock", "componente": "EP-02",
+            "dado": "Todas las sucursales con 0 unidades", "cuando": "Se listan", "entonces": "Lista vacía con mensaje",
+        },
+    ],
+    "datos_prueba": [
+        {
+            "nombre": "cadenas", "entidad": "cadena", "proposito": "Pruebas y demo",
+            "registros": '[{"id": 1, "nombre": "Cadena Norte"}, {"id": 2, "nombre": "Cadena Sur"}]',
+        }
+    ],
+}
+
 ARQUITECTURA = {
     "arquitectura_base": "movil-api-procesos",
     "justificacion": "La extracción requiere procesos largos (RF-02).",
@@ -151,6 +199,7 @@ ARTEFACTOS = {
     Etapa.DATOS: DATOS,
     Etapa.API: API,
     Etapa.FRONTEND: FRONTEND,
+    Etapa.PRUEBAS: PRUEBAS,
     Etapa.ARQUITECTURA: ARQUITECTURA,
 }
 

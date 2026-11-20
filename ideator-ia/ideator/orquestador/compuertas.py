@@ -28,6 +28,7 @@ CAMPOS_DOCUMENTOS: dict[Etapa, dict[str, str]] = {
     Etapa.DATOS: {"explicacion": "Falta la explicación general del modelo de datos."},
     Etapa.API: {"convenciones.ruta_base": "Falta la ruta base de la API en las convenciones (por ejemplo, /api)."},
     Etapa.FRONTEND: {"plataforma": "Falta la plataforma del frontend (web, móvil o escritorio)."},
+    Etapa.PRUEBAS: {"casos": "Faltan las pruebas: cada requisito necesita pruebas que verifiquen sus criterios de aceptación."},
     Etapa.ARQUITECTURA: {
         "stack": "Falta el stack: tecnología, versión y librerías principales de cada capa.",
         "base_datos": "Falta la tecnología de la base de datos.",
@@ -39,7 +40,7 @@ CAMPOS_DOCUMENTOS: dict[Etapa, dict[str, str]] = {
         "detalle_componentes": "Falta el diseño interno de los componentes (capas, manejo de errores, tareas programadas).",
         "variables_entorno": "Faltan las variables de entorno.",
         "ambientes": "Faltan los ambientes (desarrollo, pruebas, producción).",
-        "pruebas": "Faltan las pruebas unitarias y funcionales esperadas.",
+        "pruebas": "Falta cómo se automatizan las pruebas (herramienta, carpeta y comando para correrlas).",
     },
 }
 
@@ -112,6 +113,15 @@ def checklist(proyecto: Proyecto, etapa: Etapa) -> list[str]:
             # T79: el boceto de cada pantalla se dibuja con sus componentes; sin ellos queda vacío.
             if not pantalla.componentes and not pantalla.wireframe:
                 faltas.append(f"{pantalla.id} no tiene componentes: sin ellos su boceto queda vacío.")
+    elif etapa == Etapa.PRUEBAS:
+        # T94: cobertura. Cada requisito con pruebas para todos sus criterios y al menos un caso borde o de
+        # error (no solo el ejemplo feliz), y cada regla y caso borde de Producto con su prueba.
+        from ideator.orquestador.origen import faltas_de_cobertura
+
+        if not proyecto.artefacto(etapa).enfoque:
+            faltas.append("Falta el enfoque: qué se cubre con pruebas unitarias y qué con funcionales.")
+        if proyecto.artefacto(etapa).casos:
+            faltas.extend(faltas_de_cobertura(proyecto))
     elif etapa == Etapa.ARQUITECTURA:
         ar = proyecto.artefacto(etapa)
         if not ar.arquitectura_base:

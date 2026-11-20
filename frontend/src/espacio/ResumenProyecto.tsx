@@ -4,8 +4,8 @@ import { api } from "../api/endpoints";
 import type { EtapaDetalle, TipoEtapa } from "../api/tipos";
 import { Dialogo } from "../componentes/Dialogo";
 
-// T80: revisión consolidada. Junta en una sola vista las decisiones principales de las cinco etapas
-// (problema, usuarios, MVP, requisitos, datos, API, interfaz y arquitectura), con lo que falta en cada una,
+// T80: revisión consolidada. Junta en una sola vista las decisiones principales de las seis etapas
+// (problema, usuarios, MVP, requisitos, datos, API, interfaz, pruebas (T97) y arquitectura), con lo que falta en cada una,
 // para revisarlas antes de generar los documentos.
 
 type Dato = Record<string, unknown>;
@@ -13,7 +13,7 @@ const lista = (v: unknown): Dato[] => (Array.isArray(v) ? (v as Dato[]) : []);
 const textos = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 const texto = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
 
-const ETAPAS: TipoEtapa[] = ["producto", "datos", "api", "frontend", "arquitectura"];
+const ETAPAS: TipoEtapa[] = ["producto", "datos", "api", "frontend", "pruebas", "arquitectura"];
 const MAXIMO = 8; // elementos por lista antes de resumir con «y N más»
 
 function Item({ titulo, children, vacio }: { titulo: string; children?: ReactNode; vacio?: boolean }) {
@@ -78,6 +78,14 @@ function Contenido({ tipo, a }: { tipo: TipoEtapa; a: Dato }) {
           titulo="Pantallas"
           valores={lista(a.pantallas).map((p) => `${texto(p.id)} ${texto(p.nombre)}${textos(p.roles).length ? ` (${textos(p.roles).join(", ")})` : ""}`)}
         />
+      </>
+    );
+  if (tipo === "pruebas")
+    return (
+      <>
+        <Item titulo="Enfoque" vacio={!texto(a.enfoque)}>{texto(a.enfoque)}</Item>
+        <Varios titulo="Pruebas" valores={lista(a.casos).map((c) => `${texto(c.id)} ${texto(c.nombre)} (origen: ${texto(c.origen)})`)} />
+        <Varios titulo="Datos de prueba" valores={lista(a.datos_prueba).map((d) => `${texto(d.nombre)} (${texto(d.entidad)})`)} />
       </>
     );
   return (

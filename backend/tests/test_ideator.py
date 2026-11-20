@@ -12,7 +12,7 @@ from app.modelos_ideator import EstadoIdeator, Mensaje, Pregunta
 from conftest import agregar_miembro
 from datos_ideator import ARTEFACTOS
 
-ORDEN = ["producto", "datos", "api", "frontend", "arquitectura"]
+ORDEN = ["producto", "datos", "api", "frontend", "pruebas", "arquitectura"]
 
 
 def url(proyecto, ruta=""):
@@ -41,7 +41,7 @@ def test_proyecto_nuevo_parte_en_producto(ana, proyecto):
     assert resumen["etapa_actual"] == "producto"
     assert [(e["tipo"], e["estado"]) for e in resumen["etapas"]] == [
         ("producto", "en_curso"), ("datos", "bloqueada"), ("api", "bloqueada"),
-        ("frontend", "bloqueada"), ("arquitectura", "bloqueada"), ("revision", "bloqueada"),
+        ("frontend", "bloqueada"), ("pruebas", "bloqueada"), ("arquitectura", "bloqueada"), ("revision", "bloqueada"),
     ]
     assert resumen["listo_para_generar"] is False
     assert resumen["ocupado"] is None
@@ -100,7 +100,7 @@ def test_turno_guarda_artefacto_preguntas_mensajes_y_auditoria(app, ana, proyect
     assert etapa["preguntas"][0]["sugerencia"].startswith("Lo habitual")
 
     historial = ana.get(url(proyecto, "/etapas/producto/mensajes")).json()
-    assert [(m["rol"], m["autor_nombre"]) for m in historial] == [("usuario", "Ana"), ("asistente", "Ideator")]
+    assert [(m["rol"], m["autor_nombre"]) for m in historial] == [("usuario", "Ana"), ("asistente", "ThinkIT")]
 
     # La IA recibió el contexto del proyecto
     assert "Comparar precios de farmacias" in ia.llamadas[0]["mensajes"][-1]["content"]
@@ -264,7 +264,8 @@ def test_reabrir_desactualiza_las_siguientes(ana, proyecto):
     assert r.json()["desactualizadas"] == ["api", "frontend"]
     estados = {e["tipo"]: e["estado"] for e in r.json()["resumen"]["etapas"]}
     assert estados == {"producto": "aprobada", "datos": "en_curso", "api": "desactualizada",
-                       "frontend": "desactualizada", "arquitectura": "bloqueada", "revision": "bloqueada"}
+                       "frontend": "desactualizada", "pruebas": "bloqueada", "arquitectura": "bloqueada",
+                       "revision": "bloqueada"}
     # reaprobar sin cambios no duplica la versión guardada
     assert ana.post(url(proyecto, "/etapas/datos/aprobar")).status_code == 200
     assert len(ana.get(url(proyecto, "/etapas/datos")).json()["versiones_aprobadas"]) == 1

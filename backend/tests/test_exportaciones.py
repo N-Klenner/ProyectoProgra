@@ -53,7 +53,7 @@ def test_flujo_completo_hasta_descargar_los_documentos(ana, nuevo_cliente, proye
     r = ana.post(url(proyecto, "/exportaciones"))
     assert r.status_code == 201, r.text
     exportacion = r.json()
-    assert exportacion["archivos"] == ["especificacion-producto.md", "arquitectura.md"]
+    assert exportacion["archivos"] == ["especificacion-producto.md", "arquitectura.md", "pruebas.md"]  # T96
     assert exportacion["generado_por"] == "Ana"
 
     # cualquier miembro descarga
@@ -68,7 +68,7 @@ def test_flujo_completo_hasta_descargar_los_documentos(ana, nuevo_cliente, proye
 
     paquete = viewer.get(f"{base}/zip")
     assert paquete.headers["content-type"] == "application/zip"
-    assert sorted(zipfile.ZipFile(io.BytesIO(paquete.content)).namelist()) == ["arquitectura.md", "especificacion-producto.md"]
+    assert sorted(zipfile.ZipFile(io.BytesIO(paquete.content)).namelist()) == ["arquitectura.md", "especificacion-producto.md", "pruebas.md"]
 
     assert [e["id"] for e in viewer.get(url(proyecto, "/exportaciones")).json()] == [exportacion["id"]]
     acciones = [r["accion"] for r in ana.get(url(proyecto, "/auditoria")).json()]

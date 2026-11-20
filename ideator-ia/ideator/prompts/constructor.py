@@ -10,18 +10,23 @@ from pydantic import BaseModel
 
 from ideator.catalogo import arquitecturas_base
 from ideator.esquemas.artefactos import ARTEFACTOS
-from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, EstadoPregunta, Etapa
+from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, Agente, EstadoEtapa, EstadoPregunta, Etapa
 from ideator.esquemas.proyecto import Proyecto
-from ideator.orquestador import cola
+from ideator.orquestador import agentes, cola
 from ideator.orquestador.compuertas import pendientes
-from ideator.prompts.textos import ETAPAS, REGLAS_COMUNES, SISTEMA_PREPARACION
+from ideator.prompts.textos import ETAPAS, SISTEMA_PREPARACION
 
 
-def construir_sistema(etapa: Etapa) -> str:
+def construir_sistema(etapa: Etapa, agente: Agente | None = None) -> str:
+    """Prompt de sistema: las reglas del agente (T95) y la guía de la etapa.
+
+    Sin `agente`, el que responde un mensaje libre en esa etapa (el Entrevistador, o el Gestor en Pruebas).
+    """
+    agente = agente or agentes.agente_de_turno(etapa)
     textos = ETAPAS[etapa]
     numero = ORDEN_ETAPAS.index(etapa) + 1
     return (
-        f"{REGLAS_COMUNES}\n"
+        f"{agentes.reglas(agente)}\n"
         f"ETAPA ACTUAL: {numero} de {len(ORDEN_ETAPAS)}, {NOMBRES_ETAPA[etapa]}\n"
         f"OBJETIVO: {textos['objetivo']}\n\n"
         f"CÓMO TRABAJAR EN ESTA ETAPA:\n{textos['guia']}\n\n"
@@ -92,7 +97,13 @@ def fila_para_la_ia(proyecto: Proyecto, etapa: Etapa) -> list[dict]:
     ]
 
 
-def contexto_proyecto(proyecto: Proyecto, etapa: Etapa) -> dict:
+def contexto_proyecto(proyecto: Proyecto, etapa: Etapa, agente: Agente | None = None) -> dict:
+    """Contexto en JSON que recibe la IA. Con `agente`, recortado a lo que ese agente usa (T95)."""
+    contexto = _contexto_general(proyecto, etapa)
+    return agentes.recortar_contexto(agente, etapa, contexto) if agente else contexto
+
+
+def _contexto_general(proyecto: Proyecto, etapa: Etapa) -> dict:
     anteriores = ORDEN_ETAPAS[: ORDEN_ETAPAS.index(etapa)]
     aprobadas = {
         e.value: _sin_vacios(proyecto.etapas[e].artefacto)
@@ -124,6 +135,12 @@ def contexto_proyecto(proyecto: Proyecto, etapa: Etapa) -> dict:
         }
     if etapa == Etapa.ARQUITECTURA:
         contexto["catalogo_arquitecturas"] = arquitecturas_base()
+    if etapa == Etapa.PRUEBAS:
+        # T94: de qué se puede sacar una prueba (con el ID y el texto exacto a citar) y qué falta cubrir.
+        from ideator.orquestador.origen import faltas_de_cobertura, fuentes_para_la_ia
+
+        contexto["fuentes_de_pruebas"] = fuentes_para_la_ia(proyecto)
+        contexto["cobertura_pendiente"] = faltas_de_cobertura(proyecto)
     return contexto
 
 
@@ -145,8 +162,11 @@ def _historial(proyecto: Proyecto, etapa: Etapa, max_turnos: int) -> list[dict]:
     return historial
 
 
-def construir_mensajes(proyecto: Proyecto, etapa: Etapa, mensaje_usuario: str, max_turnos: int = 8) -> list[dict]:
-    contexto = json.dumps(contexto_proyecto(proyecto, etapa), ensure_ascii=False, separators=(",", ":"))
+def construir_mensajes(
+    proyecto: Proyecto, etapa: Etapa, mensaje_usuario: str, max_turnos: int = 8, agente: Agente | None = None,
+) -> list[dict]:
+    agente = agente or agentes.agente_de_turno(etapa)
+    contexto = json.dumps(contexto_proyecto(proyecto, etapa, agente), ensure_ascii=False, separators=(",", ":"))
     final = f"CONTEXTO DEL PROYECTO (JSON):\n{contexto}\n\nMENSAJE DEL USUARIO:\n{mensaje_usuario}"
     return [*_historial(proyecto, etapa, max_turnos), {"role": "user", "content": final}]
 

@@ -1,4 +1,4 @@
-import type { EstadoEtapa, Rol } from "../api/tipos";
+import type { Agente, EstadoEtapa, Rol } from "../api/tipos";
 
 export const NOMBRE_ROL: Record<Rol, string> = {
   owner: "Owner",
@@ -10,6 +10,19 @@ export const DESCRIPCION_ROL: Record<Rol, string> = {
   owner: "Todo, incluido invitar y quitar miembros",
   editor: "Conversa, edita, aprueba y genera",
   viewer: "Solo lee y descarga",
+};
+
+/** T97: los tres agentes de IA, como se muestran sobre cada respuesta. */
+export const NOMBRE_AGENTE: Record<Agente, string> = {
+  entrevistador: "Entrevistador",
+  constructor: "Constructor",
+  pruebas: "Gestor de pruebas",
+};
+
+export const DESCRIPCION_AGENTE: Record<Agente, string> = {
+  entrevistador: "Conversa con el equipo y registra lo que decide",
+  constructor: "Propone el diseño técnico a partir de lo aprobado y revisa la especificación antes de generar",
+  pruebas: "Arma las pruebas a partir de lo aprobado y verifica de dónde sale cada una",
 };
 
 export const NOMBRE_ESTADO: Record<EstadoEtapa, string> = {
@@ -27,7 +40,7 @@ export const ERRORES_SSO: Record<string, string> = {
   sso_email_no_verificado: "Tu email de Google no está verificado.",
   // T89: Google se vincula a la cuenta con contraseña del mismo email; este código ya no lo envía el backend.
   sso_email_en_uso: "Ya existe una cuenta con ese email. Entra con tu contraseña.",
-  sso_otra_cuenta_google: "Esa cuenta de Ideator ya está vinculada a otra cuenta de Google. Entra con esa cuenta o con tu contraseña.",
+  sso_otra_cuenta_google: "Esa cuenta de ThinkIT ya está vinculada a otra cuenta de Google. Entra con esa cuenta o con tu contraseña.",
 };
 
 /** Qué hacer cuando la API devuelve ciertos códigos. El mensaje del backend ya viene en español. */
@@ -50,6 +63,7 @@ const ACCIONES: Record<string, string> = {
   miembro_salio: "salió del proyecto",
   artefacto_actualizado: "actualizó la etapa",
   etapa_aprobada: "aprobó la etapa",
+  etapa_aprobada_forzada: "aprobó la etapa con pendientes",
   etapa_reabierta: "reabrió la etapa",
   pregunta_descartada: "descartó una pregunta",
   pregunta_reclasificada: "cambió si una pregunta bloquea",

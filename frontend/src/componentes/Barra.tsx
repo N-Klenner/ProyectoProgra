@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useSesion } from "../auth/sesion";
 import { useAvisos } from "./avisos";
+import { Marca } from "./Marca";
 import { TuCuenta } from "./TuCuenta";
 
 export function Barra({ children }: { children?: ReactNode }) {
@@ -21,10 +22,7 @@ export function Barra({ children }: { children?: ReactNode }) {
 
   return (
     <header className="barra">
-      <Link to="/" className="marca">
-        <img src="/icono.svg" alt="" />
-        Ideator
-      </Link>
+      <Marca a="/" />
       <div className="subbarra barra-centro">
         {children}
       </div>

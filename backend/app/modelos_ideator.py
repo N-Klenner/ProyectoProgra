@@ -1,4 +1,4 @@
-"""Tablas del proceso de definición de Ideator (parte 3).
+"""Tablas del proceso de definición de ThinkIT (parte 3).
 
 El núcleo de IA trabaja sobre un objeto `Proyecto` en memoria. Estas tablas guardan ese estado de
 forma normalizada (consultable por SQL) y el puente de `app.servicios.estado_ideator` lo carga y guarda.
@@ -24,7 +24,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modelos import Base, Fecha, IdSecuencial, JsonDoc, ahora
 
-ETAPAS = ("producto", "datos", "api", "frontend", "arquitectura", "revision")
+ETAPAS = ("producto", "datos", "api", "frontend", "pruebas", "arquitectura", "revision")  # "pruebas" desde la migración 0007
+AGENTES = ("entrevistador", "constructor", "pruebas")  # T95/T96
 ESTADOS_ETAPA = ("bloqueada", "en_curso", "desactualizada", "aprobada")
 ESTADOS_PREGUNTA = ("abierta", "respondida", "descartada")
 ORIGENES_PREGUNTA = ("ia", "contradiccion", "preparacion")
@@ -131,6 +132,7 @@ class Mensaje(Base):
     __table_args__ = (
         CheckConstraint("rol IN ('usuario', 'asistente')", name="ck_mensaje_rol"),
         CheckConstraint(f"etapa IN ({_en(ETAPAS)})", name="ck_mensaje_etapa"),
+        CheckConstraint(f"agente IS NULL OR agente IN ({_en(AGENTES)})", name="ck_mensaje_agente"),
         Index("ix_mensaje_proyecto_etapa", "proyecto_id", "etapa", "id"),
     )
 
@@ -139,12 +141,13 @@ class Mensaje(Base):
     etapa: Mapped[str] = mapped_column(String(20))
     rol: Mapped[str] = mapped_column(String(10))
     autor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("usuario.id", ondelete="SET NULL"))  # NULL = la IA
+    agente: Mapped[str | None] = mapped_column(String(20))  # qué agente respondió (migración 0007); NULL en los del usuario
     contenido: Mapped[str] = mapped_column(Text)
     creado_en: Mapped[datetime] = mapped_column(Fecha, default=ahora)
 
 
 class Exportacion(Base):
-    """Los dos documentos generados, guardados tal como se entregaron."""
+    """Los documentos generados, guardados tal como se entregaron (desde la migración 0007, también pruebas.md)."""
 
     __tablename__ = "exportacion"
     __table_args__ = (Index("ix_exportacion_proyecto_fecha", "proyecto_id", "creado_en"),)
@@ -155,6 +158,7 @@ class Exportacion(Base):
     version_contenido: Mapped[int] = mapped_column(Integer)
     especificacion_md: Mapped[str] = mapped_column(Text)
     arquitectura_md: Mapped[str] = mapped_column(Text)
+    pruebas_md: Mapped[str | None] = mapped_column(Text)  # NULL en las exportaciones anteriores a T96
     creado_en: Mapped[datetime] = mapped_column(Fecha, default=ahora)
 
 

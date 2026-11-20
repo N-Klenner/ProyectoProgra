@@ -1,4 +1,4 @@
-"""Interfaz de terminal para conversar con Ideator mientras no existe la app web.
+"""Interfaz de terminal para conversar con ThinkIT mientras no existe la app web.
 
 Uso:
     python -m ideator nuevo                 # crea un proyecto y empieza la entrevista
@@ -22,10 +22,11 @@ from rich.table import Table
 
 from ideator.almacenamiento import cargar, guardar, ruta_proyecto
 from ideator.config import Config, cargar_config
-from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, Etapa, Pregunta
+from ideator.esquemas.comunes import NOMBRES_AGENTE, NOMBRES_ETAPA, ORDEN_ETAPAS, Agente, EstadoEtapa, Etapa, Pregunta
 from ideator.esquemas.proyecto import Proyecto
+from ideator.marca import MARCA
 from ideator.orquestador import ErrorIdeator, Orquestador, ResultadoTurno, verificar_etapa
-from ideator.proveedores import ErrorProveedor, crear_proveedor
+from ideator.proveedores import ErrorProveedor, crear_equipo
 
 consola = Console()
 
@@ -34,11 +35,11 @@ AYUDA = """\
 
 | Comando | Qué hace |
 | --- | --- |
-| *(texto libre)* | Responder o conversar con Ideator en la etapa actual |
+| *(texto libre)* | Responder o conversar con ThinkIT en la etapa actual |
 | `/responder P-003 texto` | Responder una pregunta concreta |
 | `/preguntas` | Ver las preguntas abiertas |
 | `/artefacto [etapa]` | Ver lo registrado en una etapa (JSON) |
-| `/estado` | Estado de las seis etapas |
+| `/estado` | Estado de las siete etapas |
 | `/proponer` | La IA propone el artefacto completo (Datos, API, Frontend, Arquitectura) |
 | `/aprobar` | Aprobar la etapa actual (solo la impiden las bloqueantes; lo demás queda pendiente) |
 | `/reabrir <etapa>` | Reabrir una etapa aprobada (las siguientes quedan desactualizadas) |
@@ -62,10 +63,11 @@ class Sesion:
         self.proyecto = proyecto
         self.ruta = ruta
         self.config = config
-        proveedor = crear_proveedor(config)
+        equipo = crear_equipo(config)  # T95: un proveedor por agente (o el mismo para los tres)
+        proveedor = equipo[Agente.ENTREVISTADOR]
         self.orquestador = Orquestador(
             proyecto,
-            proveedor,
+            equipo,
             max_reintentos=config.max_reintentos,
             historial_turnos=config.historial_turnos,
         )
@@ -94,11 +96,11 @@ class Sesion:
             consola.print(f"  [dim]Orientación: {p.sugerencia}[/]")
 
     def mostrar_resultado(self, r: ResultadoTurno) -> None:
-        consola.print(Panel(Markdown(r.mensaje), title="Ideator", border_style="blue"))
+        consola.print(Panel(Markdown(r.mensaje), title=f"{MARCA} · {NOMBRES_AGENTE[r.agente]}", border_style="blue"))
         if r.campos_cambiados:
             consola.print(f"[green]Registrado:[/] {', '.join(r.campos_cambiados)}")
         if r.campos_descartados:
-            consola.print(f"[yellow]No registrado (no lo dijiste):[/] {'; '.join(r.campos_descartados)}")
+            consola.print(f"[yellow]No registrado (sin respaldo u origen verificable):[/] {'; '.join(r.campos_descartados)}")
         if r.preguntas_resueltas:
             consola.print(f"[green]Resueltas:[/] {', '.join(p.id for p in r.preguntas_resueltas)}")
         for p in r.contradicciones:
@@ -189,7 +191,7 @@ class Sesion:
                     consola.print("Escribe un mensaje o usa /proponer para empezar la etapa.")
         elif comando == "/reabrir":
             if not argumentos:
-                consola.print("Uso: /reabrir producto|datos|api|frontend|arquitectura")
+                consola.print("Uso: /reabrir producto|datos|api|frontend|pruebas|arquitectura")
             else:
                 afectadas = self.orquestador.reabrir(Etapa(argumentos[0].lower()))
                 consola.print(f"Etapa reabierta. Desactualizadas: {', '.join(NOMBRES_ETAPA[e] for e in afectadas) or 'ninguna'}.")
@@ -307,28 +309,35 @@ def cmd_probar(config: Config) -> None:
             f"max_tokens: {config.claude_max_tokens}"
             + (f" · esfuerzo: {config.claude_esfuerzo}" if config.claude_esfuerzo else "")
         )
-    proveedor = crear_proveedor(config)
-    consola.print(f"Probando {proveedor.descripcion()}...")
-    texto = proveedor.generar_json(
-        "Responde en JSON.",
-        [{"role": "user", "content": "Saluda en español y elige un número del 1 al 10."}],
-        esquema_para_llm(Saludo),
-        "saludo",
-    )
-    consola.print(f"Respuesta: {texto}")
-    try:
-        Saludo.model_validate(extraer_json(texto))
-    except Exception as error:  # ValidationError o JSON mal formado
-        consola.print(
-            "[yellow]La conexión funciona, pero el JSON no cumple el esquema. Prueba otro modelo "
-            f"o LMSTUDIO_JSON_SCHEMA=false.[/]\n{error}"
+    # T95: se prueba cada modelo distinto que usan los agentes.
+    equipo = crear_equipo(config)
+    probados: list[int] = []
+    for agente, proveedor in equipo.items():
+        if id(proveedor) in probados:
+            continue
+        probados.append(id(proveedor))
+        usan = ", ".join(NOMBRES_AGENTE[a] for a, p in equipo.items() if p is proveedor)
+        consola.print(f"Probando {proveedor.descripcion()} ({usan})...")
+        texto = proveedor.generar_json(
+            "Responde en JSON.",
+            [{"role": "user", "content": "Saluda en español y elige un número del 1 al 10."}],
+            esquema_para_llm(Saludo),
+            "saludo",
         )
-        sys.exit(2)
+        consola.print(f"Respuesta: {texto}")
+        try:
+            Saludo.model_validate(extraer_json(texto))
+        except Exception as error:  # ValidationError o JSON mal formado
+            consola.print(
+                "[yellow]La conexión funciona, pero el JSON no cumple el esquema. Prueba otro modelo "
+                f"o LMSTUDIO_JSON_SCHEMA=false.[/]\n{error}"
+            )
+            sys.exit(2)
     consola.print("[green]La conexión funciona y el modelo entrega JSON válido.[/]")
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="ideator", description="Núcleo de IA de Ideator")
+    parser = argparse.ArgumentParser(prog="ideator", description="Núcleo de IA de ThinkIT")
     sub = parser.add_subparsers(dest="comando")
     sub.add_parser("nuevo", help="Crear un proyecto e iniciar la entrevista")
     abrir = sub.add_parser("abrir", help="Continuar un proyecto guardado")

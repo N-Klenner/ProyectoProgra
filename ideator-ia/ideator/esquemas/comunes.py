@@ -24,6 +24,7 @@ class Etapa(str, Enum):
     DATOS = "datos"
     API = "api"
     FRONTEND = "frontend"
+    PRUEBAS = "pruebas"  # T94: pruebas unitarias y funcionales con origen verificado
     ARQUITECTURA = "arquitectura"
     REVISION = "revision"
 
@@ -33,6 +34,7 @@ ORDEN_ETAPAS: list[Etapa] = [
     Etapa.DATOS,
     Etapa.API,
     Etapa.FRONTEND,
+    Etapa.PRUEBAS,
     Etapa.ARQUITECTURA,
     Etapa.REVISION,
 ]
@@ -42,8 +44,28 @@ NOMBRES_ETAPA: dict[Etapa, str] = {
     Etapa.DATOS: "Modelo de datos",
     Etapa.API: "Backend y API",
     Etapa.FRONTEND: "Frontend",
+    Etapa.PRUEBAS: "Pruebas",
     Etapa.ARQUITECTURA: "Arquitectura",
     Etapa.REVISION: "Revisión final",
+}
+
+
+class Agente(str, Enum):
+    """Los tres agentes de IA (T95). Cada uno tiene su prompt, su contexto y lo que puede modificar.
+
+    No conversan entre ellos con la IA: se comunican por el estado del proyecto (lo aprobado, la fila de
+    preguntas y los pendientes), que el orquestador les entrega. Ver `ideator/orquestador/agentes.py`.
+    """
+
+    ENTREVISTADOR = "entrevistador"  # conversa con el equipo y registra lo que decide
+    CONSTRUCTOR = "constructor"  # propone las etapas técnicas y audita la especificación antes de los .md
+    PRUEBAS = "pruebas"  # gestor de pruebas: deriva las pruebas de lo aprobado y verifica su origen
+
+
+NOMBRES_AGENTE: dict[Agente, str] = {
+    Agente.ENTREVISTADOR: "Entrevistador",
+    Agente.CONSTRUCTOR: "Constructor",
+    Agente.PRUEBAS: "Gestor de pruebas",
 }
 
 
@@ -86,6 +108,7 @@ class Mensaje(Base):
     rol: Literal["usuario", "asistente"]
     etapa: Etapa
     contenido: str
+    agente: Agente | None = None  # T95: qué agente escribió la respuesta (None en los mensajes del usuario)
     creado_en: datetime = Field(default_factory=ahora)
 
 

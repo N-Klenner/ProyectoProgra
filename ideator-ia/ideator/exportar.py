@@ -1,4 +1,6 @@
-"""Módulo 1 (salida): genera los dos documentos Markdown a partir de los artefactos aprobados.
+"""Módulo 1 (salida): genera los documentos Markdown a partir de los artefactos aprobados.
+
+Desde T94 son tres: especificacion-producto.md, arquitectura.md y pruebas.md.
 
 Los documentos se arman con plantillas fijas, no los redacta la IA: así cada requisito,
 entidad, endpoint y pantalla aparece exactamente como se decidió. El DDL, los diagramas
@@ -7,6 +9,7 @@ Mermaid, el docker-compose y la matriz de trazabilidad se calculan en código.
 
 from __future__ import annotations
 
+import json
 import re
 import textwrap
 from datetime import date
@@ -25,6 +28,7 @@ from ideator.esquemas.artefactos import (
 )
 from ideator.esquemas.comunes import Etapa
 from ideator.esquemas.proyecto import Proyecto
+from ideator.orquestador.origen import cobertura, resumen_origen
 
 # ---------------------------------------------------------------------------
 # Utilidades de formato
@@ -275,7 +279,10 @@ def docker_compose(arq: ArtefactoArquitectura) -> str:
     return "\n".join(lineas)
 
 
-def trazabilidad(producto: ArtefactoProducto, api: ArtefactoApi, frontend: ArtefactoFrontend) -> list[dict]:
+def trazabilidad(
+    producto: ArtefactoProducto, api: ArtefactoApi, frontend: ArtefactoFrontend, pruebas: list | None = None
+) -> list[dict]:
+    """Por cada RF: endpoints, pantallas, entidades y (T94) las pruebas que lo verifican."""
     filas = []
     for rf in producto.requisitos_funcionales:
         endpoints = [ep for ep in api.endpoints if rf.id in ep.requisitos]
@@ -288,6 +295,7 @@ def trazabilidad(producto: ArtefactoProducto, api: ArtefactoApi, frontend: Artef
                 "endpoints": ", ".join(ep.id for ep in endpoints) or "—",
                 "pantallas": ", ".join(pantallas) or "—",
                 "entidades": ", ".join(entidades) or "—",
+                "pruebas": ", ".join(c.id for c in pruebas or [] if c.origen.strip().upper() == rf.id.upper()) or "—",
             }
         )
     return filas
@@ -296,6 +304,17 @@ def trazabilidad(producto: ArtefactoProducto, api: ArtefactoApi, frontend: Artef
 # ---------------------------------------------------------------------------
 # Exportación
 # ---------------------------------------------------------------------------
+
+
+def registros_legibles(texto: str) -> str:
+    """Los registros de un conjunto de datos de prueba con sangría; si no son JSON, tal cual (T94)."""
+    try:
+        datos = json.loads(texto)
+    except (TypeError, ValueError):
+        return str(texto or "").strip()
+    if isinstance(datos, list):  # un registro por línea: se lee como una tabla
+        return "[\n" + ",\n".join(f"  {json.dumps(r, ensure_ascii=False)}" for r in datos) + "\n]"
+    return json.dumps(datos, ensure_ascii=False, indent=2)
 
 
 def _entorno() -> Environment:
@@ -308,6 +327,7 @@ def _entorno() -> Environment:
     )
     entorno.filters["celda"] = celda
     entorno.globals["boceto_pantalla"] = boceto_pantalla
+    entorno.globals["registros_legibles"] = registros_legibles
     return entorno
 
 
@@ -316,8 +336,12 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
     datos = proyecto.artefacto(Etapa.DATOS)
     api = proyecto.artefacto(Etapa.API)
     frontend = proyecto.artefacto(Etapa.FRONTEND)
+    pruebas = proyecto.artefacto(Etapa.PRUEBAS)
     arquitectura = proyecto.artefacto(Etapa.ARQUITECTURA)
     revision = proyecto.artefacto(Etapa.REVISION)
+    # T94: al documento solo pasan las pruebas con origen verificado; las demás se cuentan aparte.
+    origenes = resumen_origen(proyecto)
+    verificadas = [c for c in pruebas.casos if origenes.get(c.id, {}).get("verificado")]
     nombre = producto.nombre_producto or proyecto.nombre
     decisiones = [
         {"pregunta": p.texto, "respuesta": p.respuesta}
@@ -341,7 +365,12 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
         "mermaid_nav": mermaid_navegacion(frontend),
         "mermaid_comp": mermaid_componentes(arquitectura),
         "compose": docker_compose(arquitectura),
-        "trazabilidad": trazabilidad(producto, api, frontend),
+        "trazabilidad": trazabilidad(producto, api, frontend, verificadas),
+        "pruebas": pruebas,
+        "pruebas_verificadas": verificadas,
+        "pruebas_sin_origen": [c.id for c in pruebas.casos if c not in verificadas],
+        "origenes": origenes,
+        "cobertura": cobertura(proyecto),
         "Etapa": Etapa,
     }
 
@@ -358,6 +387,7 @@ def renderizar(proyecto: Proyecto) -> dict[str, str]:
     return {
         "especificacion-producto.md": _limpiar(entorno.get_template("especificacion_producto.md.j2").render(**contexto)),
         "arquitectura.md": _limpiar(entorno.get_template("arquitectura.md.j2").render(**contexto)),
+        "pruebas.md": _limpiar(entorno.get_template("pruebas.md.j2").render(**contexto)),
     }
 
 

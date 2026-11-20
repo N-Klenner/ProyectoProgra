@@ -26,7 +26,7 @@ export function ListaRequisitos({ requisitos, puedeMarcar, ocupado, alCambiar }:
             <span>
               {r.texto}
               <span className="secundario" style={{ display: "block" }}>
-                Lo necesitan los documentos: complétalo con Ideator o con «Editar a mano».
+                Lo necesitan los documentos: complétalo con ThinkIT o con «Editar a mano».
               </span>
             </span>
           </li>

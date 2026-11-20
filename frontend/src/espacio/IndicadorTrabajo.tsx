@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { duracion } from "../lib/formato";
 
-/** Lo que está haciendo Ideator ahora (T88): el texto y desde cuándo. */
+/** Lo que está haciendo ThinkIT ahora (T88): el texto y desde cuándo. */
 export interface Actividad {
   texto: string;
   /** Cuándo empezó (ms desde 1970). Si el turno lo pidió otra pestaña o integrante, viene de `resumen.ocupado.desde`. */
@@ -37,7 +37,7 @@ interface Props {
   compacto?: boolean;
 }
 
-/** Indicador de que Ideator sigue trabajando (T88): punto que late, el texto y el tiempo transcurrido.
+/** Indicador de que ThinkIT sigue trabajando (T88): punto que late, el texto y el tiempo transcurrido.
  *  Se muestra solo mientras hay un turno en curso; quien lo usa lo quita al terminar o fallar.
  *  El lector de pantalla anuncia el texto una vez (role="status"); el cronómetro no se anuncia cada segundo. */
 export function IndicadorTrabajo({ actividad, anunciar = true, compacto = false }: Props) {

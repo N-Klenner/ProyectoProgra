@@ -98,6 +98,32 @@ class RequisitoCambio(BaseModel):
     version: int = Field(ge=0, description="Versión de la etapa que vio el owner; si cambió, se responde 409.")
 
 
+class OrigenPrueba(BaseModel):
+    """Si el origen de una prueba está verificado (T94): su ID existe y la cita está en ese elemento."""
+
+    verificado: bool
+    motivo: str | None = Field(None, description="Por qué no se verificó, si no se verificó.")
+    tipo: str | None = Field(None, description="requisito, regla, caso borde, definición, endpoint, respuesta o pedido del equipo.")
+    nivel: str | None = Field(None, description="'usuario' (lo decidió el equipo) o 'diseño' (del diseño técnico aprobado).")
+    titulo: str | None = None
+
+
+class CriterioCubierto(BaseModel):
+    criterio: str
+    pruebas: list[str]
+
+
+class CoberturaSalida(BaseModel):
+    """Un requisito, regla o caso borde de Producto con las pruebas que lo verifican (T94)."""
+
+    id: str
+    tipo: str
+    titulo: str
+    pruebas: list[str]
+    con_borde: bool = Field(description="Tiene al menos una prueba de borde, error o permiso, no solo el caso normal.")
+    criterios: list[CriterioCubierto] = []
+
+
 class EtapaDetalle(BaseModel):
     tipo: str
     nombre: str
@@ -119,6 +145,9 @@ class EtapaDetalle(BaseModel):
         description="Los mismos pendientes, con la marca manual del owner. Los marcados no impiden generar (T50).",
     )
     versiones_aprobadas: list[VersionAprobada]
+    # T96: solo en la etapa Pruebas. Origen de cada prueba (por su ID) y cobertura de lo aprobado.
+    origen_pruebas: dict[str, OrigenPrueba] = {}
+    cobertura: list[CoberturaSalida] = []
 
 
 class ArtefactoCambio(BaseModel):
@@ -137,6 +166,8 @@ class MensajeSalida(BaseModel):
     autor_id: uuid.UUID | None
     autor_nombre: str | None
     contenido: str
+    # T96: qué agente respondió (entrevistador, constructor o pruebas); null en los mensajes del usuario.
+    agente: str | None = None
     creado_en: datetime
 
 
@@ -153,6 +184,7 @@ class TurnoSalida(BaseModel):
     supuestos_nuevos: list[SupuestoSalida]
     contradicciones: list[PreguntaSalida]
     reintentos: int
+    agente: str = Field("entrevistador", description="Qué agente respondió (T95): entrevistador, constructor o pruebas.")
     resumen: ResumenIdeator
 
 

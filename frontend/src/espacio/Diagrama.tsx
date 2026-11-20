@@ -23,12 +23,12 @@ export function Diagrama({ codigo, titulo, alternativa }: { codigo: string; titu
             startOnLoad: false,
             securityLevel: "strict",
             theme: "base",
-            fontFamily: "IBM Plex Sans, system-ui, sans-serif",
+            fontFamily: "Inter, system-ui, sans-serif",
             themeVariables: {
               primaryColor: "#ffffff",
-              primaryBorderColor: "#5a6475",
-              primaryTextColor: "#1b2433",
-              lineColor: "#5a6475",
+              primaryBorderColor: "#5d5878",
+              primaryTextColor: "#1c1838",
+              lineColor: "#5d5878",
               fontSize: "13px",
             },
           });

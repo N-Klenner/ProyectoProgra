@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ArquitecturaBase, TipoEtapa } from "../api/tipos";
+import type { ArquitecturaBase, CoberturaElemento, OrigenPrueba, TipoEtapa } from "../api/tipos";
 import { diagramaEntidades, diagramaNavegacion } from "../lib/mermaid";
 import { BocetoPantalla } from "./BocetoPantalla";
 import { Diagrama } from "./Diagrama";
@@ -303,13 +303,132 @@ function Arquitectura({ a, catalogo }: { a: Dato; catalogo: ArquitecturaBase[] }
   );
 }
 
-export function VistaArtefacto({ tipo, artefacto, catalogo }: { tipo: TipoEtapa; artefacto: Dato; catalogo: ArquitecturaBase[] }) {
+// T97: etapa Pruebas. Cada prueba muestra de dónde viene (origen certificado: el código verificó que el
+// requisito, regla o respuesta existe y que la cita aparece en él) y la cobertura muestra qué falta probar.
+const CLASE_PRUEBA: Record<string, string> = { normal: "Caso normal", borde: "Caso borde", error: "Error", permiso: "Permiso" };
+
+function InsigniaOrigen({ caso, origen }: { caso: Dato; origen?: OrigenPrueba }) {
+  const fuente = texto(caso.origen);
+  if (!origen) return <span className="origen-chip">{fuente}</span>;
+  if (!origen.verificado)
+    return (
+      <span className="origen-chip origen-sin-verificar" title={origen.motivo ?? ""}>
+        ⚠ Origen sin verificar: {origen.motivo ?? fuente}
+      </span>
+    );
+  const quien = origen.nivel === "usuario" ? "decidido por el equipo" : "del diseño aprobado";
+  return (
+    <span className="origen-chip origen-verificado" title={origen.titulo ?? ""}>
+      ✓ Origen verificado: {fuente}
+      {origen.tipo ? ` · ${origen.tipo}` : ""}, {quien}
+    </span>
+  );
+}
+
+function Pruebas({ a, origenes, cobertura }: { a: Dato; origenes: Record<string, OrigenPrueba>; cobertura: CoberturaElemento[] }) {
+  const casos = lista(a.casos);
+  const datos = lista(a.datos_prueba);
+  return (
+    <>
+      <Parrafo titulo="Enfoque" valor={a.enfoque} />
+      <Bloque titulo="Cobertura" vacio={cobertura.length === 0}>
+        <div className="envoltura-tabla">
+          <table className="tabla tabla-cobertura">
+            <thead>
+              <tr>
+                <th>Elemento</th>
+                <th>Pruebas</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cobertura.map((c) => {
+                const sinCriterio = c.criterios.filter((k) => k.pruebas.length === 0).length;
+                const falta = c.pruebas.length === 0 ? "Sin pruebas" : !c.con_borde ? "Falta caso borde o de error" : sinCriterio ? `${sinCriterio} criterio(s) sin prueba` : "";
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      <code>{c.id}</code> {c.titulo}
+                    </td>
+                    <td>{c.pruebas.join(", ") || "—"}</td>
+                    <td className={falta ? "cobertura-falta" : "cobertura-ok"}>{falta || "✓ Cubierto"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Bloque>
+      <Bloque titulo={`Pruebas (${casos.length})`} vacio={casos.length === 0}>
+        <ul className="lista-pruebas">
+          {casos.map((c) => (
+            <li key={texto(c.id)} className="prueba">
+              <div className="prueba-cabecera">
+                <code>{texto(c.id)}</code> <strong>{texto(c.nombre)}</strong>
+                <span className="secundario pequeno">
+                  {" "}
+                  · {texto(c.tipo) || "unitaria"} · {CLASE_PRUEBA[texto(c.clase)] ?? texto(c.clase)}
+                  {c.componente ? ` · ${texto(c.componente)}` : ""}
+                </span>
+              </div>
+              <dl className="prueba-pasos">
+                <dt>Dado</dt>
+                <dd>{texto(c.dado)}</dd>
+                <dt>Cuando</dt>
+                <dd>{texto(c.cuando)}</dd>
+                <dt>Entonces</dt>
+                <dd>{texto(c.entonces)}</dd>
+              </dl>
+              <InsigniaOrigen caso={c} origen={origenes[texto(c.id)]} />
+              {texto(c.cita) && <blockquote className="prueba-cita">«{texto(c.cita)}»</blockquote>}
+            </li>
+          ))}
+        </ul>
+      </Bloque>
+      <Bloque titulo="Datos de prueba" vacio={datos.length === 0}>
+        {datos.map((d) => (
+          <div key={texto(d.nombre)} className="datos-prueba">
+            <p>
+              <strong>{texto(d.nombre)}</strong> ({texto(d.entidad)}): {texto(d.proposito)}
+            </p>
+            <pre>{registrosLegibles(d.registros)}</pre>
+          </div>
+        ))}
+      </Bloque>
+    </>
+  );
+}
+
+function registrosLegibles(v: unknown): string {
+  try {
+    const datos = JSON.parse(texto(v));
+    if (Array.isArray(datos)) return datos.map((r) => JSON.stringify(r)).join("\n");
+  } catch {
+    // se muestra tal cual
+  }
+  return texto(v);
+}
+
+export function VistaArtefacto({
+  tipo,
+  artefacto,
+  catalogo,
+  origenPruebas,
+  cobertura,
+}: {
+  tipo: TipoEtapa;
+  artefacto: Dato;
+  catalogo: ArquitecturaBase[];
+  origenPruebas?: Record<string, OrigenPrueba>;
+  cobertura?: CoberturaElemento[];
+}) {
   return (
     <div className="artefacto">
       {tipo === "producto" && <Producto a={artefacto} />}
       {tipo === "datos" && <Datos a={artefacto} />}
       {tipo === "api" && <Api a={artefacto} />}
       {tipo === "frontend" && <Frontend a={artefacto} />}
+      {tipo === "pruebas" && <Pruebas a={artefacto} origenes={origenPruebas ?? {}} cobertura={cobertura ?? []} />}
       {tipo === "arquitectura" && <Arquitectura a={artefacto} catalogo={catalogo} />}
       {tipo === "revision" && (
         <Tabla titulo="Decisiones de la revisión final" filas={lista(artefacto.decisiones_finales)} columnas={[["tema", "Tema"], ["decision", "Decisión"]]} />

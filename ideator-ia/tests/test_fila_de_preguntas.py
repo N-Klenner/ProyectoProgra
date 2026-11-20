@@ -1,4 +1,4 @@
-"""T72: Ideator muestra una sola pregunta a la vez; la IA mantiene una fila de hasta 3 y la revisa.
+"""T72: ThinkIT muestra una sola pregunta a la vez; la IA mantiene una fila de hasta 3 y la revisa.
 
 Reproduce lo que vio Nico en la prueba con LM Studio: P-005 y P-006 aparecieron juntas en pantalla.
 """

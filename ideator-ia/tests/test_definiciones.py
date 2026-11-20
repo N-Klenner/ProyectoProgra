@@ -13,7 +13,7 @@ def test_definiciones_van_antes_de_las_reglas(proyecto_completo):
     ]
     texto = renderizar(proyecto_completo)["especificacion-producto.md"]
     seccion = texto[texto.index("## 8. Definiciones y reglas de negocio"):texto.index("## 9.")]
-    assert "- **Bioequivalente de P:** Mismo principio activo" in seccion
+    assert "- **DEF-01 · Bioequivalente de P:** Mismo principio activo" in seccion  # T94: con su ID
     assert seccion.index("**Definiciones**") < seccion.index("**Reglas**") < seccion.index("RN-01")
 
 

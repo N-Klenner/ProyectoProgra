@@ -65,7 +65,7 @@ describe("TarjetaPregunta", () => {
     expect(screen.getByText("¿De dónde salen los precios?")).toBeInTheDocument();
   });
 
-  it("mientras Ideator trabaja no se puede responder", () => {
+  it("mientras ThinkIT trabaja no se puede responder", () => {
     tarjeta({ ocupado: true });
     expect(screen.getByRole("button", { name: "Sitios web" })).toBeDisabled();
   });
@@ -117,7 +117,7 @@ describe("RielEtapas", () => {
     expect(datos).toHaveAttribute("aria-current", "step");
     expect(datos).toHaveTextContent("2 bloqueantes");
     expect(screen.getByRole("button", { name: /Producto/ })).toHaveTextContent("2 pendientes");
-    expect(screen.getByRole("status")).toHaveTextContent("Beto está trabajando con Ideator");
+    expect(screen.getByRole("status")).toHaveTextContent("Beto está trabajando con ThinkIT");
     expect(screen.queryByRole("button", { name: /Reabrir/ })).not.toBeInTheDocument();
   });
 

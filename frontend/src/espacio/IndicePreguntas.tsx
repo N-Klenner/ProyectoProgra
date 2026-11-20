@@ -76,7 +76,7 @@ function EditorRespuesta({
         disabled={ocupado}
         autoFocus
       />
-      <p className="pequeno secundario">Ideator actualizará lo que dependía de la respuesta anterior. El cambio queda en el historial.</p>
+      <p className="pequeno secundario">ThinkIT actualizará lo que dependía de la respuesta anterior. El cambio queda en el historial.</p>
       <div className="indice-acciones">
         <button type="submit" className="boton boton-chico" disabled={ocupado || !nueva || nueva === actual.trim()}>
           Guardar cambio
@@ -117,7 +117,7 @@ export function IndicePreguntas({
     <section className="indice" aria-label="Índice de preguntas">
       <p className="pequeno secundario">
         {enPantalla ? `${enPantalla} en pantalla · ` : ""}
-        {respondidas} {respondidas === 1 ? "respondida" : "respondidas"}. Ideator hace una pregunta a la vez y se responde en el chat.
+        {respondidas} {respondidas === 1 ? "respondida" : "respondidas"}. ThinkIT hace una pregunta a la vez y se responde en el chat.
       </p>
       {enEspera > 0 && (
         <p className="pequeno secundario indice-espera">
