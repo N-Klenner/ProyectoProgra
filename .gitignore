@@ -1,0 +1,29 @@
+# Secretos: nunca se suben. Cada carpeta tiene su .env.example como plantilla.
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Proyectos y documentos generados por la CLI del núcleo
+ideator-ia/proyectos/
+ideator-ia/salida/
+
+# Editores y sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

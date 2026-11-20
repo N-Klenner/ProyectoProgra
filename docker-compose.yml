@@ -1,0 +1,62 @@
+# Ideator completo para desarrollo: PostgreSQL + API + frontend.
+#   docker compose up --build
+#
+#   Aplicación:  http://localhost:5173   (usa "localhost", no "127.0.0.1")
+#   API y docs:  http://localhost:8000/docs
+#
+# LM Studio no va en un contenedor: corre en el equipo y la API llega a él por host.docker.internal.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ideator
+      POSTGRES_USER: ideator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ideator}
+    ports:
+      - "5432:5432"   # expuesto solo para correr las pruebas desde el equipo; no en producción
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./backend/docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ideator -d ideator"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://ideator:${POSTGRES_PASSWORD:-ideator}@db:5432/ideator
+      # Origen del frontend: CORS y destino después del login con Google
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      # LM Studio corre en el equipo, fuera del contenedor: se llega a él por host.docker.internal.
+      # En Linux, activa "Serve on Local Network" en LM Studio para que acepte esa conexión.
+      LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # El navegador llama a la API directamente: va la URL vista desde el equipo, no "api:8000".
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    ports:
+      - "5173:80"     # mismo puerto que "npm run dev": no corran los dos a la vez
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  db-data: {}

@@ -1,0 +1,151 @@
+# Arquitectura: {{ nombre }}
+
+> Generado por Ideator · {{ fecha }}
+> Complementa `especificacion-producto.md`, que define qué construir. Este documento define cómo.
+
+## 0. Cómo usar este documento
+
+- Las tecnologías, la estructura y la configuración descritas aquí son obligatorias. No las reemplaces por alternativas.
+- Los identificadores RF, RN, EP y PANT se refieren a `especificacion-producto.md`.
+- Las versiones indicadas como "estable más reciente" se fijan al implementar y quedan registradas en los archivos de dependencias.
+
+## 1. Arquitectura elegida y justificación
+
+**{{ arq_base.nombre if arq_base else arq.arquitectura_base }}**{% if arq_base %}: {{ arq_base.descripcion }}{% endif %}
+
+
+{{ arq.justificacion or "" }}
+
+{% if arq.alternativas_descartadas %}
+**Alternativas descartadas**
+
+{% for a in arq.alternativas_descartadas %}
+- {{ a }}
+{% endfor %}
+{% endif %}
+
+## 2. Diagrama de componentes
+
+```mermaid
+{{ mermaid_comp }}
+```
+
+{% if arq.componentes %}
+| Componente | Tecnología | Responsabilidad |
+| --- | --- | --- |
+{% for c in arq.componentes %}
+| {{ c.nombre | celda }} | {{ c.tecnologia | celda }} | {{ c.responsabilidad | celda }} |
+{% endfor %}
+{% endif %}
+
+## 3. Stack tecnológico
+
+{% if arq.stack %}
+| Capa | Tecnología | Versión | Librerías principales |
+| --- | --- | --- | --- |
+{% for t in arq.stack %}
+| {{ t.capa | celda }} | {{ t.tecnologia | celda }} | {{ t.version | celda }} | {{ t.librerias | join("; ") | celda }} |
+{% endfor %}
+
+{% endif %}
+- **Base de datos:** {{ arq.base_datos or "" }}
+- **Backend:** {{ arq.backend or "" }}
+- **Frontend:** {{ arq.frontend or "" }}
+- **Comunicación entre componentes:** {{ arq.comunicacion or "" }}
+
+## 4. Estructura del repositorio
+
+{% if arq.estructura_repositorio %}
+```
+{{ arq.estructura_repositorio }}
+```
+{% else %}
+No se fijó una estructura: usa la convención estándar del stack elegido y documéntala en el README.
+{% endif %}
+
+## 5. Diseño de los componentes
+
+{% for c in arq.detalle_componentes %}
+### {{ c.nombre }}
+
+{% for d in c.decisiones %}
+- {{ d }}
+{% endfor %}
+
+{% else %}
+No se fijaron decisiones internas adicionales: sigue las convenciones del stack y las reglas de `especificacion-producto.md`.
+{% endfor %}
+## 6. Autenticación, autorización y seguridad
+
+- **Autenticación (identidad, sesión o token, SSO):** {{ arq.autenticacion or "" }}
+- **Autorización (cómo el backend decide los permisos):** {{ arq.autorizacion or "" }}
+{% for s in arq.seguridad %}
+- {{ s }}
+{% endfor %}
+
+## 7. Servicios y Docker Compose
+
+| Servicio | Imagen | Puertos | Volúmenes | Depende de | Comando | Health check |
+| --- | --- | --- | --- | --- | --- | --- |
+{% for s in arq.despliegue %}
+| {{ s.nombre | celda }} | {{ s.imagen | celda }} | {{ s.puertos | celda }} | {{ s.volumenes | celda }} | {{ s.depende_de | celda }} | {{ s.comando | celda }} | {{ s.health_check | celda }} |
+{% endfor %}
+
+`docker-compose.yml` derivado de la tabla. Úsalo tal cual; solo agrega lo que la implementación necesite (por ejemplo, las variables de la sección 8 en `.env`):
+
+```yaml
+{{ compose }}
+```
+
+## 8. Variables de entorno
+
+| Variable | Servicio | Ejemplo | Descripción |
+| --- | --- | --- | --- |
+{% for v in arq.variables_entorno %}
+| `{{ v.nombre }}` | {{ v.servicio | celda }} | {{ v.ejemplo | celda }} | {{ v.descripcion | celda }} |
+{% endfor %}
+
+## 9. Ambientes
+
+| Ambiente | Descripción |
+| --- | --- |
+{% for a in arq.ambientes %}
+| {{ a.nombre | celda }} | {{ a.descripcion | celda }} |
+{% endfor %}
+
+## 10. Observabilidad
+
+{% for o in arq.observabilidad %}
+- {{ o }}
+{% endfor %}
+
+## 11. Pruebas esperadas
+
+{% for p in arq.pruebas %}
+- {{ p }}
+{% endfor %}
+
+## 12. Despliegue a producción
+
+{% for paso in arq.despliegue_produccion %}
+{{ loop.index }}. {{ paso }}
+{% else %}
+No se definió un despliegue a producción: el alcance es el ambiente de desarrollo con Docker Compose.
+{% endfor %}
+
+## 13. Riesgos técnicos
+
+{% for r in arq.riesgos_tecnicos %}
+- {{ r }}
+{% else %}
+- No se identificaron riesgos técnicos.
+{% endfor %}
+
+{% set supuestos_arq = supuestos | selectattr("etapa", "equalto", Etapa.ARQUITECTURA) | list %}
+{% if supuestos_arq %}
+## 14. Supuestos técnicos
+
+{% for s in supuestos_arq %}
+- {{ s.texto }}
+{% endfor %}
+{% endif %}

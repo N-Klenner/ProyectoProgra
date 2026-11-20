@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ideator-ia"
+version = "0.1.0"
+description = "Núcleo de IA de Ideator: convierte una idea en una especificación lista para que otra IA la implemente."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.6",
+    "jinja2>=3.1",
+    "httpx>=0.27",
+    "rich>=13.7",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+# T76: 2.x es la versión probada (sin temperature, API 2026-10-21). <3 evita un cambio mayor sin probar.
+claude = ["anthropic>=2.9,<3"]
+dev = ["pytest>=8", "pyyaml>=6"]  # pyyaml: solo para validar el docker-compose generado (T78)
+
+[project.scripts]
+ideator = "ideator.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ideator*"]
+
+[tool.setuptools.package-data]
+ideator = ["plantillas/*.j2", "datos/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

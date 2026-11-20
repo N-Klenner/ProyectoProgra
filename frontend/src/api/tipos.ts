@@ -1,0 +1,213 @@
+// Tipos que reflejan las respuestas del backend (ver backend/app/esquemas).
+
+export type Rol = "owner" | "editor" | "viewer";
+export type TipoEtapa = "producto" | "datos" | "api" | "frontend" | "arquitectura" | "revision";
+export type EstadoEtapa = "bloqueada" | "en_curso" | "desactualizada" | "aprobada";
+export type EstadoPregunta = "abierta" | "respondida" | "descartada";
+
+export interface Usuario {
+  id: string;
+  email: string;
+  nombre: string;
+  tiene_password: boolean;
+  proveedores: string[];
+  creado_en: string;
+  /** T89: la sesión actual se abrió con Google (cambiar la contraseña no pide la actual). */
+  sesion_con_google?: boolean;
+}
+
+export interface Proyecto {
+  id: string;
+  nombre: string;
+  idea_inicial: string;
+  creado_por: string;
+  version: number;
+  creado_en: string;
+  actualizado_en: string;
+  mi_rol: Rol;
+}
+
+export interface Miembro {
+  usuario_id: string;
+  email: string;
+  nombre: string;
+  rol: Rol;
+  desde: string;
+}
+
+export interface Invitacion {
+  id: string;
+  proyecto_id: string;
+  proyecto_nombre: string;
+  email: string;
+  rol: Rol;
+  estado: string;
+  invitado_por: string | null;
+  creado_en: string;
+  expira_en: string;
+}
+
+export interface RegistroAuditoria {
+  id: number;
+  accion: string;
+  entidad: string;
+  entidad_id: string | null;
+  detalle: Record<string, unknown>;
+  usuario_id: string | null;
+  usuario_nombre: string | null;
+  creado_en: string;
+}
+
+/** T82: un cambio entre dos versiones de un artefacto. */
+export interface CambioArtefacto {
+  tipo: "agregado" | "quitado" | "modificado";
+  seccion: string;
+  elemento?: string | null;
+  detalle?: string | null;
+  texto: string;
+}
+
+export interface VersionEtapa {
+  version: number;
+  aprobada_por: string | null;
+  aprobada_en: string;
+}
+
+export interface Comparacion {
+  etapa: TipoEtapa;
+  desde: number;
+  hasta: number | null;
+  cambios: CambioArtefacto[];
+}
+
+export interface EtapaResumen {
+  tipo: TipoEtapa;
+  nombre: string;
+  numero: number;
+  estado: EstadoEtapa;
+  version: number;
+  aprobada_en: string | null;
+  preguntas_abiertas: number;
+  bloqueantes_abiertas: number;
+  /** Faltas del checklist y errores de consistencia: no impiden aprobar, sí generar. */
+  pendientes: number;
+}
+
+export interface ResumenIdeator {
+  etapa_actual: TipoEtapa;
+  etapas: EtapaResumen[];
+  version_contenido: number;
+  preparacion_al_dia: boolean;
+  supuestos: number;
+  listo_para_generar: boolean;
+  problemas_para_generar: string[];
+  ocupado: { por: string; desde: string } | null;
+  /** Proyecto recién creado: la interfaz pide a la IA la primera pregunta (POST /ideator/iniciar). */
+  necesita_inicio?: boolean;
+  /** Una sola pregunta a la vez (T74): la que se muestra en la etapa actual y cuántas esperan detrás. */
+  pregunta_en_pantalla?: string | null;
+  preguntas_en_espera?: number;
+}
+
+export interface Pregunta {
+  codigo: string;
+  etapa: TipoEtapa;
+  texto: string;
+  opciones: string[];
+  bloqueante: boolean;
+  motivo: string | null;
+  /** Orientación opcional de la IA (qué se hace habitualmente). Nunca se aplica sola. */
+  sugerencia: string | null;
+  campo_afectado: string | null;
+  origen: "ia" | "contradiccion" | "preparacion";
+  estado: EstadoPregunta;
+  respuesta: string | null;
+  respondida_por: string | null;
+  creada_en: string;
+}
+
+export interface Supuesto {
+  codigo: string;
+  etapa: TipoEtapa;
+  texto: string;
+  creado_en: string;
+}
+
+/** Un pendiente de la etapa y si el owner lo dio por cumplido a mano (T50). */
+export interface RequisitoEtapa {
+  texto: string;
+  cumplido_a_mano: boolean;
+  /** false: es un dato que piden los documentos; hay que completarlo, no se puede dar por cumplido (T56). */
+  marcable: boolean;
+  marcado_por: string | null;
+  marcado_en: string | null;
+}
+
+export interface EtapaDetalle {
+  tipo: TipoEtapa;
+  nombre: string;
+  estado: EstadoEtapa;
+  version: number;
+  es_actual: boolean;
+  artefacto: Record<string, unknown>;
+  preguntas: Pregunta[];
+  supuestos: Supuesto[];
+  consistencia: { severidad: "error" | "advertencia"; descripcion: string }[];
+  /** Lo que impide aprobar: preguntas bloqueantes abiertas y etapas anteriores sin aprobar. */
+  faltantes_para_aprobar: string[];
+  /** Lo que falta completar: no impide aprobar, pero sí generar los documentos. */
+  pendientes: string[];
+  /** Los mismos pendientes con la marca manual del owner (T50). */
+  requisitos: RequisitoEtapa[];
+  versiones_aprobadas: { version: number; aprobada_en: string; aprobada_por: string | null }[];
+}
+
+export interface Mensaje {
+  id: number;
+  etapa: TipoEtapa;
+  rol: "usuario" | "asistente";
+  autor_id: string | null;
+  autor_nombre: string | null;
+  contenido: string;
+  creado_en: string;
+}
+
+export interface Turno {
+  mensaje: string;
+  campos_cambiados: string[];
+  /** Lo que la IA quiso registrar sin respaldo en lo que escribió el equipo: "campo: motivo" (T66). */
+  campos_descartados?: string[];
+  preguntas_nuevas: Pregunta[];
+  preguntas_resueltas: string[];
+  /** Preguntas que la IA sacó de la fila porque ya no aplican (T74). */
+  preguntas_retiradas?: string[];
+  supuestos_nuevos: Supuesto[];
+  contradicciones: Pregunta[];
+  reintentos: number;
+  resumen: ResumenIdeator;
+}
+
+export interface Preparacion {
+  mensaje: string;
+  preguntas_nuevas: Pregunta[];
+  recomendaciones: { etapa: string; descripcion: string }[];
+  resumen: ResumenIdeator;
+}
+
+export interface Exportacion {
+  id: string;
+  version_contenido: number;
+  generado_por: string | null;
+  creado_en: string;
+  archivos: string[];
+}
+
+export interface ArquitecturaBase {
+  id: string;
+  nombre: string;
+  descripcion: string;
+  componentes: string[];
+  cuando_usar: string;
+  cuando_no_usar: string;
+  provisional?: boolean;
+}

@@ -1,0 +1,627 @@
+"""Orquestador: el ciclo de cada turno con la IA y las transiciones entre etapas.
+
+Un turno:
+1. Arma el contexto (etapas aprobadas, artefacto actual, preguntas abiertas, historial reciente).
+2. Llama a la IA pidiendo un JSON con forma fija.
+3. Valida el JSON y aplica los cambios al artefacto. Si algo falla, le devuelve el error a la IA
+   y reintenta (hasta `max_reintentos` veces) sin modificar el proyecto.
+4. Registra preguntas, respuestas, supuestos, contradicciones y el historial.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import ValidationError
+
+from ideator.esquemas.artefactos import ARTEFACTOS
+from ideator.esquemas.comunes import (
+    NOMBRES_ETAPA,
+    ORDEN_ETAPAS,
+    EstadoEtapa,
+    EstadoPregunta,
+    Etapa,
+    Mensaje,
+    Pregunta,
+    Supuesto,
+    ahora,
+)
+from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
+from ideator.esquemas.respuestas import Cambio, RespuestaTurno, crear_modelo_propuesta
+from ideator.orquestador import cola, contradicciones
+from ideator.orquestador.aplicar import aplicar_cambios, describir_error_validacion, extraer_json
+from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
+from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
+from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
+from ideator.orquestador.respaldo import CAMPOS_INICIO, filtrar_cambios, textos_del_usuario
+from ideator.prompts.constructor import construir_mensajes, construir_sistema
+from ideator.prompts.textos import INSTRUCCION_INICIAR, INSTRUCCION_PROPONER
+from ideator.proveedores.base import ProveedorLLM, esquema_para_llm
+
+ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.ARQUITECTURA}
+
+# Una bloqueante es una decisión vital que solo el usuario puede tomar. Para que la IA no trabe el
+# avance, se acepta como máximo esta cantidad de bloqueantes nuevas por turno (las demás quedan
+# como preguntas normales) y una bloqueante sin "motivo" no se acepta como bloqueante.
+MAX_BLOQUEANTES_POR_TURNO = 1
+
+# Preguntas que prepara el primer turno automático: varias cortas en vez de una que mezcla todo (T69).
+# Desde T72 se muestran de a una: es la fila completa (cola.MAX_FILA).
+MAX_PREGUNTAS_INICIO = cola.MAX_FILA
+
+
+# Respuesta que queda en una pregunta de la auditoría que se cerró sola porque el dato se completó (T57).
+RESPUESTA_CERRADA_SOLA = "Se cerró sola: el dato ya está completo."
+
+
+class ErrorIdeator(Exception):
+    """Acción no permitida o respuesta de la IA que no se pudo usar.
+
+    `codigo` permite que el backend lo traduzca a una respuesta HTTP sin leer el mensaje.
+    """
+
+    def __init__(self, mensaje: str, codigo: str = "ACCION_NO_PERMITIDA", detalles: list[str] | None = None) -> None:
+        super().__init__(mensaje)
+        self.codigo = codigo
+        self.detalles = detalles
+
+
+@dataclass
+class ResultadoTurno:
+    mensaje: str
+    preguntas_nuevas: list[Pregunta] = field(default_factory=list)
+    preguntas_resueltas: list[Pregunta] = field(default_factory=list)
+    supuestos_nuevos: list[Supuesto] = field(default_factory=list)
+    contradicciones: list[Pregunta] = field(default_factory=list)
+    campos_cambiados: list[str] = field(default_factory=list)
+    # Cambios que la IA propuso y no se registraron porque no citan lo que dijo el usuario (T65).
+    # Cada uno es "campo: motivo"; en la Revisión, "etapa.campo: motivo".
+    campos_descartados: list[str] = field(default_factory=list)
+    # Preguntas que la IA sacó de la fila porque ya no aplican (T72).
+    preguntas_retiradas: list[Pregunta] = field(default_factory=list)
+    reintentos: int = 0
+
+
+def necesita_inicio(proyecto: Proyecto) -> bool:
+    """True si el proyecto está recién creado: nadie ha conversado ni trabajado la etapa Producto.
+
+    En ese caso la IA debe iniciar sola la conversación a partir de la idea inicial (`Orquestador.iniciar`).
+    Si un integrante ya escribió a mano, eso cuenta como inicio.
+    """
+    return (
+        proyecto.etapa_actual == Etapa.PRODUCTO
+        and proyecto.etapas[Etapa.PRODUCTO].version == 0
+        and not proyecto.mensajes
+        and not proyecto.preguntas
+    )
+
+
+def acotar_pregunta(texto: str) -> str:
+    """Deja solo la primera interrogación de una pregunta que trae varias (T69).
+
+    En la prueba real la IA preguntó «¿De dónde obtendrás los datos de precios y stock? ¿Planeas conectar
+    directamente con las bases de datos de las farmacias (...), usar una API de terceros (...) o permitir
+    que...?»: dos preguntas, la segunda larga y técnica, que repetía las opciones. La primera es la
+    pregunta; el resto, si sirve, ya está en "opciones".
+    """
+    limpio = texto.strip()
+    fin = limpio.find("?")
+    if fin == -1 or "?" not in limpio[fin + 1 :]:
+        return limpio
+    return limpio[: fin + 1].strip()
+
+
+def _normalizar(texto: str) -> str:
+    return re.sub(r"\W+", " ", texto.lower()).strip()
+
+
+class Orquestador:
+    def __init__(
+        self,
+        proyecto: Proyecto,
+        proveedor: ProveedorLLM,
+        max_reintentos: int = 2,
+        historial_turnos: int = 8,
+    ) -> None:
+        self.proyecto = proyecto
+        self.proveedor = proveedor
+        self.max_reintentos = max_reintentos
+        self.historial_turnos = historial_turnos
+        # Pregunta que el usuario está respondiendo en este turno: la IA no la puede retirar (T72).
+        self._respondiendo: str | None = None
+
+    @property
+    def etapa(self) -> Etapa:
+        return self.proyecto.etapa_actual
+
+    # ------------------------------------------------------------------
+    # Llamada a la IA con validación y reintentos
+    # ------------------------------------------------------------------
+
+    def _llamar(
+        self,
+        modelo_respuesta,
+        sistema: str,
+        mensajes: list[dict],
+        nombre_esquema: str,
+        validar: Callable[[Any], tuple[list[str], Any]],
+    ) -> tuple[Any, Any, int]:
+        esquema = esquema_para_llm(modelo_respuesta)
+        conversacion = list(mensajes)
+        errores: list[str] = []
+        for intento in range(self.max_reintentos + 1):
+            texto = self.proveedor.generar_json(sistema, conversacion, esquema, nombre_esquema)
+            try:
+                respuesta = modelo_respuesta.model_validate(extraer_json(texto))
+                errores, extra = validar(respuesta)
+            except ValidationError as error:
+                errores = describir_error_validacion(error)
+            except ValueError as error:
+                errores = [f"JSON inválido: {error}"]
+            if not errores:
+                return respuesta, extra, intento
+            conversacion = [
+                *conversacion,
+                {"role": "assistant", "content": texto[:6000]},
+                {
+                    "role": "user",
+                    "content": (
+                        "Tu respuesta anterior no se pudo usar por estos problemas:\n- "
+                        + "\n- ".join(errores)
+                        + "\nResponde de nuevo con el JSON completo y corregido."
+                    ),
+                },
+            ]
+        raise ErrorIdeator(
+            f"La IA no entregó una respuesta válida después de {self.max_reintentos + 1} intentos. "
+            f"Últimos problemas: {'; '.join(errores)}",
+            "IA_RESPUESTA_INVALIDA",
+            errores,
+        )
+
+    # ------------------------------------------------------------------
+    # Turnos
+    # ------------------------------------------------------------------
+
+    def _verificar_editable(self, etapa: Etapa) -> None:
+        estado = self.proyecto.estado(etapa)
+        if estado == EstadoEtapa.APROBADA:
+            raise ErrorIdeator(f"La etapa {NOMBRES_ETAPA[etapa]} está aprobada. Usa /reabrir {etapa.value} para cambiarla.", "ETAPA_NO_EDITABLE")
+        if estado == EstadoEtapa.BLOQUEADA:
+            raise ErrorIdeator(f"La etapa {NOMBRES_ETAPA[etapa]} está bloqueada: aprueba primero las anteriores.", "ETAPA_NO_EDITABLE")
+
+    def _preparar_cambios(
+        self,
+        etapa: Etapa,
+        cambios: list[Cambio],
+        mensaje_usuario: str | None = None,
+        campos_permitidos: set[str] | None = None,
+    ) -> tuple[list[str], tuple[dict[Etapa, tuple[dict, list[str]]], list[str]]]:
+        """Agrupa los cambios por etapa destino y los aplica en copias. No modifica el proyecto.
+
+        Antes de aplicarlos descarta los que no tienen respaldo en lo que escribió el usuario (T65). Un
+        descarte no es un error: no provoca reintento (con un modelo local cada intento toma minutos) y el
+        resto de los cambios se aplica. Devuelve (errores, (plan, descartados)).
+        """
+        grupos: dict[Etapa, list[Cambio]] = {}
+        errores: list[str] = []
+        for cambio in cambios:
+            if etapa == Etapa.REVISION:
+                nombre = (cambio.etapa or "revision").strip().lower()
+                try:
+                    destino = Etapa(nombre)
+                except ValueError:
+                    errores.append(f"La etapa '{cambio.etapa}' no existe. Usa: {', '.join(e.value for e in ORDEN_ETAPAS)}.")
+                    continue
+            else:
+                if cambio.etapa and cambio.etapa.strip().lower() != etapa.value:
+                    errores.append(
+                        f"Solo puedes modificar la etapa actual ({etapa.value}); el cambio de '{cambio.campo}' "
+                        f"apunta a '{cambio.etapa}'. Si una etapa aprobada está mal, repórtalo como contradicción."
+                    )
+                    continue
+                destino = etapa
+            grupos.setdefault(destino, []).append(cambio)
+
+        textos = textos_del_usuario(self.proyecto, mensaje_usuario)
+        plan: dict[Etapa, tuple[dict, list[str]]] = {}
+        descartados: list[str] = []
+        for destino, lista in grupos.items():
+            lista, fuera = filtrar_cambios(destino, lista, textos, campos_permitidos)
+            for cambio, motivo in fuera:
+                nombre = cambio.campo if destino == etapa else f"{destino.value}.{cambio.campo}"
+                descartados.append(f"{nombre}: {motivo}")
+            if not lista:
+                continue
+            nuevo, errs, campos = aplicar_cambios(self.proyecto.etapas[destino].artefacto, lista, ARTEFACTOS[destino])
+            if errs:
+                errores.extend(f"[{destino.value}] {e}" for e in errs)
+            else:
+                plan[destino] = (nuevo, campos)
+        return errores, (plan, descartados)
+
+    def turno(self, mensaje_usuario: str) -> ResultadoTurno:
+        etapa = self.etapa
+        self._verificar_editable(etapa)
+        sistema = construir_sistema(etapa)
+        mensajes = construir_mensajes(self.proyecto, etapa, mensaje_usuario, self.historial_turnos)
+        respuesta, plan, reintentos = self._llamar(
+            RespuestaTurno,
+            sistema,
+            mensajes,
+            "respuesta_turno",
+            lambda r: self._preparar_cambios(etapa, r.cambios, mensaje_usuario),
+        )
+        return self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos)
+
+    def iniciar(self) -> ResultadoTurno:
+        """Primer turno automático al crear el proyecto: la IA lee la idea inicial, registra lo que ya
+        está claro y hace hasta MAX_PREGUNTAS_INICIO preguntas cortas, las más importantes sin responder
+        (ver PRIORIDADES_PRODUCTO).
+
+        Solo corre en un proyecto recién creado; si no, ErrorIdeator YA_INICIADO. En la conversación
+        queda como mensaje del usuario "Idea inicial: ...", no la instrucción interna.
+        """
+        if not necesita_inicio(self.proyecto):
+            raise ErrorIdeator("La conversación de este proyecto ya comenzó.", "YA_INICIADO")
+        etapa = Etapa.PRODUCTO
+        sistema = construir_sistema(etapa)
+        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_INICIAR, self.historial_turnos)
+
+        def validar(respuesta: RespuestaTurno):
+            # En el primer turno solo cuenta la idea inicial (la instrucción no la escribió el usuario) y
+            # solo se pueden llenar los campos que una idea de pocas frases alcanza a definir (T65).
+            errores, plan = self._preparar_cambios(etapa, respuesta.cambios, None, CAMPOS_INICIO)
+            if not respuesta.preguntas_nuevas:
+                errores.append(
+                    "Falta la pregunta: incluye en 'preguntas_nuevas' la pregunta más importante que la idea "
+                    "todavía no responde."
+                )
+            return errores, plan
+
+        respuesta, plan, reintentos = self._llamar(RespuestaTurno, sistema, mensajes, "respuesta_turno", validar)
+        # Pocas preguntas cortas para empezar (T69); en el primer turno no hay nada que resolver ni contradecir.
+        respuesta = respuesta.model_copy(
+            update={
+                "preguntas_nuevas": respuesta.preguntas_nuevas[:MAX_PREGUNTAS_INICIO],
+                "preguntas_resueltas": [],
+                "preguntas_retiradas": [],
+                "contradicciones": [],
+            }
+        )
+        idea = (self.proyecto.idea_inicial or "").strip()
+        return self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos)
+
+    def proponer(self) -> ResultadoTurno:
+        """La IA propone el artefacto completo de la etapa a partir de las aprobadas."""
+        etapa = self.etapa
+        self._verificar_editable(etapa)
+        if etapa not in ETAPAS_CON_PROPUESTA:
+            raise ErrorIdeator("La propuesta automática está disponible en las etapas Datos, API, Frontend y Arquitectura.", "PROPUESTA_NO_DISPONIBLE")
+        modelo = crear_modelo_propuesta(ARTEFACTOS[etapa])
+        sistema = construir_sistema(etapa)
+        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_PROPONER, self.historial_turnos)
+        propuesta, _, reintentos = self._llamar(
+            modelo, sistema, mensajes, f"propuesta_{etapa.value}", lambda r: ([], None)
+        )
+        artefacto = propuesta.artefacto.model_dump(mode="json")
+        respuesta = RespuestaTurno(
+            mensaje=propuesta.mensaje,
+            preguntas_nuevas=propuesta.preguntas_nuevas,
+            supuestos_nuevos=propuesta.supuestos_nuevos,
+        )
+        plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, [])
+        return self._registrar(etapa, "[Pedí una propuesta completa de esta etapa]", respuesta, plan, reintentos)
+
+    def responder(self, id_pregunta: str, texto: str) -> ResultadoTurno:
+        """Responde una pregunta concreta pasando la respuesta por la IA para que la registre.
+
+        La pregunta queda respondida aunque la IA olvide incluirla en "preguntas_resueltas"
+        (pasa seguido con modelos locales): quien respondió fue el usuario, no la IA.
+        """
+        pregunta = self.proyecto.pregunta(id_pregunta)
+        if pregunta is None or pregunta.estado != EstadoPregunta.ABIERTA:
+            raise ErrorIdeator(f"No hay una pregunta abierta con ID {id_pregunta}.", "PREGUNTA_NO_ABIERTA")
+        mensaje = f"Respuesta a {pregunta.id} («{pregunta.texto}»): {texto}"
+        self._respondiendo = pregunta.id.upper()
+        try:
+            resultado = self.turno(mensaje)
+        finally:
+            self._respondiendo = None
+        if pregunta.estado == EstadoPregunta.ABIERTA:
+            pregunta.estado = EstadoPregunta.RESPONDIDA
+            resultado.preguntas_resueltas.append(pregunta)
+        # Como respuesta queda solo lo que escribió el usuario. El mensaje completo, con el código y el
+        # texto de la pregunta, queda en la conversación para la IA (T63). Esto también reemplaza el
+        # texto de cierre automático (T57) o el mensaje completo que guarda _registrar.
+        pregunta.respuesta = texto[:1000]
+        return resultado
+
+    def _registrar(
+        self,
+        etapa: Etapa,
+        mensaje_usuario: str,
+        respuesta: RespuestaTurno,
+        plan_y_descartes: tuple[dict[Etapa, tuple[dict, list[str]]], list[str]],
+        reintentos: int,
+    ) -> ResultadoTurno:
+        from ideator.preparacion import preguntas_de_la_revision
+
+        p = self.proyecto
+        plan, descartados = plan_y_descartes
+        resultado = ResultadoTurno(mensaje=respuesta.mensaje, reintentos=reintentos, campos_descartados=descartados)
+        for detalle in descartados:
+            p.registrar("cambio_descartado", detalle, etapa)
+
+        for destino, (artefacto, campos) in plan.items():
+            if artefacto != p.etapas[destino].artefacto:
+                p.guardar_artefacto(destino, artefacto, f"Campos: {', '.join(campos)}")
+                resultado.campos_cambiados.extend(
+                    campos if destino == etapa else [f"{destino.value}.{c}" for c in campos]
+                )
+
+        for id_pregunta in respuesta.preguntas_resueltas:
+            pregunta = p.pregunta(id_pregunta)
+            # La IA solo cierra preguntas de la etapa en la que se conversa (en la Revisión, de cualquiera),
+            # igual que el usuario. Si no, una pregunta de Producto podía quedar "respondida" con un mensaje
+            # escrito en Datos que no tenía nada que ver (T59).
+            de_esta_etapa = pregunta is not None and (etapa == Etapa.REVISION or pregunta.etapa == etapa)
+            if pregunta and de_esta_etapa and pregunta.estado == EstadoPregunta.ABIERTA:
+                pregunta.estado = EstadoPregunta.RESPONDIDA
+                pregunta.respuesta = mensaje_usuario[:1000]
+                resultado.preguntas_resueltas.append(pregunta)
+
+        # La IA revisa la fila y retira lo que ya no aplica (T72). Solo preguntas abiertas de la etapa que
+        # hizo la IA (las suyas o contradicciones); nunca las de la auditoría, que se cierran solas al
+        # completarse el dato (T57), ni la que el usuario está respondiendo en este mensaje.
+        for retiro in respuesta.preguntas_retiradas:
+            pregunta = p.pregunta(retiro.id)
+            if (
+                pregunta is None
+                or pregunta.estado != EstadoPregunta.ABIERTA
+                or not cola.en_alcance(pregunta, etapa)
+                or pregunta.origen == "preparacion"
+                or pregunta.id.upper() == self._respondiendo
+            ):
+                continue
+            motivo = " ".join((retiro.motivo or "").split())[:300]
+            pregunta.estado = EstadoPregunta.DESCARTADA
+            pregunta.respuesta = f"{cola.PREFIJO_RETIRADA}: {motivo}" if motivo else f"{cola.PREFIJO_RETIRADA}."
+            p.registrar("pregunta_retirada", f"{pregunta.id}: {motivo or 'sin motivo'}", pregunta.etapa)
+            resultado.preguntas_retiradas.append(pregunta)
+
+        abiertas = {_normalizar(q.texto) for q in p.preguntas_abiertas()}
+        # Una pregunta idéntica a una ya respondida o descartada en esta etapa tampoco se repite (T60).
+        cerradas = {
+            _normalizar(q.texto) for q in p.preguntas
+            if q.estado != EstadoPregunta.ABIERTA and (etapa == Etapa.REVISION or q.etapa == etapa)
+        }
+        bloqueantes_aceptadas = 0
+        textos_usuario = textos_del_usuario(p, mensaje_usuario) if etapa in ETAPAS_SIN_MARCAS else []
+
+        def bloqueante_valida(nueva) -> bool:
+            return nueva.bloqueante and bool((nueva.motivo or "").strip())
+
+        # Una sola pregunta a la vez (T72): la IA solo completa la fila hasta cola.MAX_FILA. Si propone más,
+        # se guardan las más prioritarias y el resto queda en la auditoría como omitida.
+        disponibles = cola.cupo(p, etapa)
+        for nueva in cola.ordenar_propuestas(etapa, respuesta.preguntas_nuevas, bloqueante_valida):
+            texto_pregunta = acotar_pregunta(nueva.texto)
+            if _normalizar(texto_pregunta) in abiertas or _normalizar(texto_pregunta) in cerradas:
+                continue
+            if etapa == Etapa.REVISION and (
+                es_tecnica(texto_pregunta, nueva.opciones)
+                or len(preguntas_de_la_revision(p)) >= MAX_PREGUNTAS_AUDITORIA_TOTAL
+            ):
+                # T87: la Revisión cierra la especificación. Un detalle de implementación no se le pregunta
+                # al usuario, y pasado el tope de preguntas de la Revisión tampoco se abre otra: queda como
+                # supuesto declarado con lo que se hace habitualmente.
+                motivo = "detalle técnico" if es_tecnica(texto_pregunta, nueva.opciones) else "tope de preguntas de la Revisión"
+                texto_supuesto = supuesto_de_vacio(nueva.motivo or texto_pregunta, nueva.sugerencia, nueva.opciones)
+                resultado.supuestos_nuevos.append(p.agregar_supuesto(etapa, texto_supuesto))
+                p.registrar("vacio_como_supuesto", f"{motivo}: {texto_pregunta[:200]}", etapa)
+                continue
+            if disponibles <= 0:
+                p.registrar("pregunta_omitida", f"La fila ya tiene {cola.MAX_FILA} preguntas: {texto_pregunta[:200]}", etapa)
+                continue
+            disponibles -= 1
+            bloqueante = (
+                nueva.bloqueante
+                and bool((nueva.motivo or "").strip())
+                and bloqueantes_aceptadas < MAX_BLOQUEANTES_POR_TURNO
+            )
+            bloqueantes_aceptadas += bloqueante
+            sugerencia, marcas = (nueva.sugerencia or "").strip() or None, []
+            if etapa in ETAPAS_SIN_MARCAS:
+                # Sin marcas ni servicios que el usuario no nombró (T68).
+                sugerencia, marcas = limpiar_orientacion(sugerencia, textos_usuario)
+            pregunta = p.agregar_pregunta(
+                etapa=etapa,
+                texto=texto_pregunta,
+                opciones=nueva.opciones,
+                bloqueante=bloqueante,
+                campo_afectado=nueva.campo_afectado,
+                motivo=nueva.motivo,
+                sugerencia=sugerencia,
+            )
+            if marcas:
+                accion = "orientacion_recortada" if sugerencia else "orientacion_descartada"
+                p.registrar(accion, f"{pregunta.id}: nombraba {', '.join(marcas)}, que el usuario no mencionó", etapa)
+            if nueva.bloqueante and not bloqueante:
+                p.registrar("pregunta_rebajada", f"{pregunta.id}: la IA la marcó bloqueante sin motivo o sobre el límite por turno", etapa)
+            if texto_pregunta != nueva.texto.strip():
+                p.registrar("pregunta_acotada", f"{pregunta.id}: se dejó solo la primera interrogación", etapa)
+            abiertas.add(_normalizar(texto_pregunta))
+            resultado.preguntas_nuevas.append(pregunta)
+
+        # Las contradicciones siguen las mismas reglas que las preguntas (T58): no se repite una que ya
+        # está abierta, y comparten el máximo de bloqueantes nuevas por turno. Las de severidad "error"
+        # son candidatas a bloqueante; si no traen sugerencia, el motivo explica por qué importan.
+        for contradiccion in respuesta.contradicciones:
+            texto = f"Contradicción: {contradiccion.descripcion}"
+            # Solo se le pregunta al usuario un choque real entre dos afirmaciones (T73).
+            descarte = contradicciones.motivo_descarte(contradiccion)
+            if descarte:
+                p.registrar("contradiccion_descartada", f"{descarte}: {contradiccion.descripcion[:200]}", etapa)
+                continue
+            if _normalizar(texto) in abiertas:
+                continue
+            quiere_bloquear = contradiccion.severidad == "error"
+            bloqueante = quiere_bloquear and bloqueantes_aceptadas < MAX_BLOQUEANTES_POR_TURNO
+            bloqueantes_aceptadas += bloqueante
+            pregunta = p.agregar_pregunta(
+                etapa=etapa,
+                texto=texto,
+                bloqueante=bloqueante,
+                motivo=contradicciones.detalle(contradiccion),
+                opciones=contradicciones.opciones(contradiccion),
+                origen="contradiccion",
+            )
+            if quiere_bloquear and not bloqueante:
+                p.registrar("pregunta_rebajada", f"{pregunta.id}: contradicción sobre el límite de bloqueantes por turno", etapa)
+            abiertas.add(_normalizar(texto))
+            resultado.contradicciones.append(pregunta)
+
+        for texto in respuesta.supuestos_nuevos:
+            if texto.strip():
+                resultado.supuestos_nuevos.append(p.agregar_supuesto(etapa, texto.strip()))
+
+        p.mensajes.append(Mensaje(rol="usuario", etapa=etapa, contenido=mensaje_usuario))
+        p.mensajes.append(Mensaje(rol="asistente", etapa=etapa, contenido=respuesta.mensaje))
+        resultado.preguntas_resueltas.extend(self.cerrar_auditoria_cumplida())
+        return resultado
+
+    def cerrar_auditoria_cumplida(self) -> list[Pregunta]:
+        """Cierra las preguntas de la auditoría final cuyo dato ya se completó (T57).
+
+        Se llama después de cada turno con la IA y, desde el backend, después de editar a mano.
+        Devuelve las preguntas que se cerraron.
+        """
+        from ideator.preparacion import preguntas_estructurales_resueltas
+
+        cerradas = preguntas_estructurales_resueltas(self.proyecto)
+        for pregunta in cerradas:
+            pregunta.estado = EstadoPregunta.RESPONDIDA
+            pregunta.respuesta = RESPUESTA_CERRADA_SOLA
+            self.proyecto.registrar("pregunta_cerrada_sola", pregunta.id, pregunta.etapa)
+        return cerradas
+
+    # ------------------------------------------------------------------
+    # Gestión de preguntas
+    # ------------------------------------------------------------------
+
+    def descartar(self, id_pregunta: str) -> Pregunta:
+        pregunta = self.proyecto.pregunta(id_pregunta)
+        if pregunta is None or pregunta.estado != EstadoPregunta.ABIERTA:
+            raise ErrorIdeator(f"No hay una pregunta abierta con ID {id_pregunta}.", "PREGUNTA_NO_ABIERTA")
+        pregunta.estado = EstadoPregunta.DESCARTADA
+        self.proyecto.registrar("pregunta_descartada", pregunta.id, pregunta.etapa)
+        return pregunta
+
+    def marcar_bloqueante(self, id_pregunta: str, bloqueante: bool) -> Pregunta:
+        pregunta = self.proyecto.pregunta(id_pregunta)
+        if pregunta is None:
+            raise ErrorIdeator(f"No existe la pregunta {id_pregunta}.", "PREGUNTA_NO_ENCONTRADA")
+        pregunta.bloqueante = bloqueante
+        self.proyecto.registrar("pregunta_reclasificada", f"{pregunta.id} bloqueante={bloqueante}", pregunta.etapa)
+        return pregunta
+
+    def fila(self) -> list[Pregunta]:
+        """Fila de preguntas de la etapa actual (T72); la primera es la que se muestra."""
+        return cola.fila(self.proyecto, self.etapa)
+
+    def en_pantalla(self) -> Pregunta | None:
+        """La única pregunta que se muestra ahora en la etapa actual (T72)."""
+        return cola.en_pantalla(self.proyecto, self.etapa)
+
+    # ------------------------------------------------------------------
+    # Transiciones entre etapas
+    # ------------------------------------------------------------------
+
+    def pendientes(self, etapa: Etapa | None = None) -> list[str]:
+        """Pendientes de una etapa (por defecto, la actual): no impiden aprobar, sí generar."""
+        return pendientes(self.proyecto, etapa or self.etapa)
+
+    def aprobar(self) -> list[str]:
+        """Aprueba la etapa actual. Devuelve la lista de problemas; vacía si se aprobó.
+
+        Solo impiden aprobar las bloqueantes abiertas y las etapas anteriores sin aprobar. Los
+        pendientes quedan registrados en la auditoría y se exigen antes de generar los documentos.
+        """
+        etapa = self.etapa
+        if etapa == Etapa.REVISION:
+            raise ErrorIdeator("La revisión final no se aprueba: usa /generar para producir los documentos.", "ETAPA_NO_APROBABLE")
+        problemas = problemas_para_aprobar(self.proyecto, etapa)
+        if problemas:
+            return problemas
+        estado = self.proyecto.etapas[etapa]
+        estado.estado = EstadoEtapa.APROBADA
+        estado.aprobada_en = ahora()
+        estado.versiones_aprobadas.append(VersionArtefacto(version=estado.version, artefacto=estado.artefacto))
+        faltan = pendientes(self.proyecto, etapa)
+        detalle = f"versión {estado.version}" + (f", con {len(faltan)} pendientes" if faltan else "")
+        self.proyecto.registrar("etapa_aprobada", detalle, etapa)
+        siguiente = ORDEN_ETAPAS[ORDEN_ETAPAS.index(etapa) + 1]
+        if self.proyecto.estado(siguiente) != EstadoEtapa.APROBADA:
+            if self.proyecto.estado(siguiente) == EstadoEtapa.BLOQUEADA:
+                self.proyecto.etapas[siguiente].estado = EstadoEtapa.EN_CURSO
+        self.proyecto.etapa_actual = siguiente
+        return []
+
+    def reabrir(self, etapa: Etapa) -> list[Etapa]:
+        """Reabre una etapa. Las posteriores ya trabajadas quedan desactualizadas. Devuelve esas etapas."""
+        if etapa == Etapa.REVISION:
+            raise ErrorIdeator("La revisión final no se reabre; reabre la etapa que quieras cambiar.", "ETAPA_NO_REABRIBLE")
+        if self.proyecto.estado(etapa) == EstadoEtapa.BLOQUEADA:
+            raise ErrorIdeator(f"La etapa {NOMBRES_ETAPA[etapa]} todavía no se ha trabajado.", "ETAPA_NO_REABRIBLE")
+        # Reabrir una etapa con una anterior sin aprobar dejaría el proyecto sin salida: la etapa
+        # reabierta no se podría aprobar y la anterior no sería la actual (T54).
+        for anterior in ORDEN_ETAPAS[: ORDEN_ETAPAS.index(etapa)]:
+            if self.proyecto.estado(anterior) != EstadoEtapa.APROBADA:
+                raise ErrorIdeator(
+                    f"Primero aprueba la etapa {NOMBRES_ETAPA[anterior]}: solo se puede reabrir "
+                    f"{NOMBRES_ETAPA[etapa]} cuando todas las anteriores están aprobadas.",
+                    "ETAPA_NO_REABRIBLE",
+                )
+        self.proyecto.etapas[etapa].estado = EstadoEtapa.EN_CURSO
+        self.proyecto.etapas[etapa].aprobada_en = None
+        afectadas = []
+        for posterior in ORDEN_ETAPAS[ORDEN_ETAPAS.index(etapa) + 1 :]:
+            if self.proyecto.estado(posterior) in (EstadoEtapa.APROBADA, EstadoEtapa.EN_CURSO):
+                self.proyecto.etapas[posterior].estado = EstadoEtapa.DESACTUALIZADA
+                afectadas.append(posterior)
+        self.proyecto.etapa_actual = etapa
+        # T87: con una etapa reabierta, la especificación cambia de verdad: la auditoría se vuelve a hacer
+        # (con el mismo tope total de preguntas de la Revisión, que cuenta las ya hechas).
+        self.proyecto.preparacion_en_version = None
+        self.proyecto.registrar("etapa_reabierta", ", ".join(e.value for e in afectadas), etapa)
+        return afectadas
+
+    # ------------------------------------------------------------------
+    # Revisión final (módulo 5) y exportación (módulo 1)
+    # ------------------------------------------------------------------
+
+    def preparar(self):
+        from ideator.preparacion import revisar_con_ia
+
+        return revisar_con_ia(self)
+
+    def generar(self, carpeta: str, forzar: bool = False):
+        """Genera los .md. `forzar` omite solo el requisito de auditoría al día, no las bloqueantes."""
+        from ideator.exportar import exportar
+        from ideator.preparacion import cerrar_con_supuestos, problemas_para_generar
+
+        problemas = problemas_para_generar(self.proyecto, forzar=forzar)
+        if problemas:
+            raise ErrorIdeator(
+                "No se pueden generar los documentos todavía:\n- " + "\n- ".join(problemas),
+                "NO_LISTO_PARA_GENERAR",
+                problemas,
+            )
+        cerrar_con_supuestos(self.proyecto)  # T87: lo que quedó sin responder queda como supuesto
+        rutas = exportar(self.proyecto, carpeta)
+        self.proyecto.registrar("documentos_generados", ", ".join(str(r) for r in rutas), Etapa.REVISION)
+        return rutas

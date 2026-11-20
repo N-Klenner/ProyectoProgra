@@ -1,0 +1,434 @@
+"""Proceso de definición: etapas, conversación con la IA, preguntas, aprobación y auditoría final.
+
+Lectura (GET): cualquier miembro (viewer). Cambios: editor u owner. Dar por cumplido a mano un
+pendiente de "Para aprobar": solo owner.
+Las operaciones que cambian el proceso toman el bloqueo del proyecto (409 PROYECTO_OCUPADO si otro
+integrante tiene una en curso) y solo actúan sobre la etapa actual (409 ETAPA_NO_ACTUAL).
+
+Una sola pregunta a la vez (T74): las abiertas forman una fila y solo se muestra (y se responde) la
+primera, `pregunta_en_pantalla` del resumen; responder otra da 409 PREGUNTA_EN_ESPERA.
+
+Preguntas (T70): la interfaz muestra cada pregunta como tarjeta en el chat y la responde desde el
+cuadro de mensajes (POST /preguntas/{codigo}/responder). Una respuesta se puede modificar después
+(PUT /preguntas/{codigo}/respuesta): la IA recibe la corrección en un turno para actualizar lo que
+dependía de ella, y queda en la auditoría como `respuesta_modificada`.
+"""
+
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, Query, Request
+from ideator.esquemas.artefactos import ARTEFACTOS
+from ideator.esquemas.comunes import NOMBRES_ETAPA
+from ideator.esquemas.comunes import EstadoPregunta, Pregunta as PreguntaIA
+from ideator.esquemas.comunes import Etapa as EtapaIA
+from ideator.orquestador import Orquestador
+from ideator.orquestador.aplicar import describir_error_validacion
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import obtener_sesion
+from app.errores import ErrorApi
+from app.esquemas.ideator import (
+    ArtefactoCambio,
+    EtapaDetalle,
+    MensajeEntrada,
+    MensajeSalida,
+    PreguntaCambio,
+    PreguntaSalida,
+    PreparacionSalida,
+    ReaperturaSalida,
+    Recomendacion,
+    RequisitoCambio,
+    RespuestaCambio,
+    RespuestaEntrada,
+    ResumenIdeator,
+    TurnoSalida,
+)
+from app.modelos import Usuario
+from app.modelos_ideator import Mensaje
+from app.permisos import Acceso, Rol, requerir_rol
+from app.servicios import estado_ideator, requisitos, vistas_ideator
+from app.servicios.estado_ideator import ContextoIA
+
+router = APIRouter(prefix="/proyectos/{proyecto_id}", tags=["proceso de definición"])
+
+
+def contexto_ia(request: Request) -> ContextoIA:
+    return request.app.state.contexto_ia
+
+
+def _exigir_actual(orq: Orquestador, etapa: EtapaIA) -> None:
+    actual = orq.proyecto.etapa_actual
+    if actual != etapa:
+        raise ErrorApi(
+            409, "ETAPA_NO_ACTUAL",
+            f"Esta acción solo se puede hacer en la etapa actual ({NOMBRES_ETAPA[actual]}).",
+            {"etapa_actual": actual.value},
+        )
+
+
+def _pregunta_de_la_etapa(orq: Orquestador, codigo: str) -> PreguntaIA:
+    """La pregunta, si se puede responder (o modificar) ahora: es de la etapa actual, o se está en la Revisión."""
+    pregunta = orq.proyecto.pregunta(codigo)
+    if pregunta is None:
+        raise ErrorApi(404, "PREGUNTA_NO_ENCONTRADA", f"No existe la pregunta {codigo}.")
+    actual = orq.proyecto.etapa_actual
+    if pregunta.etapa != actual and actual != EtapaIA.REVISION:
+        raise ErrorApi(
+            409, "PREGUNTA_DE_OTRA_ETAPA",
+            f"{pregunta.id} es de la etapa {NOMBRES_ETAPA[pregunta.etapa]}. Reabre esa etapa o descarta la pregunta.",
+        )
+    return pregunta
+
+
+# Respuestas guardadas antes de T63 repetían la pregunta: «Respuesta a P-001 («¿…?»): Sí».
+_PREFIJO_ANTIGUO = re.compile(r"^Respuesta a P-\d+ \(«[\s\S]*?»\): ")
+
+
+def mensaje_de_correccion(pregunta: PreguntaIA, anterior: str, nueva: str) -> str:
+    """Mensaje que recibe la IA al modificar una respuesta (T70).
+
+    Empieza igual que el de `Orquestador.responder` («Respuesta a P-001 («…»): …»), que el núcleo
+    reconoce para no tomar el texto de la pregunta como palabras del usuario. La nota final le dice a
+    la IA qué respuesta reemplaza; el núcleo la quita al buscar las palabras del usuario (T65), para
+    que la IA no vuelva a registrar justo lo que se corrige.
+    """
+    anterior = _PREFIJO_ANTIGUO.sub("", anterior).strip()
+    return (
+        f"Respuesta a {pregunta.id} («{pregunta.texto}»): {nueva}\n\n"
+        f"(Corrijo mi respuesta anterior, que era «{anterior}». Actualiza lo que dependía de ella.)"
+    )
+
+
+def _resumen(db: Session, acceso: Acceso, contexto: ContextoIA) -> ResumenIdeator:
+    ia, estado = estado_ideator.leer(db, acceso.proyecto)
+    return vistas_ideator.resumen(db, ia, estado, contexto.bloqueo_segundos)
+
+
+def _turno(db: Session, acceso: Acceso, contexto: ContextoIA, resultado) -> TurnoSalida:
+    return TurnoSalida(
+        mensaje=resultado.mensaje,
+        campos_cambiados=resultado.campos_cambiados,
+        campos_descartados=resultado.campos_descartados,
+        preguntas_nuevas=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.preguntas_nuevas],
+        preguntas_resueltas=[p.id for p in resultado.preguntas_resueltas],
+        preguntas_retiradas=[p.id for p in resultado.preguntas_retiradas],
+        supuestos_nuevos=[vistas_ideator.supuesto_desde_ia(s) for s in resultado.supuestos_nuevos],
+        contradicciones=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.contradicciones],
+        reintentos=resultado.reintentos,
+        resumen=_resumen(db, acceso, contexto),
+    )
+
+
+# --- Lectura ---------------------------------------------------------------------------------
+
+
+@router.get("/ideator", response_model=ResumenIdeator, summary="Estado del proceso: etapas, bloqueantes y si se puede generar")
+def resumen(
+    acceso: Acceso = Depends(requerir_rol(Rol.VIEWER)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    return _resumen(db, acceso, contexto)
+
+
+@router.get("/etapas/{tipo}", response_model=EtapaDetalle, summary="Artefacto, preguntas, consistencia y faltantes de una etapa")
+def ver_etapa(tipo: str, acceso: Acceso = Depends(requerir_rol(Rol.VIEWER)), db: Session = Depends(obtener_sesion)):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+    ia, _ = estado_ideator.leer(db, acceso.proyecto)
+    return vistas_ideator.detalle(db, ia, acceso.proyecto.id, etapa)
+
+
+@router.get("/etapas/{tipo}/mensajes", response_model=list[MensajeSalida], summary="Conversación de la etapa (más antiguos primero)")
+def mensajes(
+    tipo: str,
+    limite: int = Query(100, ge=1, le=200),
+    antes_de: int | None = Query(None, description="Para paginar hacia atrás: id del mensaje más antiguo recibido"),
+    acceso: Acceso = Depends(requerir_rol(Rol.VIEWER)),
+    db: Session = Depends(obtener_sesion),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+    consulta = (
+        select(Mensaje, Usuario.nombre)
+        .outerjoin(Usuario, Usuario.id == Mensaje.autor_id)
+        .where(Mensaje.proyecto_id == acceso.proyecto.id, Mensaje.etapa == etapa.value)
+        .order_by(Mensaje.id.desc())
+        .limit(limite)
+    )
+    if antes_de is not None:
+        consulta = consulta.where(Mensaje.id < antes_de)
+    filas = db.execute(consulta).all()[::-1]
+    return [
+        MensajeSalida(
+            id=m.id, etapa=m.etapa, rol=m.rol, autor_id=m.autor_id,
+            autor_nombre=nombre if m.rol == "usuario" else "Ideator", contenido=m.contenido, creado_en=m.creado_en,
+        )
+        for m, nombre in filas
+    ]
+
+
+@router.get("/preguntas", response_model=list[PreguntaSalida], summary="Preguntas del proyecto")
+def preguntas(
+    estado: str | None = Query(None, pattern="^(abierta|respondida|descartada)$"),
+    etapa: str | None = None,
+    acceso: Acceso = Depends(requerir_rol(Rol.VIEWER)),
+    db: Session = Depends(obtener_sesion),
+):
+    tipo = vistas_ideator.etapa_desde_ruta(etapa).value if etapa else None
+    estado_ideator.asegurar(db, acceso.proyecto)
+    return vistas_ideator.listar_preguntas(db, acceso.proyecto.id, estado, tipo)
+
+
+# --- Conversación con la IA ------------------------------------------------------------------
+
+
+@router.post("/etapas/{tipo}/mensajes", response_model=TurnoSalida, summary="Enviar un mensaje a Ideator en la etapa actual")
+def enviar_mensaje(
+    tipo: str,
+    datos: MensajeEntrada,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+
+    def operacion(orq: Orquestador):
+        _exigir_actual(orq, etapa)
+        return orq.turno(datos.contenido)
+
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    return _turno(db, acceso, contexto, resultado)
+
+
+@router.post(
+    "/ideator/iniciar",
+    response_model=TurnoSalida,
+    summary="Primer turno automático: la IA lee la idea inicial y hace la pregunta más importante",
+)
+def iniciar(
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    """Solo en un proyecto recién creado (`necesita_inicio` en el resumen); si ya hay conversación,
+    409 YA_INICIADO. Toma el bloqueo del proyecto como cualquier turno (409 PROYECTO_OCUPADO) y, si
+    la IA falla, no se guarda nada y se puede reintentar."""
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.iniciar())
+    return _turno(db, acceso, contexto, resultado)
+
+
+@router.post("/etapas/{tipo}/proponer", response_model=TurnoSalida, summary="La IA propone el artefacto completo de la etapa")
+def proponer(
+    tipo: str,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+
+    def operacion(orq: Orquestador):
+        _exigir_actual(orq, etapa)
+        return orq.proponer()
+
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    return _turno(db, acceso, contexto, resultado)
+
+
+@router.post("/preguntas/{codigo}/responder", response_model=TurnoSalida, summary="Responder una pregunta (la IA registra la decisión)")
+def responder(
+    codigo: str,
+    datos: RespuestaEntrada,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    def operacion(orq: Orquestador):
+        pregunta = _pregunta_de_la_etapa(orq, codigo)
+        # Una sola pregunta a la vez (T74): solo se responde la que está en pantalla. Las demás esperan su
+        # turno (y la IA puede retirarlas si dejan de tener sentido).
+        vista = orq.en_pantalla()
+        if pregunta.estado == EstadoPregunta.ABIERTA and vista is not None and vista.id != pregunta.id:
+            raise ErrorApi(
+                409, "PREGUNTA_EN_ESPERA",
+                f"{pregunta.id} todavía no se muestra: primero responde {vista.id}.",
+                {"pregunta_en_pantalla": vista.id},
+            )
+        resultado = orq.responder(pregunta.id, datos.respuesta)
+        # La respuesta queda ligada a su pregunta y en la auditoría, con quién respondió (T70).
+        orq.proyecto.registrar("pregunta_respondida", f"{pregunta.id}: {pregunta.respuesta}", pregunta.etapa)
+        return resultado
+
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    return _turno(db, acceso, contexto, resultado)
+
+
+@router.put(
+    "/preguntas/{codigo}/respuesta",
+    response_model=TurnoSalida,
+    summary="Modificar la respuesta de una pregunta ya respondida (la IA actualiza lo que dependía de ella)",
+)
+def modificar_respuesta(
+    codigo: str,
+    datos: RespuestaCambio,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    """Errores: 404 PREGUNTA_NO_ENCONTRADA; 409 PREGUNTA_NO_RESPONDIDA (está abierta o descartada);
+    409 PREGUNTA_DE_OTRA_ETAPA (la etapa ya no es la actual: hay que reabrirla); 409
+    VERSION_DESACTUALIZADA si `respuesta_anterior` ya no es la respuesta guardada (otro integrante la
+    cambió); 422 RESPUESTA_SIN_CAMBIOS; y los de cualquier turno (PROYECTO_OCUPADO, IA_NO_DISPONIBLE...).
+    Si la IA falla no se guarda nada: la respuesta anterior sigue vigente."""
+
+    def operacion(orq: Orquestador):
+        pregunta = _pregunta_de_la_etapa(orq, codigo)
+        if pregunta.estado != EstadoPregunta.RESPONDIDA:
+            raise ErrorApi(
+                409, "PREGUNTA_NO_RESPONDIDA",
+                f"{pregunta.id} está abierta: respóndela desde el chat."
+                if pregunta.estado == EstadoPregunta.ABIERTA
+                else f"{pregunta.id} está descartada y no tiene una respuesta que modificar.",
+            )
+        anterior = pregunta.respuesta or ""
+        if datos.respuesta_anterior != anterior:
+            raise ErrorApi(
+                409, "VERSION_DESACTUALIZADA",
+                "Otro integrante modificó esta respuesta mientras la editabas. Revisa la respuesta actual y vuelve a intentarlo.",
+                {"respuesta_actual": anterior},
+            )
+        if datos.respuesta == _PREFIJO_ANTIGUO.sub("", anterior).strip():
+            raise ErrorApi(422, "RESPUESTA_SIN_CAMBIOS", "La respuesta nueva es igual a la actual.")
+        resultado = orq.turno(mensaje_de_correccion(pregunta, anterior, datos.respuesta))
+        pregunta.respuesta = datos.respuesta[:1000]
+        orq.proyecto.registrar(
+            "respuesta_modificada", f"{pregunta.id}: «{anterior[:300]}» → «{pregunta.respuesta[:300]}»", pregunta.etapa,
+        )
+        return resultado
+
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    return _turno(db, acceso, contexto, resultado)
+
+
+# --- Cambios sin IA --------------------------------------------------------------------------
+
+
+@router.put("/etapas/{tipo}/artefacto", response_model=EtapaDetalle, summary="Edición manual del artefacto (con versión)")
+def editar_artefacto(
+    tipo: str,
+    datos: ArtefactoCambio,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+
+    def operacion(orq: Orquestador):
+        _exigir_actual(orq, etapa)
+        actual = orq.proyecto.etapas[etapa]
+        if actual.version != datos.version:
+            raise ErrorApi(
+                409, "VERSION_DESACTUALIZADA",
+                "Otro integrante o la IA cambiaron esta etapa. Recarga para ver la versión actual.",
+                {"version_actual": actual.version},
+            )
+        try:
+            artefacto = ARTEFACTOS[etapa].model_validate(datos.artefacto).model_dump(mode="json")
+        except ValidationError as error:
+            raise ErrorApi(
+                422, "ARTEFACTO_INVALIDO", "El artefacto no cumple el esquema de la etapa.",
+                describir_error_validacion(error, maximo=30),
+            ) from None
+        if artefacto != actual.artefacto:
+            orq.proyecto.guardar_artefacto(etapa, artefacto, "Edición manual")
+            orq.cerrar_auditoria_cumplida()  # T57: si completó un dato que pedía la auditoría
+
+    estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    ia, _ = estado_ideator.leer(db, acceso.proyecto)
+    return vistas_ideator.detalle(db, ia, acceso.proyecto.id, etapa)
+
+
+@router.patch("/preguntas/{codigo}", response_model=PreguntaSalida, summary="Descartar una pregunta o cambiar si es bloqueante")
+def cambiar_pregunta(
+    codigo: str,
+    datos: PreguntaCambio,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    def operacion(orq: Orquestador):
+        if orq.proyecto.pregunta(codigo) is None:
+            raise ErrorApi(404, "PREGUNTA_NO_ENCONTRADA", f"No existe la pregunta {codigo}.")
+        if datos.bloqueante is not None:
+            orq.marcar_bloqueante(codigo, datos.bloqueante)
+        if datos.estado == "descartada":
+            orq.descartar(codigo)
+        return orq.proyecto.pregunta(codigo).id
+
+    codigo_real = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    return next(p for p in vistas_ideator.listar_preguntas(db, acceso.proyecto.id) if p.codigo == codigo_real)
+
+
+@router.post("/etapas/{tipo}/aprobar", response_model=ResumenIdeator, summary="Aprobar la etapa actual (409 con lo que falta)")
+def aprobar(
+    tipo: str,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+
+    def operacion(orq: Orquestador):
+        _exigir_actual(orq, etapa)
+        problemas = orq.aprobar()
+        if problemas:
+            raise ErrorApi(409, "ETAPA_NO_APROBABLE", "La etapa todavía no se puede aprobar.", problemas)
+
+    estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    return _resumen(db, acceso, contexto)
+
+
+@router.put(
+    "/etapas/{tipo}/requisitos",
+    response_model=EtapaDetalle,
+    summary="Dar por cumplido (o no) un pendiente de la etapa, a mano (solo owner, con versión)",
+)
+def marcar_requisito(
+    tipo: str,
+    datos: RequisitoCambio,
+    acceso: Acceso = Depends(requerir_rol(Rol.OWNER)),
+    db: Session = Depends(obtener_sesion),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+    ia, _ = estado_ideator.leer(db, acceso.proyecto)
+    requisitos.cambiar(db, acceso, ia, etapa, datos.texto, datos.cumplido, datos.version)
+    return vistas_ideator.detalle(db, ia, acceso.proyecto.id, etapa)
+
+
+@router.post("/etapas/{tipo}/reabrir", response_model=ReaperturaSalida, summary="Reabrir una etapa; las siguientes quedan desactualizadas")
+def reabrir(
+    tipo: str,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    etapa = vistas_ideator.etapa_desde_ruta(tipo)
+    afectadas = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.reabrir(etapa))
+    return ReaperturaSalida(desactualizadas=[e.value for e in afectadas], resumen=_resumen(db, acceso, contexto))
+
+
+@router.post("/preparacion", response_model=PreparacionSalida, summary="Auditoría final antes de generar los documentos")
+def preparar(
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.preparar())
+    return PreparacionSalida(
+        mensaje=resultado.mensaje,
+        preguntas_nuevas=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.preguntas_nuevas],
+        recomendaciones=[Recomendacion(etapa=v.etapa.value, descripcion=v.descripcion) for v in resultado.recomendaciones],
+        resumen=_resumen(db, acceso, contexto),
+    )

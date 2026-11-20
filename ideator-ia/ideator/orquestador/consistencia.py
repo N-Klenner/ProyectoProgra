@@ -1,0 +1,293 @@
+"""Chequeos automáticos de consistencia entre etapas.
+
+Son reglas deterministas (sin IA), posibles gracias a los identificadores estables.
+Los errores bloquean la aprobación; las advertencias solo se muestran.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass
+from typing import Literal
+
+from ideator.catalogo import arquitectura_por_id
+from ideator.esquemas.artefactos import (
+    ArtefactoApi,
+    ArtefactoArquitectura,
+    ArtefactoDatos,
+    ArtefactoFrontend,
+    ArtefactoProducto,
+)
+from ideator.esquemas.comunes import ORDEN_ETAPAS, Etapa
+from ideator.esquemas.proyecto import Proyecto
+
+
+@dataclass
+class Problema:
+    severidad: Literal["error", "advertencia"]
+    etapa: Etapa
+    descripcion: str
+
+    def __str__(self) -> str:
+        return f"[{self.severidad}] {self.descripcion}"
+
+
+def _duplicados(valores: list[str]) -> list[str]:
+    return [v for v, n in Counter(valores).items() if n > 1]
+
+
+# ---------------------------------------------------------------------------
+# T83: roles consistentes entre Producto, Datos, API y Frontend
+# ---------------------------------------------------------------------------
+
+# Roles que no son un tipo de usuario sino una condición: no se exige que estén en Producto.
+ROLES_GENERICOS = {"todos", "publico", "cualquiera", "anonimo", "autenticado", "usuarioautenticado", "sistema"}
+# Nombres habituales de la tabla de cuentas de usuario.
+ENTIDADES_DE_USUARIO = (
+    "usuario", "user", "cuenta", "account", "persona", "miembro", "member", "perfil", "cliente",
+    "empleado", "paciente", "alumno", "estudiante", "profesor", "docente",
+)
+# Dónde suele guardarse el rol de cada usuario.
+GUARDAN_ROL = ("rol", "role", "permiso", "perfil", "tipo")
+
+
+def _norma(texto: str) -> str:
+    """'Administradores' → 'administradores'; 'Público' → 'publico'; sin espacios ni signos."""
+    sin_tildes = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]", "", sin_tildes.lower())
+
+
+def _coincide(rol: str, candidato: str) -> bool:
+    """Tolerante a plural y abreviaturas: 'admin' ~ 'Administrador', 'clientes' ~ 'Cliente'."""
+    a, b = _norma(rol), _norma(candidato)
+    if not a or not b:
+        return False
+    if a == b or a.rstrip("s") == b.rstrip("s") or a.removesuffix("es") == b or b.removesuffix("es") == a:
+        return True
+    return min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))
+
+
+def _roles_desconocidos(roles_por_uso: dict[str, list[str]], p: ArtefactoProducto) -> list[tuple[str, list[str]]]:
+    """Roles usados que no corresponden a ningún tipo de usuario de Producto (por ID o nombre)."""
+    if not p.usuarios:
+        return []
+    conocidos = [x for u in p.usuarios for x in (u.id, u.nombre) if x]
+    return [
+        (rol, usos) for rol, usos in roles_por_uso.items()
+        if _norma(rol) not in ROLES_GENERICOS and not any(_coincide(rol, c) for c in conocidos)
+    ]
+
+
+def _nombres_usuarios(p: ArtefactoProducto) -> str:
+    return ", ".join(u.nombre for u in p.usuarios)
+
+
+def _roles_api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Problema]:
+    problemas = []
+    e = Etapa.API
+    usos: dict[str, list[str]] = {}
+    for ep in a.endpoints:
+        for rol in ep.roles:
+            usos.setdefault(rol, []).append(ep.id)
+    for rol, endpoints in _roles_desconocidos(usos, p):
+        problemas.append(Problema(
+            "error", e,
+            f"El rol «{rol}» ({', '.join(endpoints)}) no es un tipo de usuario de Producto. "
+            f"Agrégalo en Producto o usa uno de: {_nombres_usuarios(p)}.",
+        ))
+
+    protegidos = [ep.id for ep in a.endpoints if ep.requiere_autenticacion or ep.roles]
+    if protegidos and d.entidades:
+        nombres = [ent.nombre for ent in d.entidades]
+        tipos = [u.nombre for u in p.usuarios]
+        tiene_usuarios = any(
+            any(clave in _norma(n) for clave in ENTIDADES_DE_USUARIO) or any(_coincide(n, t) for t in tipos)
+            for n in nombres
+        )
+        if not tiene_usuarios:
+            problemas.append(Problema(
+                "error", e,
+                f"Hay endpoints que requieren iniciar sesión ({', '.join(protegidos[:5])}{'…' if len(protegidos) > 5 else ''}), "
+                "pero el modelo de datos no tiene una entidad para las cuentas de usuario (por ejemplo «usuario»).",
+            ))
+        roles = sorted({r for r in usos if _norma(r) not in ROLES_GENERICOS})
+        guarda_rol = any(_norma(ent.nombre).startswith(GUARDAN_ROL) for ent in d.entidades) or any(
+            any(clave in _norma(at.nombre) for clave in GUARDAN_ROL) for ent in d.entidades for at in ent.atributos
+        )
+        if len(roles) >= 2 and not guarda_rol:
+            problemas.append(Problema(
+                "advertencia", e,
+                f"Los endpoints distinguen roles ({', '.join(roles)}), pero el modelo de datos no guarda el rol de "
+                "cada usuario (por ejemplo, un atributo «rol» o una tabla de permisos).",
+            ))
+    return problemas
+
+
+def _roles_frontend(f: ArtefactoFrontend, p: ArtefactoProducto) -> list[Problema]:
+    usos: dict[str, list[str]] = {}
+    for pa in f.pantallas:
+        for rol in pa.roles:
+            usos.setdefault(rol, []).append(pa.id)
+    return [
+        Problema(
+            "error", Etapa.FRONTEND,
+            f"El rol «{rol}» ({', '.join(pantallas)}) no es un tipo de usuario de Producto. "
+            f"Agrégalo en Producto o usa uno de: {_nombres_usuarios(p)}.",
+        )
+        for rol, pantallas in _roles_desconocidos(usos, p)
+    ]
+
+
+def _producto(p: ArtefactoProducto) -> list[Problema]:
+    problemas = []
+    for nombre, ids in (
+        ("usuario", [u.id for u in p.usuarios]),
+        ("requisito", [r.id for r in p.requisitos_funcionales]),
+        ("regla de negocio", [r.id for r in p.reglas_negocio]),
+    ):
+        for dup in _duplicados(ids):
+            problemas.append(Problema("error", Etapa.PRODUCTO, f"El ID de {nombre} '{dup}' está repetido."))
+    return problemas
+
+
+def _datos(d: ArtefactoDatos) -> list[Problema]:
+    problemas = []
+    e = Etapa.DATOS
+    entidades = {ent.nombre: ent for ent in d.entidades}
+    for dup in _duplicados([ent.nombre for ent in d.entidades]):
+        problemas.append(Problema("error", e, f"La entidad '{dup}' está repetida."))
+    for ent in d.entidades:
+        nombres = [a.nombre for a in ent.atributos]
+        for dup in _duplicados(nombres):
+            problemas.append(Problema("error", e, f"El atributo '{ent.nombre}.{dup}' está repetido."))
+        if not any(a.pk for a in ent.atributos):
+            problemas.append(Problema("error", e, f"La entidad '{ent.nombre}' no tiene clave primaria."))
+        for a in ent.atributos:
+            if not a.fk:
+                continue
+            if not re.fullmatch(r"\w+\.\w+", a.fk):
+                problemas.append(
+                    Problema("error", e, f"La FK '{ent.nombre}.{a.nombre}' → '{a.fk}' no usa el formato entidad.atributo.")
+                )
+                continue
+            destino, atributo = a.fk.split(".")
+            if destino not in entidades:
+                problemas.append(
+                    Problema("error", e, f"La FK '{ent.nombre}.{a.nombre}' apunta a la entidad inexistente '{destino}'.")
+                )
+            elif atributo not in {x.nombre for x in entidades[destino].atributos}:
+                problemas.append(
+                    Problema("error", e, f"La FK '{ent.nombre}.{a.nombre}' apunta al atributo inexistente '{a.fk}'.")
+                )
+        for indice in ent.indices:
+            for columna in indice.columnas:
+                if columna not in nombres:
+                    problemas.append(
+                        Problema("error", e, f"El índice de '{ent.nombre}' usa la columna inexistente '{columna}'.")
+                    )
+    for r in d.relaciones:
+        for extremo in (r.origen, r.destino):
+            if extremo not in entidades:
+                problemas.append(Problema("error", e, f"La relación {r.origen} → {r.destino} usa la entidad inexistente '{extremo}'."))
+        if r.tabla_intermedia and r.tabla_intermedia not in entidades:
+            problemas.append(Problema("error", e, f"La tabla intermedia '{r.tabla_intermedia}' no existe."))
+    return problemas
+
+
+def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Problema]:
+    problemas = []
+    e = Etapa.API
+    entidades = {ent.nombre for ent in d.entidades}
+    requisitos = {r.id for r in p.requisitos_funcionales}
+    for dup in _duplicados([ep.id for ep in a.endpoints]):
+        problemas.append(Problema("error", e, f"El ID de endpoint '{dup}' está repetido."))
+    for dup in _duplicados([f"{ep.metodo} {ep.ruta}" for ep in a.endpoints]):
+        problemas.append(Problema("error", e, f"El endpoint '{dup}' está definido dos veces."))
+    for ep in a.endpoints:
+        for entidad in ep.entidades:
+            if entidades and entidad not in entidades:
+                problemas.append(Problema("error", e, f"{ep.id} usa la entidad '{entidad}', que no existe en el modelo de datos."))
+        for rf in ep.requisitos:
+            if requisitos and rf not in requisitos:
+                problemas.append(Problema("error", e, f"{ep.id} referencia el requisito '{rf}', que no existe."))
+        codigos = {r.codigo for r in ep.respuestas}
+        if ep.requiere_autenticacion and 401 not in codigos:
+            problemas.append(Problema("error", e, f"{ep.id} requiere autenticación pero no documenta 401."))
+        if ep.roles and 403 not in codigos:
+            problemas.append(Problema("error", e, f"{ep.id} restringe por roles pero no documenta 403."))
+        if not ep.respuestas:
+            problemas.append(Problema("error", e, f"{ep.id} no documenta ninguna respuesta."))
+    cubiertos = {rf for ep in a.endpoints for rf in ep.requisitos}
+    for rf in sorted(requisitos - cubiertos):
+        problemas.append(
+            Problema("advertencia", e, f"{rf} no está cubierto por ningún endpoint (correcto solo si es un proceso interno).")
+        )
+    return problemas
+
+
+def _frontend(f: ArtefactoFrontend, a: ArtefactoApi) -> list[Problema]:
+    problemas = []
+    e = Etapa.FRONTEND
+    pantallas = {pa.id for pa in f.pantallas}
+    endpoints = {ep.id for ep in a.endpoints}
+    for dup in _duplicados([pa.id for pa in f.pantallas]):
+        problemas.append(Problema("error", e, f"El ID de pantalla '{dup}' está repetido."))
+    for pa in f.pantallas:
+        for accion in pa.acciones:
+            if accion.endpoint and accion.endpoint not in endpoints:
+                problemas.append(
+                    Problema("error", e, f"La acción «{accion.etiqueta}» de {pa.id} usa el endpoint inexistente '{accion.endpoint}'.")
+                )
+            if accion.navega_a and accion.navega_a.upper().startswith("PANT") and accion.navega_a not in pantallas:
+                problemas.append(
+                    Problema("error", e, f"La acción «{accion.etiqueta}» de {pa.id} navega a la pantalla inexistente '{accion.navega_a}'.")
+                )
+    for nav in f.navegacion:
+        for extremo in (nav.desde, nav.hacia):
+            if extremo.upper().startswith("PANT") and extremo not in pantallas:
+                problemas.append(Problema("error", e, f"La navegación {nav.desde} → {nav.hacia} usa la pantalla inexistente '{extremo}'."))
+    usados = {ac.endpoint for pa in f.pantallas for ac in pa.acciones if ac.endpoint}
+    for ep in sorted(endpoints - usados):
+        problemas.append(Problema("advertencia", e, f"{ep} no se usa en ninguna pantalla."))
+    return problemas
+
+
+def _arquitectura(ar: ArtefactoArquitectura) -> list[Problema]:
+    problemas = []
+    e = Etapa.ARQUITECTURA
+    if ar.arquitectura_base and arquitectura_por_id(ar.arquitectura_base) is None:
+        problemas.append(
+            Problema("error", e, f"La arquitectura '{ar.arquitectura_base}' no existe en el catálogo de arquitecturas base.")
+        )
+    servicios = {s.nombre for s in ar.despliegue}
+    for s in ar.despliegue:
+        for dependencia in s.depende_de:
+            if dependencia not in servicios:
+                problemas.append(Problema("error", e, f"El servicio '{s.nombre}' depende de '{dependencia}', que no existe."))
+    return problemas
+
+
+def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
+    """Problemas de una etapa, comparada con las etapas anteriores."""
+    if etapa == Etapa.PRODUCTO:
+        return _producto(proyecto.artefacto(Etapa.PRODUCTO))
+    if etapa == Etapa.DATOS:
+        return _datos(proyecto.artefacto(Etapa.DATOS))
+    if etapa == Etapa.API:
+        api, datos, producto = (proyecto.artefacto(e) for e in (Etapa.API, Etapa.DATOS, Etapa.PRODUCTO))
+        return _api(api, datos, producto) + _roles_api(api, datos, producto)
+    if etapa == Etapa.FRONTEND:
+        frontend = proyecto.artefacto(Etapa.FRONTEND)
+        return _frontend(frontend, proyecto.artefacto(Etapa.API)) + _roles_frontend(frontend, proyecto.artefacto(Etapa.PRODUCTO))
+    if etapa == Etapa.ARQUITECTURA:
+        return _arquitectura(proyecto.artefacto(Etapa.ARQUITECTURA))
+    return []
+
+
+def verificar_todo(proyecto: Proyecto) -> list[Problema]:
+    problemas: list[Problema] = []
+    for etapa in ORDEN_ETAPAS:
+        problemas.extend(verificar_etapa(proyecto, etapa))
+    return problemas

@@ -1,0 +1,579 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ErrorApi } from "../api/cliente";
+import { api } from "../api/endpoints";
+import type { EtapaResumen, Pregunta, Preparacion, TipoEtapa, Turno } from "../api/tipos";
+import { useAvisos } from "../componentes/avisos";
+import { Barra } from "../componentes/Barra";
+import { Confirmar } from "../componentes/Dialogo";
+import { useSesion } from "../auth/sesion";
+import { IndicadorTrabajo, inicioDesdeApi, type Actividad } from "../espacio/IndicadorTrabajo";
+import { Conversacion } from "../espacio/Conversacion";
+import { IndicePreguntas } from "../espacio/IndicePreguntas";
+import { EditorArtefacto } from "../espacio/EditorArtefacto";
+import { ListaRequisitos } from "../espacio/ListaRequisitos";
+import { PanelRevision } from "../espacio/PanelRevision";
+import { RielEtapas, esReabrible } from "../espacio/RielEtapas";
+import { codigoEnPantalla, preguntasDelChat } from "../espacio/fila";
+import { idTarjeta, sinPrefijoDeRespuesta } from "../espacio/TarjetaPregunta";
+import { VistaArtefacto } from "../espacio/VistaArtefacto";
+import { NOMBRE_ESTADO, NOMBRE_ROL } from "../lib/textos";
+
+const CON_PROPUESTA: TipoEtapa[] = ["datos", "api", "frontend", "arquitectura"];
+type Pestana = "preguntas" | "artefacto" | "aprobar" | "revision";
+
+/** Lo que eligió el usuario en el cuadro de mensajes: responder una pregunta (código) o escribir un
+ *  mensaje libre (null). `base` es la pregunta más nueva cuando eligió (T70). */
+export type Eleccion = { codigo: string | null; base: string | null };
+
+/** Qué pregunta responde el cuadro de mensajes (T70). Desde T75 hay una sola que se pueda responder, la
+ *  que está en pantalla, así que se elige entre responderla o escribir un mensaje libre. Por defecto se
+ *  responde; si el usuario eligió «Mensaje libre», se respeta hasta que aparece otra pregunta. */
+export function objetivoVigente(eleccion: Eleccion | null, respondibles: Pregunta[]): string | null {
+  const siguiente = respondibles[0]?.codigo ?? null;
+  const masNueva = respondibles.at(-1)?.codigo ?? null;
+  if (!eleccion || eleccion.base !== masNueva) return siguiente;
+  if (eleccion.codigo === null) return null;
+  return respondibles.some((p) => p.codigo === eleccion.codigo) ? eleccion.codigo : siguiente;
+}
+
+export function EspacioProyecto() {
+  const { id = "" } = useParams();
+  const cliente = useQueryClient();
+  const { avisar, avisarError, limpiar } = useAvisos();
+  const { usuario } = useSesion();
+
+  const proyecto = useQuery({ queryKey: ["proyecto", id], queryFn: () => api.proyecto(id) });
+  const resumen = useQuery({ queryKey: ["resumen", id], queryFn: () => api.resumen(id), refetchInterval: 4000 });
+  const [seleccion, setSeleccion] = useState<TipoEtapa | null>(null);
+  const tipo: TipoEtapa | undefined = seleccion ?? resumen.data?.etapa_actual;
+
+  const etapa = useQuery({ queryKey: ["etapa", id, tipo], queryFn: () => api.etapa(id, tipo!), enabled: Boolean(tipo) });
+  const catalogo = useQuery({ queryKey: ["catalogo"], queryFn: api.catalogo, staleTime: Infinity, enabled: tipo === "arquitectura" });
+  const exportaciones = useQuery({ queryKey: ["exportaciones", id], queryFn: () => api.exportaciones(id), enabled: tipo === "revision" });
+  const todasLasPreguntas = useQuery({ queryKey: ["preguntas", id], queryFn: () => api.preguntas(id), enabled: tipo === "revision" });
+
+  const [ultimoTurno, setUltimoTurno] = useState<Turno | null>(null);
+  const [ultimaPreparacion, setUltimaPreparacion] = useState<Preparacion | null>(null);
+  const [pestana, setPestana] = useState<Pestana>("preguntas");
+  const [editando, setEditando] = useState(false);
+  const [porReabrir, setPorReabrir] = useState<EtapaResumen | null>(null);
+  const [eleccion, setEleccion] = useState<Eleccion | null>(null);
+  const [pedidoDeFoco, setPedidoDeFoco] = useState(0);
+
+  // Al cambiar de etapa, el panel lateral vuelve a su primera pestaña.
+  useEffect(() => {
+    setPestana(tipo === "revision" ? "revision" : "preguntas");
+    setUltimoTurno(null);
+  }, [tipo]);
+
+  const refrescar = () => {
+    cliente.invalidateQueries({ queryKey: ["etapa", id] });
+    cliente.invalidateQueries({ queryKey: ["mensajes", id] });
+    cliente.invalidateQueries({ queryKey: ["preguntas", id] });
+    cliente.invalidateQueries({ queryKey: ["resumen", id] });
+  };
+
+  // Si otro integrante cambia algo, el resumen (que se consulta cada 4 s) cambia de firma y se recarga lo demás.
+  const firma = useMemo(
+    () => (resumen.data ? JSON.stringify([resumen.data.version_contenido, resumen.data.etapa_actual, resumen.data.etapas.map((e) => [e.estado, e.preguntas_abiertas])]) : ""),
+    [resumen.data],
+  );
+  useEffect(() => {
+    if (!firma) return;
+    cliente.invalidateQueries({ queryKey: ["etapa", id] });
+    cliente.invalidateQueries({ queryKey: ["preguntas", id] });
+  }, [firma, cliente, id]);
+
+  const alFallar = (error: unknown) => {
+    avisarError(error);
+    if (error instanceof ErrorApi && ["PROYECTO_OCUPADO", "ETAPA_NO_ACTUAL", "VERSION_DESACTUALIZADA", "PREGUNTA_NO_ABIERTA", "PREGUNTA_EN_ESPERA"].includes(error.codigo)) refrescar();
+  };
+  const alTurno = (turno: Turno) => {
+    setUltimoTurno(turno);
+    cliente.setQueryData(["resumen", id], turno.resumen);
+    refrescar();
+  };
+
+  // Al crear el proyecto, Ideator inicia sola la conversación a partir de la idea (T53): una sola vez
+  // por proyecto en esta pestaña. Si falla, el usuario puede reintentar o escribir él mismo.
+  const [errorInicio, setErrorInicio] = useState<string | null>(null);
+  const iniciados = useRef(new Set<string>());
+  const iniciar = useMutation({
+    mutationFn: () => api.iniciar(id),
+    onSuccess: (turno) => {
+      setErrorInicio(null);
+      alTurno(turno);
+    },
+    onError: (error) => {
+      if (error instanceof ErrorApi && error.codigo === "PROYECTO_OCUPADO") {
+        // Otro integrante la está iniciando (o trabajando): si al terminar aún falta, se intenta de nuevo.
+        iniciados.current.delete(id);
+        refrescar();
+      } else if (error instanceof ErrorApi && error.codigo === "YA_INICIADO") refrescar();
+      else setErrorInicio(error instanceof Error ? error.message : "No se pudo iniciar la conversación.");
+    },
+  });
+  const debeIniciar =
+    Boolean(resumen.data?.necesita_inicio) && !resumen.data?.ocupado && Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
+  useEffect(() => {
+    if (!debeIniciar || iniciados.current.has(id)) return;
+    iniciados.current.add(id);
+    iniciar.mutate();
+  }, [debeIniciar, id]);
+  const reintentarInicio = () => {
+    setErrorInicio(null);
+    iniciados.current.add(id);
+    iniciar.mutate();
+  };
+
+  const enviar = useMutation({ mutationFn: (contenido: string) => api.enviarMensaje(id, tipo!, contenido), onSuccess: alTurno, onError: alFallar });
+  const proponer = useMutation({ mutationFn: () => api.proponer(id, tipo!), onSuccess: alTurno, onError: alFallar });
+  const responder = useMutation({ mutationFn: ({ codigo, respuesta }: { codigo: string; respuesta: string }) => api.responder(id, codigo, respuesta), onSuccess: alTurno, onError: alFallar });
+  // Modificar una respuesta (T70): pasa por la IA para que actualice lo que dependía de la anterior.
+  const modificar = useMutation({
+    mutationFn: ({ pregunta, respuesta }: { pregunta: Pregunta; respuesta: string }) =>
+      api.modificarRespuesta(id, pregunta.codigo, respuesta, pregunta.respuesta ?? ""),
+    onSuccess: (turno, { pregunta }) => {
+      alTurno(turno);
+      avisar(`Respuesta de ${pregunta.codigo} modificada.`, "ok");
+    },
+    onError: alFallar,
+  });
+  const cambiarPregunta = useMutation({
+    mutationFn: ({ codigo, cambio }: { codigo: string; cambio: { bloqueante?: boolean; estado?: "descartada" } }) => api.cambiarPregunta(id, codigo, cambio),
+    onSuccess: refrescar,
+    onError: alFallar,
+  });
+  const marcarRequisito = useMutation({
+    mutationFn: ({ texto, cumplido, version }: { texto: string; cumplido: boolean; version: number }) =>
+      api.marcarRequisito(id, tipo!, texto, cumplido, version),
+    onSuccess: (nuevo) => {
+      cliente.setQueryData(["etapa", id, nuevo.tipo], nuevo);
+      cliente.invalidateQueries({ queryKey: ["resumen", id] });
+    },
+    onError: alFallar,
+  });
+  const aprobar = useMutation({
+    mutationFn: () => api.aprobar(id, tipo!),
+    onSuccess: (nuevo) => {
+      cliente.setQueryData(["resumen", id], nuevo);
+      setSeleccion(null);
+      refrescar();
+      limpiar();
+      const pendientes = nuevo.etapas.find((e) => e.tipo === tipo)?.pendientes ?? 0;
+      avisar(
+        pendientes > 0
+          ? `Etapa aprobada con ${pendientes} ${pendientes === 1 ? "pendiente" : "pendientes"}. Puedes resolverlos más adelante; se exigen antes de generar los documentos.`
+          : "Etapa aprobada. Ya puedes trabajar en la siguiente.",
+        "ok",
+      );
+    },
+    onError: (error) => {
+      if (error instanceof ErrorApi && error.codigo === "ETAPA_NO_APROBABLE") {
+        // La lista completa ya se ve en la pestaña: el aviso solo dirige hacia ella.
+        setPestana("aprobar");
+        avisar("La etapa todavía no se puede aprobar: quedan preguntas bloqueantes. Revisa «Para aprobar».", "error");
+        cliente.invalidateQueries({ queryKey: ["etapa", id] });
+      } else alFallar(error);
+    },
+  });
+  const reabrir = useMutation({
+    mutationFn: (t: TipoEtapa) => api.reabrir(id, t),
+    onSuccess: (r) => {
+      cliente.setQueryData(["resumen", id], r.resumen);
+      setPorReabrir(null);
+      setSeleccion(null);
+      refrescar();
+      avisar(r.desactualizadas.length ? `Etapa reabierta. Quedaron por revisar: ${r.desactualizadas.length} etapas siguientes.` : "Etapa reabierta.", "ok");
+    },
+    onError: (e) => {
+      setPorReabrir(null);
+      alFallar(e);
+    },
+  });
+  const preparar = useMutation({
+    mutationFn: () => api.preparar(id),
+    onSuccess: (r) => {
+      setUltimaPreparacion(r);
+      cliente.setQueryData(["resumen", id], r.resumen);
+      refrescar();
+      if (r.preguntas_nuevas.length) setPestana("preguntas");
+    },
+    onError: alFallar,
+  });
+  const generar = useMutation({
+    mutationFn: (forzar: boolean) => api.generar(id, forzar),
+    onSuccess: () => {
+      cliente.invalidateQueries({ queryKey: ["exportaciones", id] });
+      avisar("Documentos generados. Ya puedes verlos y descargarlos.", "ok");
+    },
+    onError: alFallar,
+  });
+
+  // Lo que Ideator está haciendo por un pedido de esta pestaña. T88: se suma generar los documentos y el
+  // texto se muestra en el indicador «Ideator está pensando…» junto con el tiempo transcurrido.
+  const pedidos = [
+    [iniciar, "Ideator está leyendo tu idea y preparando la primera pregunta"],
+    [enviar, "Ideator está leyendo tu mensaje y pensando la respuesta"],
+    [proponer, "Ideator está preparando una propuesta completa"],
+    [responder, "Ideator está registrando tu respuesta y pensando la siguiente pregunta"],
+    [modificar, "Ideator está registrando el cambio de respuesta"],
+    [preparar, "Ideator está ejecutando la auditoría final del proyecto completo"],
+    [generar, "Ideator está generando los documentos"],
+  ] as const;
+  const enCurso = pedidos.find(([m]) => m.isPending);
+  const trabajando = enCurso ? enCurso[1] : null;
+
+  // T88: si el turno lo pidió otra pestaña, otro integrante o esta misma pestaña antes de recargar, la
+  // interfaz solo lo sabe por resumen.ocupado (T55). También se muestra el indicador, y al liberarse el
+  // proyecto se recarga lo que la IA haya cambiado.
+  const ocupado = resumen.data?.ocupado ?? null;
+  const ocupadoPorMi = Boolean(ocupado && usuario && ocupado.por === usuario.nombre);
+  const actividad: Actividad | null = enCurso
+    ? { texto: enCurso[1], desde: enCurso[0].submittedAt || Date.now() }
+    : ocupado
+      ? {
+          texto: ocupadoPorMi ? "Ideator sigue trabajando en tu último pedido" : `Ideator está trabajando en un pedido de ${ocupado.por}`,
+          desde: inicioDesdeApi(ocupado.desde),
+        }
+      : null;
+  const habiaOcupado = useRef(false);
+  useEffect(() => {
+    const ahora = Boolean(ocupado);
+    if (habiaOcupado.current && !ahora) {
+      refrescar();
+      cliente.invalidateQueries({ queryKey: ["exportaciones", id] });
+    }
+    habiaOcupado.current = ahora;
+  }, [Boolean(ocupado)]);
+
+  const mensajes = useQuery({
+    queryKey: ["mensajes", id, tipo],
+    queryFn: () => api.mensajes(id, tipo!),
+    enabled: Boolean(tipo),
+    refetchInterval: trabajando ? false : 6000,
+  });
+
+  if (proyecto.isError) {
+    return (
+      <>
+        <Barra />
+        <main className="pagina">
+          <div className="aviso aviso-error">{(proyecto.error as Error).message}</div>
+          <p style={{ marginTop: "1rem" }}>
+            <Link to="/">Volver a tus proyectos</Link>
+          </p>
+        </main>
+      </>
+    );
+  }
+  if (!proyecto.data || !resumen.data || !tipo) {
+    return (
+      <>
+        <Barra />
+        <p className="pagina secundario">Cargando proyecto…</p>
+      </>
+    );
+  }
+
+  const rol = proyecto.data.mi_rol;
+  const puedeEditar = rol !== "viewer";
+  const detalle = etapa.data?.tipo === tipo ? etapa.data : undefined;
+  const esActual = tipo === resumen.data.etapa_actual;
+  const ocupadoPorOtro = Boolean(resumen.data.ocupado) && !trabajando;
+  const resumenEtapa = resumen.data.etapas.find((e) => e.tipo === tipo)!;
+
+  let motivoNoEscribir: string | null = null;
+  if (!puedeEditar) motivoNoEscribir = "Tienes rol de lector: puedes leer la conversación, pero no escribir.";
+  else if (!esActual && resumenEtapa.estado === "aprobada") motivoNoEscribir = "Esta etapa está aprobada. Para cambiarla, reábrela desde el panel de etapas.";
+  else if (!esActual && esReabrible(resumen.data, tipo)) motivoNoEscribir = "Esta etapa no es la actual. Para seguir trabajando en ella, reábrela desde el panel de etapas.";
+  else if (!esActual) motivoNoEscribir = "Esta etapa se habilita cuando apruebes las anteriores.";
+  else if (ocupadoPorOtro && ocupadoPorMi) motivoNoEscribir = "Ideator está terminando tu último pedido. Podrás escribir cuando termine.";
+  else if (ocupadoPorOtro) motivoNoEscribir = `${resumen.data.ocupado!.por} está trabajando con Ideator. Podrás escribir cuando termine.`;
+
+  // Las mismas preguntas se ven como tarjetas en el chat y en el índice del panel derecho (T70).
+  const preguntasEtapa =
+    tipo === "revision" ? (todasLasPreguntas.data ?? []).filter((p) => p.estado === "abierta" || p.etapa === "revision") : (detalle?.preguntas ?? []);
+  // Una sola pregunta a la vez (T75): de las abiertas, en el chat y en el índice se ve solo la primera de
+  // la fila; las demás esperan su turno.
+  const enPantalla = codigoEnPantalla(preguntasEtapa, resumen.data, esActual);
+  const enEspera = Math.max(0, preguntasEtapa.filter((p) => p.estado === "abierta").length - (enPantalla ? 1 : 0));
+  const preguntasChat = preguntasDelChat(preguntasEtapa, enPantalla);
+  const abiertas = enPantalla ? 1 : 0;
+  const ocupadoIA = Boolean(trabajando) || ocupadoPorOtro || cambiarPregunta.isPending;
+  const esRespondible = (p: Pregunta) => esActual && (p.etapa === resumen.data.etapa_actual || resumen.data.etapa_actual === "revision");
+  const respondibles = !motivoNoEscribir ? preguntasEtapa.filter((p) => p.codigo === enPantalla && esRespondible(p)) : [];
+  const objetivo = objetivoVigente(eleccion, respondibles);
+  const elegirObjetivo = (codigo: string | null) => setEleccion({ codigo, base: respondibles.at(-1)?.codigo ?? null });
+  const verEnChat = (codigo: string) => {
+    const tarjeta = document.getElementById(idTarjeta(codigo));
+    tarjeta?.scrollIntoView({ block: "center", behavior: "smooth" });
+    tarjeta?.focus({ preventScroll: true });
+  };
+
+  // T88: cuando Ideator terminó y no dejó ninguna pregunta en pantalla, el chat dice qué sigue, para que
+  // no parezca que la página quedó pegada esperando algo.
+  let siguientePaso: string | null = null;
+  if (esActual && !motivoNoEscribir && !actividad && !enPantalla && detalle) {
+    if (tipo === "revision") {
+      siguientePaso = resumen.data.listo_para_generar
+        ? "Ideator no tiene más preguntas. Ya puedes generar los documentos desde el panel Documentos."
+        : !resumen.data.preparacion_al_dia
+          ? "Ideator no tiene más preguntas por ahora. El siguiente paso es «Ejecutar auditoría final» en el panel Documentos: revisa el proyecto completo con tus últimas respuestas."
+          : "Ideator no tiene más preguntas. Revisa «Antes de generar» en el panel Documentos para ver qué falta.";
+    } else {
+      siguientePaso =
+        detalle.faltantes_para_aprobar.length === 0
+          ? `Ideator no tiene preguntas pendientes en esta etapa. Puedes seguir conversando${CON_PROPUESTA.includes(tipo) ? ", pedir una propuesta completa" : ""} o aprobar la etapa.`
+          : "Ideator no tiene una pregunta en pantalla. Revisa «Para aprobar» para ver qué falta antes de aprobar la etapa.";
+    }
+  }
+
+  const pestanas: [Pestana, string][] =
+    tipo === "revision"
+      ? [["revision", "Documentos"], ["preguntas", `Preguntas (${abiertas})`], ["artefacto", "Lo definido"]]
+      : [["preguntas", `Preguntas (${abiertas})`], ["artefacto", "Lo definido"], ["aprobar", "Para aprobar"]];
+
+  return (
+    <>
+      <Barra>
+        <span className="subbarra-nombre" title={proyecto.data.nombre}>
+          {proyecto.data.nombre}
+        </span>
+        <span className="rol">{NOMBRE_ROL[rol]}</span>
+        <Link className="boton boton-texto boton-chico" to={`/proyectos/${id}/miembros`}>
+          Miembros
+        </Link>
+        <Link className="boton boton-texto boton-chico" to={`/proyectos/${id}/historial`}>
+          Historial
+        </Link>
+      </Barra>
+
+      <main className="espacio">
+        <RielEtapas resumen={resumen.data} seleccionada={tipo} alSeleccionar={setSeleccion} puedeEditar={puedeEditar} alReabrir={setPorReabrir} />
+
+        <section className="conversacion" aria-label={`Conversación de la etapa ${resumenEtapa.nombre}`}>
+          <header className="conversacion-cabecera">
+            <h2>
+              {resumenEtapa.numero}. {resumenEtapa.nombre}
+            </h2>
+            <span className="pequeno secundario">{esActual && resumenEtapa.estado !== "aprobada" ? "Etapa actual" : NOMBRE_ESTADO[resumenEtapa.estado]}</span>
+            {puedeEditar && esActual && CON_PROPUESTA.includes(tipo) && (
+              <button type="button" className="boton boton-secundario boton-chico" onClick={() => proponer.mutate()} disabled={ocupadoIA}>
+                Pedir una propuesta completa
+              </button>
+            )}
+            {puedeEditar && esActual && tipo !== "revision" && (
+              <button type="button" className="boton boton-chico" onClick={() => aprobar.mutate()} disabled={ocupadoIA || aprobar.isPending}>
+                Aprobar etapa
+              </button>
+            )}
+          </header>
+          {detalle ? (
+            <Conversacion
+              etapa={detalle}
+              mensajes={mensajes.data ?? []}
+              cargando={mensajes.isPending}
+              puedeEscribir={!motivoNoEscribir}
+              motivoNoEscribir={motivoNoEscribir}
+              trabajando={trabajando}
+              actividad={actividad}
+              siguientePaso={siguientePaso}
+              textoPendiente={
+                iniciar.isPending
+                  ? `Idea inicial: ${proyecto.data.idea_inicial}`
+                  : enviar.isPending
+                    ? (enviar.variables ?? null)
+                    : responder.isPending && responder.variables
+                      ? `Respuesta a ${responder.variables.codigo} («»): ${responder.variables.respuesta}`
+                      : modificar.isPending && modificar.variables
+                        ? `Respuesta a ${modificar.variables.pregunta.codigo} («»): ${modificar.variables.respuesta}\n\n(Corrijo mi respuesta anterior, que era «${sinPrefijoDeRespuesta(modificar.variables.pregunta.respuesta ?? "")}». Actualiza lo que dependía de ella.)`
+                        : null
+              }
+              ultimoTurno={ultimoTurno}
+              alEnviar={(contenido) => enviar.mutateAsync(contenido).then(() => true, () => false)}
+              errorInicio={errorInicio && resumen.data.necesita_inicio && esActual ? errorInicio : null}
+              alReintentarInicio={reintentarInicio}
+              preguntas={preguntasChat}
+              respondibles={respondibles}
+              objetivo={objetivo}
+              alCambiarObjetivo={elegirObjetivo}
+              alResponder={(codigo, respuesta) => responder.mutateAsync({ codigo, respuesta }).then(() => true, () => false)}
+              pedidoDeFoco={pedidoDeFoco}
+              enEspera={enEspera}
+            />
+          ) : (
+            <p className="mensajes secundario">Cargando etapa…</p>
+          )}
+        </section>
+
+        <aside className="lateral" aria-label="Detalle de la etapa">
+          <div className="pestanas" role="tablist">
+            {pestanas.map(([clave, texto]) => (
+              <button key={clave} type="button" role="tab" className="pestana" aria-selected={pestana === clave} onClick={() => setPestana(clave)}>
+                {texto}
+              </button>
+            ))}
+          </div>
+          <div className="lateral-contenido" role="tabpanel">
+            {/* T88: el mismo indicador en el panel (sin volver a anunciarlo: ya lo anuncia el del chat). */}
+            {actividad && <IndicadorTrabajo actividad={actividad} anunciar={false} compacto />}
+            {!detalle && <p className="secundario pequeno">Cargando…</p>}
+
+            {detalle && pestana === "preguntas" && (
+              <IndicePreguntas
+                preguntas={preguntasEtapa}
+                enPantalla={enPantalla}
+                puedeEditar={puedeEditar}
+                esRespondible={esRespondible}
+                ocupado={ocupadoIA}
+                objetivo={objetivo}
+                vacio={
+                  actividad && esActual
+                    ? "Ideator está pensando; si tiene una pregunta, aparecerá aquí y en el chat."
+                    : esActual ? "Sin preguntas por ahora. Ideator las hará en el chat y quedarán anotadas aquí." : "Esta etapa no tiene preguntas."}
+                alElegir={(codigo) => {
+                  elegirObjetivo(codigo);
+                  verEnChat(codigo);
+                  setPedidoDeFoco((n) => n + 1);
+                }}
+                alVer={verEnChat}
+                alDescartar={(codigo) => cambiarPregunta.mutate({ codigo, cambio: { estado: "descartada" } })}
+                alCambiarBloqueante={(codigo, bloqueante) => cambiarPregunta.mutate({ codigo, cambio: { bloqueante } })}
+                alModificar={(pregunta, respuesta) => modificar.mutateAsync({ pregunta, respuesta }).then(() => true, () => false)}
+              />
+            )}
+
+            {detalle && pestana === "artefacto" && (
+              <>
+                {puedeEditar && esActual && (
+                  <div>
+                    <button type="button" className="boton boton-secundario boton-chico" onClick={() => setEditando(true)} disabled={ocupadoIA}>
+                      Editar a mano
+                    </button>
+                  </div>
+                )}
+                <VistaArtefacto tipo={tipo} artefacto={detalle.artefacto} catalogo={catalogo.data ?? []} />
+              </>
+            )}
+
+            {detalle && pestana === "aprobar" && (
+              <>
+                <section style={{ display: "grid", gap: "0.5rem" }}>
+                  <h3>Para aprobar esta etapa</h3>
+                  {resumenEtapa.estado === "aprobada" ? (
+                    <p className="listo">Etapa aprobada.</p>
+                  ) : !esActual ? (
+                    <p className="secundario pequeno">Se revisa cuando esta sea la etapa actual.</p>
+                  ) : detalle.faltantes_para_aprobar.length === 0 ? (
+                    <p className="listo">
+                      {detalle.pendientes.length === 0 ? "Lista para aprobar." : "Se puede aprobar. Lo de abajo puede quedar pendiente."}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="pequeno secundario">Esto impide aprobar: son decisiones que solo tu equipo puede tomar.</p>
+                      <ul className="faltantes">
+                        {detalle.faltantes_para_aprobar.map((f) => (
+                          <li key={f} className="problema-error">{f}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </section>
+                {detalle.pendientes.length > 0 && (
+                  <section style={{ display: "grid", gap: "0.5rem" }} aria-label="Pendientes de esta etapa">
+                    <h3>Pendientes ({detalle.requisitos.filter((r) => !r.cumplido_a_mano).length})</h3>
+                    <p className="pequeno secundario">
+                      No impiden aprobar la etapa, pero hay que resolverlos antes de generar los documentos. Muchos los
+                      corrige la IA sola en los próximos mensajes; también puedes pedírselo.{" "}
+                      {rol === "owner"
+                        ? "Si uno ya está cubierto, marca su casilla: deja de impedir la generación."
+                        : "Solo el owner puede marcarlos como cumplidos."}
+                    </p>
+                    <ListaRequisitos
+                      requisitos={detalle.requisitos}
+                      puedeMarcar={rol === "owner"}
+                      ocupado={marcarRequisito.isPending}
+                      alCambiar={(texto, cumplido) => marcarRequisito.mutate({ texto, cumplido, version: detalle.version })}
+                    />
+                  </section>
+                )}
+                {detalle.consistencia.some((c) => c.severidad === "advertencia") && (
+                  <section style={{ display: "grid", gap: "0.5rem" }}>
+                    <h3>Advertencias de consistencia</h3>
+                    <ul className="faltantes">
+                      {detalle.consistencia
+                        .filter((c) => c.severidad === "advertencia")
+                        .map((c) => (
+                          <li key={c.descripcion}>{c.descripcion}</li>
+                        ))}
+                    </ul>
+                  </section>
+                )}
+                {detalle.supuestos.length > 0 && (
+                  <section style={{ display: "grid", gap: "0.5rem" }}>
+                    <h3>Supuestos de esta etapa</h3>
+                    <ul className="pequeno" style={{ margin: 0, paddingLeft: "1.1rem" }}>
+                      {detalle.supuestos.map((s) => (
+                        <li key={s.codigo}>
+                          <code>{s.codigo}</code> {s.texto}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                {detalle.versiones_aprobadas.length > 0 && (
+                  <p className="pequeno secundario">
+                    Aprobada por última vez por {detalle.versiones_aprobadas.at(-1)!.aprobada_por ?? "alguien"} (versión {detalle.versiones_aprobadas.at(-1)!.version}).
+                  </p>
+                )}
+              </>
+            )}
+
+            {pestana === "revision" && (
+              <PanelRevision
+                proyectoId={id}
+                resumen={resumen.data}
+                exportaciones={exportaciones.data ?? []}
+                ultimaPreparacion={ultimaPreparacion}
+                puedeEditar={puedeEditar}
+                enRevision={resumen.data.etapa_actual === "revision"}
+                trabajando={ocupadoIA}
+                alPreparar={() => preparar.mutate()}
+                alGenerar={(forzar) => generar.mutate(forzar)}
+                generando={generar.isPending}
+                alIrAEtapa={setSeleccion}
+              />
+            )}
+          </div>
+        </aside>
+      </main>
+
+      {detalle && (
+        <EditorArtefacto
+          proyectoId={id}
+          etapa={detalle}
+          abierto={editando}
+          alCerrar={() => setEditando(false)}
+          alGuardar={() => {
+            refrescar();
+            avisar("Cambios guardados.", "ok");
+          }}
+          alRecargar={async () => (await etapa.refetch()).data}
+        />
+      )}
+
+      <Confirmar
+        titulo={`Reabrir ${porReabrir?.nombre.toLowerCase() ?? ""}`}
+        texto="Podrás cambiarla de nuevo. Las etapas siguientes que ya se trabajaron quedarán por revisar y habrá que aprobarlas otra vez."
+        accion="Reabrir etapa"
+        abierto={Boolean(porReabrir)}
+        alCerrar={() => setPorReabrir(null)}
+        alConfirmar={() => porReabrir && reabrir.mutate(porReabrir.tipo)}
+        ocupado={reabrir.isPending}
+      />
+    </>
+  );
+}

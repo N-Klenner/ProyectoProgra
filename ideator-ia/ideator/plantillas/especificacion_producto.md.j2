@@ -1,0 +1,333 @@
+# Especificación del producto: {{ nombre }}
+
+> Generado por Ideator · {{ fecha }}
+
+## 0. Instrucciones para la IA implementadora
+
+- Este documento y `arquitectura.md` contienen toda la información necesaria. No dependen de ninguna conversación previa.
+- `arquitectura.md` fija tecnologías, estructura del repositorio y despliegue. Este documento fija **qué** construir.
+- Implementa solo lo que está dentro del alcance (sección 5). No agregues nada de "Fuera de alcance".
+- Respeta los identificadores: U (usuarios), RF (requisitos funcionales), RN (reglas de negocio), EP (endpoints) y PANT (pantallas). Úsalos en comentarios, nombres de pruebas y mensajes de commit.
+- Las reglas de negocio y la autorización se aplican en el **backend**; la interfaz nunca es la única barrera.
+- Si encuentras un vacío, elige la opción más simple coherente con este documento y regístrala en la sección "Supuestos de implementación" del README.
+
+## 1. Resumen
+
+{{ producto.resumen or "" }}
+
+## 2. Problema y contexto
+
+{{ producto.problema or "" }}
+
+{% if producto.contexto %}
+{{ producto.contexto }}
+{% endif %}
+
+## 3. Usuarios
+
+| ID | Tipo | Descripción | Objetivos |
+| --- | --- | --- | --- |
+{% for u in producto.usuarios %}
+| {{ u.id | celda }} | {{ u.nombre | celda }} | {{ u.descripcion | celda }} | {{ u.objetivos | celda }} |
+{% endfor %}
+
+## 4. Resultados esperados
+
+| Criterio | Meta |
+| --- | --- |
+{% for r in producto.resultados_esperados %}
+| {{ r.criterio | celda }} | {{ r.meta | celda }} |
+{% endfor %}
+
+## 5. Alcance del MVP
+
+**Plataformas:** {{ producto.plataformas | join(", ") }}
+
+**Incluye**
+
+{% for item in producto.mvp_incluye %}
+- {{ item }}
+{% endfor %}
+
+**Fuera de alcance**
+
+{% for item in producto.mvp_excluye %}
+- {{ item }}
+{% endfor %}
+
+## 6. Recorrido principal
+
+{% for paso in producto.recorrido_principal %}
+{{ loop.index }}. {{ paso }}
+{% endfor %}
+
+## 7. Requisitos funcionales
+
+| ID | Requisito | Usuario | Prioridad | Criterios de aceptación |
+| --- | --- | --- | --- | --- |
+{% for rf in producto.requisitos_funcionales %}
+| {{ rf.id | celda }} | {{ rf.descripcion | celda }} | {{ rf.usuario | celda }} | {{ rf.prioridad }} | {{ rf.criterios_aceptacion | join("; ") | celda }} |
+{% endfor %}
+
+## 8. Definiciones y reglas de negocio
+
+{% if producto.definiciones %}
+**Definiciones**
+
+{% for d in producto.definiciones %}
+- **{{ d.termino }}:** {{ d.definicion }}
+{% endfor %}
+
+**Reglas**
+
+{% endif %}
+{% if producto.reglas_negocio %}
+| ID | Regla |
+| --- | --- |
+{% for rn in producto.reglas_negocio %}
+| {{ rn.id | celda }} | {{ rn.descripcion | celda }} |
+{% endfor %}
+{% else %}
+No se definieron reglas de negocio adicionales a los requisitos.
+{% endif %}
+
+## 9. Casos borde
+
+{% if producto.casos_borde | selectattr("donde") | list %}
+| Situación | Comportamiento esperado | Dónde |
+| --- | --- | --- |
+{% for c in producto.casos_borde %}
+| {{ c.situacion | celda }} | {{ c.comportamiento | celda }} | {{ c.donde | celda }} |
+{% endfor %}
+{% else %}
+| Situación | Comportamiento esperado |
+| --- | --- |
+{% for c in producto.casos_borde %}
+| {{ c.situacion | celda }} | {{ c.comportamiento | celda }} |
+{% endfor %}
+{% endif %}
+
+## 10. Restricciones, integraciones y seguridad
+
+**Restricciones**
+
+{% for r in producto.restricciones %}
+- {{ r }}
+{% else %}
+- Ninguna adicional.
+{% endfor %}
+
+**Integraciones externas**
+
+{% if producto.integraciones %}
+| Integración | Tipo | Propósito |
+| --- | --- | --- |
+{% for i in producto.integraciones %}
+| {{ i.nombre | celda }} | {{ i.tipo | celda }} | {{ i.proposito | celda }} |
+{% endfor %}
+{% else %}
+- Ninguna.
+{% endif %}
+
+**Seguridad y privacidad**
+
+{% for s in producto.seguridad %}
+- {{ s }}
+{% else %}
+- Sin requisitos adicionales a los de `arquitectura.md`.
+{% endfor %}
+
+## 11. Modelo de datos
+
+**Motor:** {{ datos.motor or "" }}
+
+{{ datos.explicacion or "" }}
+
+```mermaid
+{{ mermaid_er }}
+```
+
+{% for e in datos.entidades %}
+### {{ e.nombre }}
+
+{{ e.descripcion }}
+
+| Atributo | Tipo | PK | FK | Nulo | Único | Default | Descripción |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+{% for a in e.atributos %}
+| {{ a.nombre | celda }} | {{ a.tipo | celda }} | {{ "Sí" if a.pk else "" }} | {{ a.fk | celda }} | {{ "Sí" if a.nulo and not a.pk else "No" }} | {{ "Sí" if a.unico else "" }} | {{ a.default | celda }} | {{ a.descripcion | celda }} |
+{% endfor %}
+{% if e.indices %}
+
+Índices: {% for i in e.indices %}{{ "único " if i.unico else "" }}({{ i.columnas | join(", ") }}){{ " — " ~ i.descripcion if i.descripcion else "" }}{{ "; " if not loop.last else "" }}{% endfor %}
+
+{% endif %}
+{% if e.restricciones %}
+
+Restricciones: {{ e.restricciones | join("; ") }}
+
+{% endif %}
+
+{% endfor %}
+{% if datos.relaciones %}
+**Relaciones**
+
+| Origen | Destino | Cardinalidad | Tabla intermedia | Descripción |
+| --- | --- | --- | --- | --- |
+{% for r in datos.relaciones %}
+| {{ r.origen | celda }} | {{ r.destino | celda }} | {{ r.cardinalidad }} | {{ r.tabla_intermedia | celda }} | {{ r.descripcion | celda }} |
+{% endfor %}
+{% endif %}
+
+**DDL**
+
+```sql
+{{ ddl }}
+```
+
+## 12. API
+
+### Convenciones
+
+- **Ruta base:** `{{ api.convenciones.ruta_base or "" }}`
+- **Formato:** {{ api.convenciones.formato or "JSON en UTF-8." }}
+- **Autenticación:** {{ api.convenciones.autenticacion or "" }}
+- **Formato de error:** {{ api.convenciones.formato_error or "" }}
+{% for o in api.convenciones.otras %}
+- {{ o }}
+{% endfor %}
+
+{% for ep in api.endpoints %}
+### {{ ep.id }} · {{ ep.metodo }} {{ ep.ruta }}
+
+{{ ep.descripcion }}
+
+- **Requisitos:** {{ ep.requisitos | join(", ") or "—" }}
+- **Entidades:** {{ ep.entidades | join(", ") or "—" }}
+- **Autenticación:** {{ "requerida" if ep.requiere_autenticacion else "no requerida" }}
+{% if ep.roles %}
+- **Roles autorizados:** {{ ep.roles | join(", ") }}
+{% endif %}
+
+{% if ep.parametros %}
+| Parámetro | Ubicación | Tipo | Obligatorio | Validación |
+| --- | --- | --- | --- | --- |
+{% for p in ep.parametros %}
+| `{{ p.nombre }}` | {{ p.ubicacion }} | {{ p.tipo | celda }} | {{ "Sí" if p.obligatorio else "No" }} | {{ p.validacion | celda }} |
+{% endfor %}
+{% endif %}
+{% if ep.cuerpo_ejemplo %}
+
+Cuerpo de la solicitud:
+
+```json
+{{ ep.cuerpo_ejemplo }}
+```
+{% endif %}
+
+| Código | Cuándo | Código de error |
+| --- | --- | --- |
+{% for r in ep.respuestas %}
+| {{ r.codigo }} | {{ r.cuando | celda }} | {{ r.codigo_error | celda }} |
+{% endfor %}
+{% for r in ep.respuestas if r.ejemplo %}
+
+Ejemplo {{ r.codigo }}:
+
+```json
+{{ r.ejemplo }}
+```
+{% endfor %}
+
+{% endfor %}
+## 13. Frontend
+
+**Plataforma:** {{ frontend.plataforma or "" }}
+
+### Navegación
+
+```mermaid
+{{ mermaid_nav }}
+```
+
+### Pantallas
+
+{% for p in frontend.pantallas %}
+#### {{ p.id }} · {{ p.nombre }}
+
+{{ p.proposito }}
+
+{% if p.roles %}
+- **Visible para:** {{ p.roles | join(", ") }}
+{% endif %}
+{% if p.componentes %}
+- **Componentes:** {{ p.componentes | join("; ") }}
+{% endif %}
+{% if p.estados_especiales %}
+- **Estados especiales:** {{ p.estados_especiales | join("; ") }}
+{% endif %}
+{% if p.acciones %}
+
+| Acción | Endpoint | Navega a |
+| --- | --- | --- |
+{% for a in p.acciones %}
+| {{ a.etiqueta | celda }} | {{ a.endpoint or "—" }} | {{ a.navega_a or "—" }} |
+{% endfor %}
+{% endif %}
+
+
+{% if p.wireframe %}
+Boceto:
+{% else %}
+Boceto (armado con los componentes y acciones de la pantalla):
+{% endif %}
+
+```
+{{ p.wireframe or boceto_pantalla(p) }}
+```
+
+{% endfor %}
+{% if frontend.formatos %}
+**Formatos de texto**
+
+{% for f in frontend.formatos %}
+- {{ f }}
+{% endfor %}
+{% endif %}
+
+## 14. Matriz de trazabilidad
+
+| RF | Endpoints | Pantallas | Entidades |
+| --- | --- | --- | --- |
+{% for t in trazabilidad %}
+| {{ t.rf }} | {{ t.endpoints }} | {{ t.pantallas }} | {{ t.entidades }} |
+{% endfor %}
+
+## 15. Supuestos, decisiones y riesgos
+
+**Supuestos**
+
+{% for s in supuestos %}
+- {{ s.texto }}
+{% else %}
+- Ninguno.
+{% endfor %}
+
+{% if decisiones_revision or revision.decisiones_finales %}
+**Decisiones tomadas en la revisión final**
+
+{% for d in decisiones_revision %}
+- {{ d.pregunta }} → {{ d.respuesta }}
+{% endfor %}
+{% for d in revision.decisiones_finales %}
+- {{ d.tema }}: {{ d.decision }}
+{% endfor %}
+
+{% endif %}
+**Riesgos**
+
+{% for r in producto.riesgos %}
+- {{ r }}
+{% else %}
+- No se identificaron riesgos.
+{% endfor %}

@@ -1,0 +1,352 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import type { EtapaDetalle, Mensaje, Pregunta, Turno } from "../api/tipos";
+import { formatoFecha } from "../lib/formato";
+import { IndicadorTrabajo, type Actividad } from "./IndicadorTrabajo";
+import { TarjetaPregunta, idTarjeta } from "./TarjetaPregunta";
+
+interface Props {
+  etapa: EtapaDetalle;
+  mensajes: Mensaje[];
+  cargando: boolean;
+  puedeEscribir: boolean;
+  motivoNoEscribir: string | null;
+  trabajando: string | null; // texto de lo que está haciendo Ideator por un pedido de esta pestaña, o null
+  /** Lo que Ideator está haciendo ahora, pedido aquí o por otro integrante / otra pestaña (T88). Mientras
+   *  exista se muestra el indicador «Ideator está pensando…» sobre el cuadro de mensajes. */
+  actividad?: Actividad | null;
+  /** Qué hacer ahora cuando Ideator terminó y no dejó ninguna pregunta en pantalla (T88). */
+  siguientePaso?: string | null;
+  textoPendiente: string | null; // lo que el usuario acaba de enviar, mientras llega la respuesta
+  ultimoTurno: Turno | null;
+  /** Si devuelve (o resuelve) false, el envío falló y el texto vuelve al cuadro para no perderlo (T61). */
+  alEnviar: (contenido: string) => void | boolean | Promise<boolean>;
+  errorInicio?: string | null; // la IA no pudo iniciar sola la conversación al crear el proyecto
+  alReintentarInicio?: () => void;
+
+  // --- Preguntas en el chat (T70) ---
+  /** Preguntas de la etapa: se muestran como tarjetas, intercaladas con los mensajes. */
+  preguntas?: Pregunta[];
+  /** Preguntas abiertas que se pueden responder ahora, en orden de código. */
+  respondibles?: Pregunta[];
+  /** Código de la pregunta que responde el cuadro de abajo; null: mensaje libre. */
+  objetivo?: string | null;
+  alCambiarObjetivo?: (codigo: string | null) => void;
+  /** Igual que alEnviar, pero ligado a una pregunta: la cierra y queda como su respuesta. */
+  alResponder?: (codigo: string, respuesta: string) => boolean | Promise<boolean>;
+  /** Cambia cuando, desde fuera (el índice), se pide escribir en el cuadro. */
+  pedidoDeFoco?: number;
+  /** Preguntas que esperan su turno detrás de la que está en pantalla (T75). */
+  enEspera?: number;
+}
+
+/** Mensajes que registra el núcleo cuando alguien hace una acción en vez de escribir (ver `Orquestador.proponer`).
+ *  Solo estos se muestran como acción. Antes se usaba /^\[.*\]$/ y cualquier mensaje escrito entre corchetes
+ *  se mostraba como una acción (T64). */
+export const ACCIONES = new Map<string, string>([
+  ["[Pedí una propuesta completa de esta etapa]", "pidió una propuesta completa de esta etapa"],
+]);
+
+const INVITACION: Record<string, string> = {
+  producto: "Cuéntale a Ideator tu idea: qué quieres construir y qué problema resuelve.",
+  datos: "Pide una propuesta del modelo de datos o describe las entidades que imaginas.",
+  api: "Pide una propuesta de los endpoints a partir del modelo aprobado.",
+  frontend: "Pide una propuesta de pantallas o describe cómo debería navegarse.",
+  arquitectura: "Pide a Ideator que recomiende una de las arquitecturas base y la justifique.",
+  revision: "Ejecuta la auditoría final para ver qué falta definir antes de generar los documentos.",
+};
+
+/** Mensajes del usuario que responden una pregunta (los arma el núcleo y PUT /preguntas/{codigo}/respuesta):
+ *  «Respuesta a P-001 («¿…?»): Sí» y, al modificarla, la misma línea seguida de «(Corrijo mi respuesta
+ *  anterior, que era «No». …)». En el chat se muestran sin repetir la pregunta, que ya está en su tarjeta. */
+const RESPUESTA = /^Respuesta a (P-\d+) \(«[\s\S]*?»\): ([\s\S]*?)(\n\n\(Corrijo mi respuesta anterior, que era «([\s\S]*)»\. Actualiza lo que dependía de ella\.\))?$/;
+
+export function leerRespuesta(contenido: string): { codigo: string; respuesta: string; anterior: string | null } | null {
+  const partes = RESPUESTA.exec(contenido);
+  if (!partes) return null;
+  return { codigo: partes[1], respuesta: partes[2], anterior: partes[3] ? partes[4] : null };
+}
+
+type Elemento = { tipo: "mensaje"; mensaje: Mensaje } | { tipo: "pregunta"; pregunta: Pregunta };
+
+/** Dónde va cada tarjeta en el chat. Desde T75 las preguntas se muestran de a una, así que una pregunta
+ *  puede aparecer varios turnos después del que la creó:
+ *  - la que está abierta (la que está en pantalla) va al final, debajo del último mensaje;
+ *  - una respondida en el chat va justo antes de su respuesta («Respuesta a P-002»);
+ *  - el resto (resuelta por la IA, descartada...) va después del mensaje de Ideator del turno que la
+ *    creó, como en T70; si no tiene ese mensaje (la auditoría final), al final. */
+export function intercalar(mensajes: Mensaje[], preguntas: Pregunta[]): Elemento[] {
+  const ordenadas = [...preguntas].sort((a, b) => a.codigo.localeCompare(b.codigo));
+  const tiempo = (fecha: string) => new Date(fecha).getTime();
+  const antesDe = new Map<number, Pregunta[]>();
+  const colocadas = new Set<string>();
+  for (const mensaje of mensajes) {
+    if (mensaje.rol !== "usuario") continue;
+    const codigo = leerRespuesta(mensaje.contenido)?.codigo;
+    const pregunta = ordenadas.find((p) => p.codigo === codigo && p.estado !== "abierta");
+    if (pregunta && !colocadas.has(pregunta.codigo)) {
+      antesDe.set(mensaje.id, [...(antesDe.get(mensaje.id) ?? []), pregunta]);
+      colocadas.add(pregunta.codigo);
+    }
+  }
+  const porTurno = ordenadas
+    .filter((p) => p.estado !== "abierta" && !colocadas.has(p.codigo))
+    .sort((a, b) => tiempo(a.creada_en) - tiempo(b.creada_en) || a.codigo.localeCompare(b.codigo));
+  const elementos: Elemento[] = [];
+  let siguiente = 0;
+  for (const mensaje of mensajes) {
+    for (const pregunta of antesDe.get(mensaje.id) ?? []) elementos.push({ tipo: "pregunta", pregunta });
+    elementos.push({ tipo: "mensaje", mensaje });
+    if (mensaje.rol !== "asistente") continue;
+    while (siguiente < porTurno.length && tiempo(porTurno[siguiente].creada_en) <= tiempo(mensaje.creado_en)) {
+      elementos.push({ tipo: "pregunta", pregunta: porTurno[siguiente++] });
+    }
+  }
+  for (; siguiente < porTurno.length; siguiente++) elementos.push({ tipo: "pregunta", pregunta: porTurno[siguiente] });
+  for (const pregunta of ordenadas.filter((p) => p.estado === "abierta")) elementos.push({ tipo: "pregunta", pregunta });
+  return elementos;
+}
+
+const recortar = (texto: string, largo = 70) => (texto.length > largo ? `${texto.slice(0, largo - 1)}…` : texto);
+
+function verTarjeta(codigo: string) {
+  document.getElementById(idTarjeta(codigo))?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+function CuerpoUsuario({ contenido }: { contenido: string }) {
+  const respuesta = leerRespuesta(contenido);
+  if (!respuesta) return <div className="mensaje-cuerpo">{contenido}</div>;
+  return (
+    <div className="mensaje-cuerpo">
+      <button type="button" className="mensaje-ligado" onClick={() => verTarjeta(respuesta.codigo)}>
+        {respuesta.anterior !== null ? `Modificó la respuesta a ${respuesta.codigo}` : `Respuesta a ${respuesta.codigo}`}
+      </button>
+      {respuesta.respuesta}
+      {respuesta.anterior !== null && <span className="mensaje-anterior">Antes: {respuesta.anterior}</span>}
+    </div>
+  );
+}
+
+function NotaTurno({ turno }: { turno: Turno }) {
+  const partes: string[] = [];
+  if (turno.campos_cambiados.length) partes.push(`Registró: ${turno.campos_cambiados.join(", ")}`);
+  // T67: lo que la IA dedujo sin que nadie lo dijera no se registra; se avisa para que el equipo lo
+  // conteste en la conversación si sí lo quiere.
+  const descartados = (turno.campos_descartados ?? []).map((d) => d.split(":")[0].trim());
+  if (descartados.length) partes.push(`No registró, porque nadie lo dijo: ${descartados.join(", ")}`);
+  // Las preguntas nuevas y las contradicciones ya aparecen como tarjetas en el chat (T70).
+  if (turno.preguntas_resueltas.length) partes.push(`Resueltas: ${turno.preguntas_resueltas.join(", ")}`);
+  // T75: la IA revisó la fila y sacó lo que ya no aplicaba (se ve en el índice como «Ya no aplica»).
+  if (turno.preguntas_retiradas?.length) partes.push(`Ya no aplican: ${turno.preguntas_retiradas.join(", ")}`);
+  if (turno.supuestos_nuevos.length) partes.push(`Supuestos: ${turno.supuestos_nuevos.map((s) => s.texto).join("; ")}`);
+  if (!partes.length) return null;
+  return (
+    <div className="nota-turno" role="status">
+      {partes.map((p) => (
+        <span key={p}>{p}</span>
+      ))}
+    </div>
+  );
+}
+
+export function Conversacion({
+  etapa,
+  mensajes,
+  cargando,
+  puedeEscribir,
+  motivoNoEscribir,
+  trabajando,
+  actividad = null,
+  siguientePaso = null,
+  textoPendiente,
+  ultimoTurno,
+  alEnviar,
+  errorInicio = null,
+  alReintentarInicio,
+  preguntas = [],
+  respondibles = [],
+  objetivo = null,
+  alCambiarObjetivo,
+  alResponder,
+  pedidoDeFoco = 0,
+  enEspera = 0,
+}: Props) {
+  const [texto, setTexto] = useState("");
+  const final = useRef<HTMLDivElement>(null);
+  const cuadro = useRef<HTMLTextAreaElement>(null);
+  const destino = respondibles.find((p) => p.codigo === objetivo) ?? null;
+  const puedeResponder = puedeEscribir && Boolean(alResponder);
+
+  useEffect(() => {
+    final.current?.scrollIntoView({ block: "end" });
+  }, [mensajes.length, preguntas.length, trabajando, Boolean(actividad)]);
+
+  useEffect(() => {
+    if (pedidoDeFoco) cuadro.current?.focus();
+  }, [pedidoDeFoco]);
+
+  const elegir = (codigo: string | null) => {
+    alCambiarObjetivo?.(codigo);
+    cuadro.current?.focus();
+  };
+
+  const enviar = async (evento?: FormEvent) => {
+    evento?.preventDefault();
+    const contenido = texto.trim();
+    if (!contenido || trabajando) return;
+    setTexto("");
+    // Con una pregunta como destino, lo escrito queda ligado a ella (T70); si no, es un mensaje libre.
+    const resultado = destino && alResponder ? await alResponder(destino.codigo, contenido) : await alEnviar(contenido);
+    // Si la IA falla (LM Studio apagado, tiempo agotado...), lo escrito vuelve al cuadro (T61).
+    if (resultado === false) setTexto((actual) => actual || contenido);
+  };
+
+  const alTeclear = (evento: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (evento.key === "Enter" && !evento.shiftKey) {
+      evento.preventDefault();
+      void enviar();
+    }
+  };
+
+  return (
+    <>
+      <div className="mensajes" aria-live="polite" aria-busy={Boolean(trabajando)}>
+        {cargando && <p className="secundario pequeno">Cargando conversación…</p>}
+        {!cargando && mensajes.length === 0 && !trabajando && !errorInicio && <p className="secundario">{INVITACION[etapa.tipo]}</p>}
+        {errorInicio && !trabajando && (
+          <div className="aviso aviso-error" role="alert" style={{ display: "grid", gap: "0.5rem" }}>
+            <span>Ideator no pudo leer tu idea para hacer la primera pregunta: {errorInicio}</span>
+            <span>Puedes reintentar o escribirle tú el primer mensaje.</span>
+            {alReintentarInicio && (
+              <div>
+                <button type="button" className="boton boton-secundario boton-chico" onClick={alReintentarInicio}>
+                  Reintentar
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {intercalar(mensajes, preguntas).map((elemento) => {
+          if (elemento.tipo === "pregunta") {
+            const p = elemento.pregunta;
+            const respondible = puedeResponder && respondibles.some((r) => r.codigo === p.codigo);
+            return (
+              <TarjetaPregunta
+                key={p.codigo}
+                pregunta={p}
+                puedeResponder={respondible}
+                puedeEditar={puedeEscribir}
+                ocupado={Boolean(trabajando)}
+                respondiendo={respondible && p.codigo === destino?.codigo}
+                alElegir={() => elegir(p.codigo)}
+                alUsarOrientacion={(sugerencia) => {
+                  setTexto(sugerencia);
+                  elegir(p.codigo);
+                }}
+                alResponder={(opcion) => void alResponder?.(p.codigo, opcion)}
+              />
+            );
+          }
+          const m = elemento.mensaje;
+          return m.rol === "usuario" && ACCIONES.has(m.contenido) ? (
+            // Acciones registradas por Ideator (por ejemplo, pedir una propuesta), no texto escrito
+            <p key={m.id} className="mensaje-accion">
+              {m.autor_nombre ?? "Un integrante"} {ACCIONES.get(m.contenido)}, {formatoFecha(m.creado_en)}
+            </p>
+          ) : (
+          <div key={m.id} className={`mensaje mensaje-${m.rol}`}>
+            <span className="mensaje-autor">
+              {m.autor_nombre ?? (m.rol === "asistente" ? "Ideator" : "Integrante")}, {formatoFecha(m.creado_en)}
+            </span>
+            {m.rol === "usuario" ? <CuerpoUsuario contenido={m.contenido} /> : <div className="mensaje-cuerpo">{m.contenido}</div>}
+          </div>
+          );
+        })}
+        {textoPendiente && (
+          <div className="mensaje mensaje-usuario">
+            <span className="mensaje-autor">Tú, enviando…</span>
+            <CuerpoUsuario contenido={textoPendiente} />
+          </div>
+        )}
+        {ultimoTurno && !trabajando && <NotaTurno turno={ultimoTurno} />}
+        {siguientePaso && !actividad && !textoPendiente && !cargando && mensajes.length > 0 && (
+          <p className="siguiente-paso pequeno" data-testid="siguiente-paso">
+            {siguientePaso}
+          </p>
+        )}
+        <div ref={final} />
+      </div>
+
+      {/* T88: fuera del historial, para que se vea aunque el chat esté desplazado hacia arriba y para que
+          el aria-busy del historial no retrase el anuncio. */}
+      {actividad && (
+        <div className="pensando-franja">
+          <IndicadorTrabajo actividad={actividad} />
+        </div>
+      )}
+
+      <form className="redactor" onSubmit={enviar}>
+        {puedeEscribir ? (
+          <>
+            {puedeResponder && respondibles.length > 0 && (
+              <div className={`redactor-destino${destino ? " redactor-destino-pregunta" : ""}`}>
+                <span className="redactor-destino-texto">
+                  {destino ? (
+                    <>
+                      Respondiendo a{" "}
+                      <button type="button" className="mensaje-ligado" onClick={() => verTarjeta(destino.codigo)}>
+                        {destino.codigo}
+                      </button>{" "}
+                      <span className="secundario">{recortar(destino.texto)}</span>
+                    </>
+                  ) : (
+                    `Mensaje libre: no responde ${respondibles[0].codigo}.`
+                  )}
+                </span>
+                {/* Una sola pregunta a la vez (T75): se responde la que está en pantalla o se escribe un mensaje libre. */}
+                <button
+                  type="button"
+                  className="boton boton-texto boton-chico"
+                  onClick={() => elegir(destino ? null : respondibles[0].codigo)}
+                  disabled={Boolean(trabajando)}
+                >
+                  {destino ? "Escribir un mensaje libre" : `Volver a responder ${respondibles[0].codigo}`}
+                </button>
+                {enEspera > 0 && (
+                  <span className="redactor-espera pequeno secundario">
+                    {enEspera === 1 ? "Después viene 1 pregunta más." : `Después vienen ${enEspera} preguntas más.`}
+                  </span>
+                )}
+              </div>
+            )}
+            <label className="oculto-visual" htmlFor="mensaje">
+              {destino ? `Respuesta a ${destino.codigo}` : "Mensaje para Ideator"}
+            </label>
+            <div className="redactor-fila">
+              <textarea
+                id="mensaje"
+                ref={cuadro}
+                className="entrada"
+                value={texto}
+                onChange={(e) => setTexto(e.target.value)}
+                onKeyDown={alTeclear}
+                placeholder={
+                  destino
+                    ? `Tu respuesta a ${destino.codigo}. Enter envía, Mayús+Enter agrega una línea.`
+                    : "Escribe tu mensaje. Enter envía, Mayús+Enter agrega una línea."
+                }
+                maxLength={10000}
+                disabled={Boolean(trabajando)}
+                rows={2}
+              />
+              <button type="submit" className="boton" disabled={Boolean(trabajando) || !texto.trim()}>
+                {destino ? "Responder" : "Enviar"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="secundario pequeno">{motivoNoEscribir}</p>
+        )}
+      </form>
+    </>
+  );
+}

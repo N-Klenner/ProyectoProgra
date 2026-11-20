@@ -1,0 +1,341 @@
+"""Artefactos estructurados que produce cada etapa.
+
+Cada artefacto parte vacío y la IA lo va llenando turno a turno. Las descripciones
+de los campos se envían a la IA como guía, así que están escritas para ella.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field
+
+from ideator.esquemas.comunes import Base, Etapa
+
+# ---------------------------------------------------------------------------
+# Etapa 1: Producto
+# ---------------------------------------------------------------------------
+
+
+class TipoUsuario(Base):
+    id: str = Field(description="Identificador estable, ej. 'U-01'.")
+    nombre: str
+    descripcion: str = ""
+    objetivos: list[str] = Field(default_factory=list)
+
+
+class ResultadoEsperado(Base):
+    criterio: str = Field(description="Qué se mide, ej. 'Rapidez'.")
+    meta: str = Field(description="Meta verificable, ej. 'Encuentra la sucursal en menos de 2 minutos'.")
+
+
+class RequisitoFuncional(Base):
+    id: str = Field(description="Identificador estable, ej. 'RF-01'.")
+    descripcion: str
+    usuario: str | None = Field(default=None, description="Tipo de usuario o actor que lo usa.")
+    prioridad: Literal["alta", "media", "baja"] = "media"
+    criterios_aceptacion: list[str] = Field(
+        default_factory=list, description="Condiciones verificables para darlo por cumplido."
+    )
+
+
+class ReglaNegocio(Base):
+    id: str = Field(description="Identificador estable, ej. 'RN-01'.")
+    descripcion: str
+
+
+class Integracion(Base):
+    nombre: str
+    proposito: str = ""
+    tipo: str | None = Field(default=None, description="Ej. 'sitio web', 'API REST', 'archivo público'.")
+
+
+class CasoBorde(Base):
+    situacion: str
+    comportamiento: str
+    donde: str | None = Field(default=None, description="Paso del recorrido o pantalla donde ocurre, ej. 'Al buscar'.")
+
+
+class Definicion(Base):
+    termino: str = Field(description="Término del dominio con un significado preciso, ej. 'Producto equivalente'.")
+    definicion: str = Field(description="Definición verificable: condiciones exactas, unidades, umbrales.")
+
+
+class ArtefactoProducto(Base):
+    nombre_producto: str | None = Field(default=None, description="Nombre del producto (puede ser provisional).")
+    resumen: str | None = Field(default=None, description="Qué es el producto en 2 a 4 frases.")
+    problema: str | None = Field(default=None, description="Problema que resuelve y para quién.")
+    contexto: str | None = Field(default=None, description="Dónde y cuándo ocurre el problema; alcance geográfico.")
+    usuarios: list[TipoUsuario] = Field(default_factory=list, description="Tipos de usuario y actores del sistema.")
+    resultados_esperados: list[ResultadoEsperado] = Field(
+        default_factory=list, description="Cómo se sabrá que el producto cumple su propósito."
+    )
+    plataformas: list[str] = Field(default_factory=list, description="Ej. 'web', 'Android', 'iOS'.")
+    mvp_incluye: list[str] = Field(default_factory=list, description="Funcionalidades dentro del MVP.")
+    mvp_excluye: list[str] = Field(default_factory=list, description="Lo que queda explícitamente fuera del MVP.")
+    recorrido_principal: list[str] = Field(
+        default_factory=list, description="Pasos del recorrido que entrega el valor principal, en orden."
+    )
+    requisitos_funcionales: list[RequisitoFuncional] = Field(default_factory=list)
+    definiciones: list[Definicion] = Field(
+        default_factory=list,
+        description="Términos del dominio que las reglas y requisitos usan, con su significado exacto.",
+    )
+    reglas_negocio: list[ReglaNegocio] = Field(default_factory=list)
+    restricciones: list[str] = Field(default_factory=list, description="Restricciones técnicas o de negocio.")
+    integraciones: list[Integracion] = Field(default_factory=list, description="Sistemas o fuentes externas.")
+    seguridad: list[str] = Field(default_factory=list, description="Condiciones de seguridad y privacidad.")
+    casos_borde: list[CasoBorde] = Field(
+        default_factory=list,
+        description=(
+            "Qué pasa cuando falta información, una acción falla, no hay permisos, un recurso no existe, "
+            "los datos son inválidos o una dependencia externa no está disponible."
+        ),
+    )
+    riesgos: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Etapa 2: Modelo de datos
+# ---------------------------------------------------------------------------
+
+
+class Atributo(Base):
+    nombre: str
+    tipo: str = Field(description="Tipo SQL concreto del motor elegido, ej. 'VARCHAR(60)', 'BIGINT', 'TIMESTAMPTZ'.")
+    pk: bool = False
+    fk: str | None = Field(default=None, description="Referencia con formato 'entidad.atributo'.")
+    nulo: bool = Field(default=True, description="true si acepta NULL.")
+    unico: bool = False
+    default: str | None = None
+    descripcion: str | None = None
+
+
+class Indice(Base):
+    columnas: list[str]
+    unico: bool = False
+    descripcion: str | None = None
+
+
+class Entidad(Base):
+    nombre: str = Field(description="Nombre de la tabla en snake_case.")
+    descripcion: str = ""
+    atributos: list[Atributo] = Field(default_factory=list)
+    indices: list[Indice] = Field(default_factory=list)
+    restricciones: list[str] = Field(default_factory=list, description="Ej. 'CHECK (precio > 0)', 'UNIQUE (a, b)'.")
+
+
+class Relacion(Base):
+    origen: str = Field(description="Entidad del lado 1 (o la primera en N:M).")
+    destino: str
+    cardinalidad: Literal["1:1", "1:N", "N:M"]
+    descripcion: str | None = None
+    tabla_intermedia: str | None = Field(default=None, description="Solo para N:M.")
+
+
+class ArtefactoDatos(Base):
+    motor: str | None = Field(default=None, description="Motor de base de datos, ej. 'PostgreSQL 16'.")
+    explicacion: str | None = Field(default=None, description="Explicación general del modelo.")
+    entidades: list[Entidad] = Field(default_factory=list)
+    relaciones: list[Relacion] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Etapa 3: Backend y API
+# ---------------------------------------------------------------------------
+
+
+class Parametro(Base):
+    nombre: str
+    ubicacion: Literal["ruta", "query", "header", "cuerpo"]
+    tipo: str
+    obligatorio: bool = True
+    validacion: str | None = None
+
+
+class RespuestaEndpoint(Base):
+    codigo: int = Field(description="Código HTTP, ej. 200, 201, 204, 400, 401, 403, 404, 409, 422, 500.")
+    cuando: str
+    codigo_error: str | None = Field(default=None, description="Código de error de la aplicación, si aplica.")
+    ejemplo: str | None = Field(default=None, description="Ejemplo de cuerpo JSON como texto.")
+
+
+class Endpoint(Base):
+    id: str = Field(description="Identificador estable, ej. 'EP-01'.")
+    metodo: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+    ruta: str
+    descripcion: str
+    requisitos: list[str] = Field(default_factory=list, description="IDs de RF que cubre.")
+    entidades: list[str] = Field(default_factory=list, description="Entidades del modelo que usa.")
+    requiere_autenticacion: bool = False
+    roles: list[str] = Field(default_factory=list, description="Roles autorizados; vacío si no aplica.")
+    parametros: list[Parametro] = Field(default_factory=list)
+    cuerpo_ejemplo: str | None = Field(default=None, description="Ejemplo del cuerpo de la solicitud en JSON.")
+    respuestas: list[RespuestaEndpoint] = Field(default_factory=list)
+
+
+class ConvencionesApi(Base):
+    ruta_base: str | None = None
+    formato: str | None = Field(default=None, description="Formato de datos, fechas, montos.")
+    autenticacion: str | None = Field(default=None, description="Cómo se autentica, o por qué no aplica.")
+    formato_error: str | None = Field(default=None, description="Estructura JSON común de los errores.")
+    otras: list[str] = Field(default_factory=list, description="Paginación, límites de uso, versionado, etc.")
+
+
+class ArtefactoApi(Base):
+    convenciones: ConvencionesApi = Field(default_factory=ConvencionesApi)
+    endpoints: list[Endpoint] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Etapa 4: Frontend
+# ---------------------------------------------------------------------------
+
+
+class AccionPantalla(Base):
+    etiqueta: str
+    endpoint: str | None = Field(default=None, description="ID del endpoint que llama, ej. 'EP-03'.")
+    navega_a: str | None = Field(default=None, description="ID de la pantalla destino, ej. 'PANT-04'.")
+
+
+class Pantalla(Base):
+    id: str = Field(description="Identificador estable, ej. 'PANT-01'.")
+    nombre: str
+    proposito: str = ""
+    roles: list[str] = Field(default_factory=list, description="Quién la ve; vacío si todos.")
+    componentes: list[str] = Field(default_factory=list)
+    acciones: list[AccionPantalla] = Field(default_factory=list)
+    estados_especiales: list[str] = Field(default_factory=list, description="Vacío, error, carga, sin permisos.")
+    wireframe: str | None = Field(default=None, description="Boceto ASCII opcional.")
+
+
+class Navegacion(Base):
+    desde: str
+    hacia: str
+    disparador: str
+
+
+class ArtefactoFrontend(Base):
+    plataforma: str | None = None
+    pantallas: list[Pantalla] = Field(default_factory=list)
+    navegacion: list[Navegacion] = Field(default_factory=list)
+    formatos: list[str] = Field(default_factory=list, description="Formatos de texto: montos, fechas, distancias.")
+
+
+# ---------------------------------------------------------------------------
+# Etapa 5: Arquitectura
+# ---------------------------------------------------------------------------
+
+
+class Componente(Base):
+    nombre: str
+    tecnologia: str
+    responsabilidad: str = ""
+
+
+class ServicioDespliegue(Base):
+    nombre: str
+    imagen: str = Field(description="Imagen de Docker o 'build <ruta del Dockerfile>'.")
+    puertos: list[str] = Field(default_factory=list, description="Ej. '443:443' o '8000 (interno)'.")
+    redes: list[str] = Field(default_factory=list)
+    volumenes: list[str] = Field(default_factory=list)
+    depende_de: list[str] = Field(default_factory=list)
+    comando: str | None = Field(
+        default=None, description="Comando con que arranca el contenedor, ej. 'uvicorn app.main:app --host 0.0.0.0 --port 8000'."
+    )
+    health_check: str | None = Field(
+        default=None, description="Comando que verifica que el servicio está sano, ej. 'curl -f http://localhost:8000/health'."
+    )
+
+
+class TecnologiaStack(Base):
+    capa: str = Field(description="Ej. 'Backend', 'Frontend', 'Base de datos', 'Pruebas', 'Infraestructura'.")
+    tecnologia: str = Field(description="Ej. 'Python + FastAPI'.")
+    version: str | None = Field(default=None, description="Versión concreta o 'estable más reciente', ej. '3.12'.")
+    librerias: list[str] = Field(default_factory=list, description="Librerías principales de esa capa y para qué, ej. 'SQLAlchemy 2 (ORM)'.")
+
+
+class DetalleComponente(Base):
+    nombre: str = Field(description="Componente del diseño, ej. 'API', 'App web', 'Procesos programados'.")
+    decisiones: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Decisiones internas concretas: capas y responsabilidades, manejo de errores y códigos, validaciones, "
+            "CORS, límites de uso, zona horaria, caché, tareas programadas y su horario, etc."
+        ),
+    )
+
+
+class VariableEntorno(Base):
+    nombre: str
+    servicio: str = ""
+    ejemplo: str = ""
+    descripcion: str = ""
+
+
+class Ambiente(Base):
+    nombre: str
+    descripcion: str
+
+
+class ArtefactoArquitectura(Base):
+    arquitectura_base: str | None = Field(default=None, description="ID de la arquitectura del catálogo.")
+    justificacion: str | None = None
+    alternativas_descartadas: list[str] = Field(default_factory=list)
+    componentes: list[Componente] = Field(default_factory=list)
+    stack: list[TecnologiaStack] = Field(
+        default_factory=list, description="Tecnologías por capa, con versión y librerías principales."
+    )
+    base_datos: str | None = None
+    backend: str | None = None
+    frontend: str | None = None
+    comunicacion: str | None = Field(default=None, description="Cómo se comunican los componentes.")
+    autenticacion: str | None = Field(default=None, description="Cómo se valida la identidad y la sesión, o por qué no aplica.")
+    autorizacion: str | None = Field(default=None, description="Cómo el backend decide los permisos.")
+    seguridad: list[str] = Field(
+        default_factory=list,
+        description="Medidas de seguridad además de la autenticación: HTTPS, secretos, CORS, límites de uso, validación, datos sensibles.",
+    )
+    detalle_componentes: list[DetalleComponente] = Field(
+        default_factory=list, description="Diseño interno de cada componente que la IA implementadora debe respetar."
+    )
+    despliegue: list[ServicioDespliegue] = Field(default_factory=list)
+    variables_entorno: list[VariableEntorno] = Field(default_factory=list)
+    ambientes: list[Ambiente] = Field(default_factory=list)
+    observabilidad: list[str] = Field(default_factory=list, description="Logs, métricas, trazas, health checks.")
+    estructura_repositorio: str | None = None
+    pruebas: list[str] = Field(default_factory=list, description="Pruebas unitarias y funcionales esperadas.")
+    despliegue_produccion: list[str] = Field(
+        default_factory=list,
+        description="Pasos para publicar en producción: dónde corre, cómo se obtiene HTTPS, cómo se actualiza y respalda.",
+    )
+    riesgos_tecnicos: list[str] = Field(
+        default_factory=list, description="Riesgos técnicos y qué hacer si ocurren."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Etapa 6: Revisión final
+# ---------------------------------------------------------------------------
+
+
+class DecisionFinal(Base):
+    tema: str
+    decision: str
+
+
+class ArtefactoRevision(Base):
+    decisiones_finales: list[DecisionFinal] = Field(
+        default_factory=list,
+        description="Decisiones tomadas en la revisión que no encajan en otra etapa.",
+    )
+
+
+ARTEFACTOS: dict[Etapa, type[Base]] = {
+    Etapa.PRODUCTO: ArtefactoProducto,
+    Etapa.DATOS: ArtefactoDatos,
+    Etapa.API: ArtefactoApi,
+    Etapa.FRONTEND: ArtefactoFrontend,
+    Etapa.ARQUITECTURA: ArtefactoArquitectura,
+    Etapa.REVISION: ArtefactoRevision,
+}

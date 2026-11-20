@@ -1,0 +1,169 @@
+"""Arma el prompt de sistema y los mensajes que recibe la IA en cada llamada."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import get_origin
+
+from pydantic import BaseModel
+
+from ideator.catalogo import arquitecturas_base
+from ideator.esquemas.artefactos import ARTEFACTOS
+from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, EstadoPregunta, Etapa
+from ideator.esquemas.proyecto import Proyecto
+from ideator.orquestador import cola
+from ideator.orquestador.compuertas import pendientes
+from ideator.prompts.textos import ETAPAS, REGLAS_COMUNES, SISTEMA_PREPARACION
+
+
+def construir_sistema(etapa: Etapa) -> str:
+    textos = ETAPAS[etapa]
+    numero = ORDEN_ETAPAS.index(etapa) + 1
+    return (
+        f"{REGLAS_COMUNES}\n"
+        f"ETAPA ACTUAL: {numero} de {len(ORDEN_ETAPAS)}, {NOMBRES_ETAPA[etapa]}\n"
+        f"OBJETIVO: {textos['objetivo']}\n\n"
+        f"CÓMO TRABAJAR EN ESTA ETAPA:\n{textos['guia']}\n\n"
+        f"PARA COMPLETAR LA ETAPA SE NECESITA: {textos['checklist']}\n"
+        "La etapa se puede aprobar sin todo lo anterior (queda como pendiente), pero no con preguntas "
+        "bloqueantes abiertas. Los pendientes se exigen antes de generar los documentos.\n"
+    )
+
+
+def construir_sistema_preparacion() -> str:
+    return SISTEMA_PREPARACION
+
+
+def descripcion_campos(modelo: type[BaseModel]) -> dict[str, str]:
+    """Campos de primer nivel del artefacto con su descripción, para guiar a la IA."""
+    campos = {}
+    for nombre, campo in modelo.model_fields.items():
+        anotacion = campo.annotation
+        tipo = str(anotacion) if get_origin(anotacion) else getattr(anotacion, "__name__", str(anotacion))
+        tipo = re.sub(r"[\w.]*\.(\w+)", r"\1", tipo)  # quita prefijos de módulo
+        campos[nombre] = f"{tipo}. {campo.description or ''}".strip()
+    return campos
+
+
+def _sin_vacios(valor):
+    """Quita claves vacías para que el contexto sea más corto."""
+    if isinstance(valor, dict):
+        limpio = {k: _sin_vacios(v) for k, v in valor.items()}
+        return {k: v for k, v in limpio.items() if v not in (None, "", [], {})}
+    if isinstance(valor, list):
+        return [_sin_vacios(v) for v in valor]
+    return valor
+
+
+# Cuántas preguntas cerradas (respondidas o descartadas) se muestran a la IA y cuánto de cada respuesta.
+MAX_PREGUNTAS_CERRADAS = 40
+MAX_LARGO_RESPUESTA = 300
+
+
+def preguntas_cerradas(proyecto: Proyecto, etapa: Etapa) -> list[dict]:
+    """Preguntas ya respondidas o descartadas de la etapa (en la Revisión, de todas), las más recientes.
+
+    Sin esto la IA solo veía las abiertas y los últimos turnos del historial, así que en una etapa larga
+    no tenía cómo saber qué ya se había preguntado y podía repetirlo (T60).
+    """
+    cerradas = [
+        p for p in proyecto.preguntas
+        if p.estado != EstadoPregunta.ABIERTA and (etapa == Etapa.REVISION or p.etapa == etapa)
+    ][-MAX_PREGUNTAS_CERRADAS:]
+    salida = []
+    for p in cerradas:
+        item = {"id": p.id, "texto": p.texto, "estado": p.estado.value}
+        if p.respuesta:
+            item["respuesta"] = p.respuesta[:MAX_LARGO_RESPUESTA]
+        salida.append(item)
+    return salida
+
+
+def fila_para_la_ia(proyecto: Proyecto, etapa: Etapa) -> list[dict]:
+    """La fila de preguntas abiertas (T72), en el orden en que se muestran: la primera es la que el
+    usuario tiene en pantalla; las demás esperan su turno y la IA las puede retirar si ya no aplican."""
+    return [
+        {
+            "id": p.id, "etapa": p.etapa.value, "texto": p.texto, "bloqueante": p.bloqueante,
+            "lugar": "en pantalla" if indice == 0 else "en espera",
+        }
+        for indice, p in enumerate(cola.fila(proyecto, etapa))
+    ]
+
+
+def contexto_proyecto(proyecto: Proyecto, etapa: Etapa) -> dict:
+    anteriores = ORDEN_ETAPAS[: ORDEN_ETAPAS.index(etapa)]
+    aprobadas = {
+        e.value: _sin_vacios(proyecto.etapas[e].artefacto)
+        for e in anteriores
+        if proyecto.estado(e) == EstadoEtapa.APROBADA
+    }
+    contexto: dict = {
+        "nombre_proyecto": proyecto.nombre,
+        "idea_inicial": proyecto.idea_inicial,
+        "etapa_actual": etapa.value,
+        "etapas_aprobadas": aprobadas,
+        "artefacto_actual": _sin_vacios(proyecto.etapas[etapa].artefacto),
+        "campos_del_artefacto": descripcion_campos(ARTEFACTOS[etapa]),
+        "preguntas_abiertas": fila_para_la_ia(proyecto, etapa),
+        "cupo_preguntas_nuevas": cola.cupo(proyecto, etapa),
+        "preguntas_cerradas": preguntas_cerradas(proyecto, etapa),
+        "supuestos": [s.texto for s in proyecto.supuestos],
+    }
+    if etapa == Etapa.REVISION:
+        contexto["pendientes"] = {
+            e.value: faltas for e in ORDEN_ETAPAS if (faltas := pendientes(proyecto, e))
+        }
+    elif proyecto.etapas[etapa].version > 0 and (faltas := pendientes(proyecto, etapa)):
+        # Solo cuando ya hay algo trabajado: en una etapa vacía todo "falta" y no aporta.
+        contexto["pendientes"] = faltas
+    if etapa == Etapa.REVISION:
+        contexto["campos_por_etapa"] = {
+            e.value: list(ARTEFACTOS[e].model_fields) for e in ORDEN_ETAPAS
+        }
+    if etapa == Etapa.ARQUITECTURA:
+        contexto["catalogo_arquitecturas"] = arquitecturas_base()
+    return contexto
+
+
+def _historial(proyecto: Proyecto, etapa: Etapa, max_turnos: int) -> list[dict]:
+    """Últimos turnos completos (usuario + asistente) de la etapa, en formato de chat."""
+    mensajes = proyecto.mensajes_de(etapa)
+    pares: list[tuple[str, str]] = []
+    pendiente: str | None = None
+    for m in mensajes:
+        if m.rol == "usuario":
+            pendiente = m.contenido
+        elif pendiente is not None:
+            pares.append((pendiente, m.contenido))
+            pendiente = None
+    historial: list[dict] = []
+    for usuario, asistente in pares[-max_turnos:] if max_turnos > 0 else []:
+        historial.append({"role": "user", "content": usuario})
+        historial.append({"role": "assistant", "content": asistente})
+    return historial
+
+
+def construir_mensajes(proyecto: Proyecto, etapa: Etapa, mensaje_usuario: str, max_turnos: int = 8) -> list[dict]:
+    contexto = json.dumps(contexto_proyecto(proyecto, etapa), ensure_ascii=False, separators=(",", ":"))
+    final = f"CONTEXTO DEL PROYECTO (JSON):\n{contexto}\n\nMENSAJE DEL USUARIO:\n{mensaje_usuario}"
+    return [*_historial(proyecto, etapa, max_turnos), {"role": "user", "content": final}]
+
+
+def construir_mensajes_preparacion(proyecto: Proyecto) -> list[dict]:
+    etapas = {
+        e.value: _sin_vacios(proyecto.etapas[e].artefacto)
+        for e in ORDEN_ETAPAS
+        if e != Etapa.REVISION
+    }
+    datos = {
+        "idea_inicial": proyecto.idea_inicial,
+        "etapas": etapas,
+        "supuestos": [s.texto for s in proyecto.supuestos],
+        "preguntas_ya_respondidas": [
+            {"texto": p.texto, "respuesta": p.respuesta} for p in proyecto.preguntas if p.respuesta
+        ],
+    }
+    texto = json.dumps(datos, ensure_ascii=False, separators=(",", ":"))
+    return [{"role": "user", "content": f"ESPECIFICACIÓN APROBADA (JSON):\n{texto}"}]

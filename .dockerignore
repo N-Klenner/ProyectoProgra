@@ -1,0 +1,11 @@
+# Contexto de la imagen del backend (se construye desde la raíz para incluir ideator-ia/).
+# Sin esto Docker copiaría node_modules y los entornos virtuales, que pesan cientos de MB.
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.egg-info
+**/.pytest_cache
+**/.env
+frontend
+.git
+.github

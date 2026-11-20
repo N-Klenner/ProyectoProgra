@@ -1,0 +1,47 @@
+[
+  {
+    "id": "monolito-react-flask-mongo",
+    "nombre": "Web monolítica con React, Flask y MongoDB",
+    "provisional": true,
+    "descripcion": "Frontend React servido por Nginx, API en Flask y base documental MongoDB, cada uno en su contenedor Docker.",
+    "componentes": ["Frontend: React + Nginx", "Backend: Python + Flask", "Base de datos: MongoDB", "Docker Compose"],
+    "cuando_usar": "Datos con estructura flexible o anidada, pocas relaciones entre entidades, equipo que prioriza velocidad.",
+    "cuando_no_usar": "Muchas relaciones, transacciones o reglas de integridad entre entidades."
+  },
+  {
+    "id": "monolito-react-fastapi-postgres",
+    "nombre": "Web monolítica con React, FastAPI y PostgreSQL",
+    "provisional": true,
+    "descripcion": "Frontend React + TypeScript servido por Nginx, API en FastAPI y PostgreSQL con volumen persistente, orquestados con Docker Compose.",
+    "componentes": ["Frontend: React + TypeScript + Nginx", "Backend: Python + FastAPI", "Base de datos: PostgreSQL", "Docker Compose"],
+    "cuando_usar": "Modelo relacional, integridad referencial, API REST documentada, la mayoría de las aplicaciones web de negocio.",
+    "cuando_no_usar": "Necesidad de escalar partes del sistema por separado o equipos independientes por dominio."
+  },
+  {
+    "id": "microservicios-gateway-eventos",
+    "nombre": "Microservicios con API gateway y bus de eventos",
+    "provisional": true,
+    "descripcion": "Servicios independientes por dominio, cada uno con su base de datos, detrás de un API gateway, comunicados por un bus de eventos (RabbitMQ) y con caché Redis.",
+    "componentes": ["API gateway", "Servicio de identidad", "Servicios por dominio con su base", "RabbitMQ", "Redis", "Docker"],
+    "cuando_usar": "Dominios grandes y separados, equipos independientes, partes que escalan distinto.",
+    "cuando_no_usar": "MVP pequeño o equipo reducido: agrega complejidad operativa."
+  },
+  {
+    "id": "serverless-baas",
+    "nombre": "Serverless con backend como servicio",
+    "provisional": true,
+    "descripcion": "Frontend desplegado en una plataforma serverless y un backend como servicio (base PostgreSQL gestionada, autenticación con SSO y almacenamiento incluidos).",
+    "componentes": ["Frontend: Next.js", "BaaS: Supabase (PostgreSQL, Auth, Storage)", "Funciones serverless"],
+    "cuando_usar": "Prototipos rápidos, equipos pequeños, CRUD con autenticación estándar.",
+    "cuando_no_usar": "Procesos largos o pesados, lógica de negocio compleja en el servidor."
+  },
+  {
+    "id": "movil-api-procesos",
+    "nombre": "App móvil con API y procesos programados",
+    "provisional": true,
+    "descripcion": "App móvil (React Native) que consume una API REST en contenedor, más un servicio de procesos programados (extracción, sincronización) sobre PostgreSQL, todo con Docker Compose y un proxy HTTPS.",
+    "componentes": ["App: React Native + Expo", "API: Python + FastAPI", "Procesos programados: Python + cron", "PostgreSQL", "Proxy HTTPS (Caddy)"],
+    "cuando_usar": "Productos de uso desde el celular, con datos que se obtienen o sincronizan en segundo plano.",
+    "cuando_no_usar": "Productos que se usan principalmente desde el computador."
+  }
+]
