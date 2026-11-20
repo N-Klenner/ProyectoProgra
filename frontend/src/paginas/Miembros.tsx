@@ -8,7 +8,7 @@ import { useAvisos } from "../componentes/avisos";
 import { Barra } from "../componentes/Barra";
 import { Confirmar } from "../componentes/Dialogo";
 import { formatoDia } from "../lib/formato";
-import { DESCRIPCION_ROL, NOMBRE_ROL } from "../lib/textos";
+import { NOMBRE_ROL } from "../lib/textos";
 
 const ROLES: Rol[] = ["owner", "editor", "viewer"];
 
@@ -100,7 +100,7 @@ export function Miembros() {
               <select id="rol-invitado" value={rol} onChange={(e) => setRol(e.target.value as Rol)}>
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {NOMBRE_ROL[r]}: {DESCRIPCION_ROL[r].toLowerCase()}
+                    {NOMBRE_ROL[r]}
                   </option>
                 ))}
               </select>

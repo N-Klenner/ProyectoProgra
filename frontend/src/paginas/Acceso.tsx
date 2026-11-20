@@ -53,18 +53,12 @@ export function Acceso() {
             Tú pones la idea. {MARCA} te guía con preguntas, etapa por etapa, y la convierte en tres documentos listos para
             que otra IA la construya.
           </p>
-          <div className="recorrido-bloque">
-            <span className="recorrido-titulo">Siete etapas, una pregunta a la vez</span>
-            <ol className="recorrido" aria-label="Etapas del proceso">
-              {ETAPAS.map((etapa, indice) => (
-                <li key={etapa} className={indice === ETAPAS.length - 1 ? "recorrido-compuerta" : undefined}>
-                  {etapa}
-                </li>
-              ))}
-            </ol>
-          </div>
+          <ol className="recorrido" aria-label="Etapas del proceso">
+            {ETAPAS.map((etapa) => (
+              <li key={etapa}>{etapa}</li>
+            ))}
+          </ol>
         </div>
-        <p className="acceso-credito">Proyecto de Programación Profesional · TICS 420 · UAI</p>
       </section>
 
       <section className="acceso-formulario">

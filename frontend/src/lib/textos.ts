@@ -6,12 +6,6 @@ export const NOMBRE_ROL: Record<Rol, string> = {
   viewer: "Lector",
 };
 
-export const DESCRIPCION_ROL: Record<Rol, string> = {
-  owner: "Todo, incluido invitar y quitar miembros",
-  editor: "Conversa, edita, aprueba y genera",
-  viewer: "Solo lee y descarga",
-};
-
 /** T97: los tres agentes de IA, como se muestran sobre cada respuesta. */
 export const NOMBRE_AGENTE: Record<Agente, string> = {
   entrevistador: "Entrevistador",

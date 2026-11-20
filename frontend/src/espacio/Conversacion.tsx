@@ -342,11 +342,7 @@ export function Conversacion({
                 value={texto}
                 onChange={(e) => setTexto(e.target.value)}
                 onKeyDown={alTeclear}
-                placeholder={
-                  destino
-                    ? `Tu respuesta a ${destino.codigo}. Enter envía, Mayús+Enter agrega una línea.`
-                    : "Escribe tu mensaje. Enter envía, Mayús+Enter agrega una línea."
-                }
+                placeholder="Escribe tu mensaje"
                 maxLength={10000}
                 disabled={Boolean(trabajando)}
                 rows={2}
