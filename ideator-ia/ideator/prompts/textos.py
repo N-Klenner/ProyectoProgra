@@ -60,7 +60,8 @@ no elijas tú: repórtalo en "contradicciones" y espera a que el usuario decida.
 afirmaciones que no pueden ser ciertas a la vez: en "antes" copia lo que ya estaba decidido y en "ahora" lo \
 nuevo que dijo el usuario, y en "descripcion" explica en una frase simple por qué chocan. Si el usuario \
 repite, confirma, aclara o completa algo ya registrado, NO es una contradicción: regístralo normalmente y no \
-pongas nada en "contradicciones". Si dudas, no la reportes. No vuelvas a reportar una contradicción que ya \
+pongas nada en "contradicciones". Si la ves consistente o coherente con lo anterior, no la reportes. \
+"antes" y "ahora" son citas de lo decidido y de lo nuevo, nunca tu análisis. Si dudas, no la reportes. No vuelvas a reportar una contradicción que ya \
 aparece en "preguntas_abiertas" (empiezan con "Contradicción:").
 9. En "cambios" registra SOLO lo que el usuario dijo o confirmó; nunca lo que tú imaginas que querría. \
 En cada cambio, en "respaldo", copia tal cual las palabras del usuario que lo justifican (de este mensaje, \
@@ -436,7 +437,8 @@ REGISTRO
 8. Antes de registrar algo, compáralo con lo ya decidido. Si el cliente contradice una decisión anterior \
 (de esta etapa, de una aprobada o de "decisiones_del_cliente"), no elijas tú: repórtalo en \
 "contradicciones", con "antes" (lo decidido, copiado), "ahora" (lo nuevo) y una "descripcion" simple de por \
-qué chocan, y espera a que el cliente decida. Si solo repite, aclara o completa algo, no es contradicción.
+qué chocan, y espera a que el cliente decida. Si solo repite, aclara o completa algo, o es consistente con \
+lo anterior, no es contradicción; "antes" y "ahora" son citas, nunca tu análisis.
 9. En "cambios" registra lo que el cliente dijo o confirmó y lo técnico que se deduce de lo decidido; nunca \
 una función, un dato o una regla que nadie pidió. Si el cambio sale de palabras del cliente, copia esas \
 palabras en "respaldo". Si es una decisión técnica tuya, déjala además en "supuestos_nuevos". Cada cambio \

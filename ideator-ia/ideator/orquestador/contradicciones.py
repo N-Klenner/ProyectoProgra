@@ -11,6 +11,17 @@ Se descarta, sin preguntarle nada al usuario, la contradicción que:
 - no trae las dos afirmaciones;
 - trae dos afirmaciones que dicen lo mismo (una confirmación no es un choque).
 Queda en la auditoría como `contradiccion_descartada`, con el motivo.
+
+T110. En la prueba de Nico (21-11) la IA abrió P-004 «Contradicción: El usuario confirma que los datos se
+obtienen automáticamente ('saque esa información solo'), lo cual es consistente con la idea inicial…», con
+«antes» = «No hay contradicción detectada. La respuesta del usuario refuerza el enfoque…» y «ahora» =
+«Confirmación de extracción automática…». Pasó el filtro porque la IA lo decía con otras palabras («es
+consistente con») y porque su conclusión estaba en «antes», que no se revisaba. Ahora también se descarta:
+- la que la IA describe como consistente, coherente o compatible con lo anterior (sin un «no» delante);
+- la que en «antes» o en «ahora» trae el análisis de la IA («no hay contradicción…») en vez de una
+  afirmación. Esas dos citas deben ser lo decidido y lo nuevo, no una conclusión.
+Una cita que empieza con «Confirmación de…» no se descarta sola, porque puede ser una función real (por
+ejemplo «Confirmación de reserva por correo»).
 """
 
 from __future__ import annotations
@@ -30,6 +41,10 @@ _DESCARTE = re.compile(
     r"|(solo|solamente|simplemente|unicamente)( es)? (una )?(confirmacion|reafirmacion|aclaracion|repeticion)"
     r"|es (una )?(confirmacion|reafirmacion)"
     r"|no requiere (ninguna )?(accion|cambio|correccion)"
+    # T110: la IA dice con otras palabras que no hay choque. El «(?<!no )» deja pasar «no es consistente».
+    r"|(?<!no )(es|son|resulta|resultan|sigue siendo|siguen siendo|seria|queda) (totalmente |completamente |plenamente |muy )?"
+    r"(consistente|consistentes|coherente|coherentes|compatible|compatibles)"
+    r"|(?<!no )(concuerda|concuerdan|esta alineado|esta alineada|va en linea|en linea) con"
     r")\b"
 )
 
@@ -52,6 +67,8 @@ def motivo_descarte(c: ContradiccionDetectada) -> str | None:
     antes, ahora = _simple(c.antes), _simple(c.ahora)
     if not antes or not ahora:
         return "no cita las dos afirmaciones que chocan"
+    if any(_DESCARTE.search(cita) for cita in (antes, ahora)):
+        return "«antes» o «ahora» traen el análisis de la IA, no dos afirmaciones que chocan"
     if antes in ahora or ahora in antes or SequenceMatcher(None, antes, ahora).ratio() >= PARECIDO_MAXIMO:
         return "las dos afirmaciones dicen lo mismo"
     return None
