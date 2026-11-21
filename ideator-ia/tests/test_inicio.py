@@ -36,9 +36,11 @@ def test_iniciar_registra_idea_y_hasta_tres_preguntas_cortas(orquestador, proyec
         ("usuario", f"Idea inicial: {proyecto.idea_inicial}"),
         ("asistente", "Hola. Entiendo que quieres comparar precios de farmacias."),
     ]
-    # La IA recibió la instrucción de inicio con el orden de prioridades
+    # La IA recibió la instrucción de inicio y el orden de prioridades (T125: una sola vez, en el sistema)
     enviado = falso.llamadas[0]["mensajes"][-1]["content"]
-    assert "primer turno" in enviado and PRIORIDADES_PRODUCTO in enviado
+    sistema = falso.llamadas[0]["sistema"]
+    assert "primer turno" in enviado and PRIORIDADES_PRODUCTO in sistema
+    assert (enviado + sistema).count(PRIORIDADES_PRODUCTO) == 1
     assert proyecto.idea_inicial in enviado
     assert not necesita_inicio(proyecto)
 
