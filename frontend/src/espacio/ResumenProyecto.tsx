@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { api } from "../api/endpoints";
 import type { EtapaDetalle, TipoEtapa } from "../api/tipos";
 import { Dialogo } from "../componentes/Dialogo";
+import { sinNumeracion } from "../lib/numeracion";
 
 // T80: revisión consolidada. Junta en una sola vista las decisiones principales de las seis etapas
 // (problema, usuarios, MVP, requisitos, datos, API, interfaz, pruebas (T97) y arquitectura), con lo que falta en cada una,
@@ -47,7 +48,7 @@ function Contenido({ tipo, a }: { tipo: TipoEtapa; a: Dato }) {
         <Varios titulo="Usuarios" valores={lista(a.usuarios).map((u) => `${texto(u.id)} ${texto(u.nombre)}`.trim())} />
         <Varios titulo="El MVP incluye" valores={textos(a.mvp_incluye)} />
         <Varios titulo="Queda fuera" valores={textos(a.mvp_excluye)} />
-        <Varios titulo="Recorrido principal" valores={textos(a.recorrido_principal)} />
+        <Varios titulo="Recorrido principal" valores={sinNumeracion(textos(a.recorrido_principal))} />
         <Varios titulo="Requisitos" valores={lista(a.requisitos_funcionales).map((r) => `${texto(r.id)} ${texto(r.descripcion)}`)} />
         <Varios titulo="Definiciones" valores={lista(a.definiciones).map((d) => texto(d.termino))} />
         <Varios titulo="Reglas de negocio" valores={lista(a.reglas_negocio).map((r) => `${texto(r.id)} ${texto(r.descripcion)}`)} />

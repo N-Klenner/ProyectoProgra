@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ArquitecturaBase, CoberturaElemento, OrigenPrueba, TipoEtapa } from "../api/tipos";
 import { diagramaEntidades, diagramaNavegacion } from "../lib/mermaid";
+import { sinNumeracion } from "../lib/numeracion";
 import { BocetoPantalla } from "./BocetoPantalla";
 import { Diagrama } from "./Diagrama";
 
@@ -32,7 +33,7 @@ function Parrafo({ titulo, valor }: { titulo: string; valor: unknown }) {
 }
 
 function Lista({ titulo, valores, ordenada }: { titulo: string; valores: unknown; ordenada?: boolean }) {
-  const items = textos(valores);
+  const items = ordenada ? sinNumeracion(textos(valores)) : textos(valores);
   const Etiqueta = ordenada ? "ol" : "ul";
   return (
     <Bloque titulo={titulo} vacio={items.length === 0}>
@@ -72,7 +73,12 @@ function Tabla({ titulo, filas, columnas }: { titulo: string; filas: Dato[]; col
   );
 }
 
-const codigo = (v: unknown) => <code>{texto(v)}</code>;
+// T113: un código corto (U-01, RF-12, EP-03) no se corta en dos líneas; uno largo (una ruta) sí puede (T86).
+const LARGO_SIN_CORTE = 12;
+const codigo = (v: unknown) => {
+  const t = texto(v);
+  return <code className={t.length <= LARGO_SIN_CORTE ? "sin-corte" : undefined}>{t}</code>;
+};
 
 function Producto({ a }: { a: Dato }) {
   return (

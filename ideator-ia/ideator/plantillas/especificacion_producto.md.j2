@@ -58,7 +58,7 @@
 
 ## 6. Recorrido principal
 
-{% for paso in producto.recorrido_principal %}
+{% for paso in producto.recorrido_principal | sin_numeracion %}
 {{ loop.index }}. {{ paso }}
 {% endfor %}
 

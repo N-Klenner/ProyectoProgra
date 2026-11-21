@@ -129,7 +129,7 @@ Las pruebas que hay que automatizar están en `pruebas.md` ({{ pruebas_verificad
 
 ## 12. Despliegue a producción
 
-{% for paso in arq.despliegue_produccion %}
+{% for paso in arq.despliegue_produccion | sin_numeracion %}
 {{ loop.index }}. {{ paso }}
 {% else %}
 No se definió un despliegue a producción: el alcance es el ambiente de desarrollo con Docker Compose.

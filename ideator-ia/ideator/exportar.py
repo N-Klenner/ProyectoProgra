@@ -17,6 +17,7 @@ from pathlib import Path
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
+from ideator.numeracion import sin_numeracion
 from ideator.catalogo import arquitectura_por_id
 from ideator.esquemas.artefactos import (
     ArtefactoApi,
@@ -326,6 +327,7 @@ def _entorno() -> Environment:
         undefined=StrictUndefined,
     )
     entorno.filters["celda"] = celda
+    entorno.filters["sin_numeracion"] = sin_numeracion  # T113
     entorno.globals["boceto_pantalla"] = boceto_pantalla
     entorno.globals["registros_legibles"] = registros_legibles
     return entorno
