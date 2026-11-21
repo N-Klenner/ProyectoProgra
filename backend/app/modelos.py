@@ -9,6 +9,8 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
+    false,
     JSON,
     BigInteger,
     CheckConstraint,
@@ -61,6 +63,15 @@ class Usuario(Base):
     creado_en: Mapped[datetime] = mapped_column(Fecha, default=ahora)
     # T84: sube al cerrar sesión; los tokens emitidos con una versión anterior dejan de valer.
     sesion_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # T118: el correo está probado como de esta persona (entró con Google o confirmó el código enviado
+    # al correo). Sin esto no se ven ni se aceptan invitaciones: si no, cualquiera podría registrarse
+    # con el correo de una persona invitada y quedarse con su invitación.
+    email_verificado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # T118: código de verificación vigente (guardado con hash, nunca en texto), cuándo vence y cuántas
+    # veces se intentó confirmar.
+    codigo_verificacion_hash: Mapped[str | None] = mapped_column(String(255))
+    codigo_verificacion_expira: Mapped[datetime | None] = mapped_column(Fecha)
+    codigo_verificacion_intentos: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     identidades: Mapped[list[IdentidadExterna]] = relationship(
         back_populates="usuario", lazy="selectin", cascade="all, delete-orphan"

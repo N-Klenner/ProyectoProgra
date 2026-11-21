@@ -16,6 +16,20 @@ from app.servicios import auditoria, vistas_ideator
 router = APIRouter(prefix="/proyectos/{proyecto_id}", tags=["auditoría"])
 
 
+def enmascarar_email(email: str) -> str:
+    """T118: «ana.perez@uai.cl» → «a***@uai.cl». Se ve el dominio, no a quién se invitó."""
+    usuario, arroba, dominio = email.partition("@")
+    return f"{usuario[:1]}***{arroba}{dominio}" if arroba else "***"
+
+
+def _detalle_para(rol: Rol, detalle: dict) -> dict:
+    """T118: solo el owner ve completos los correos de las personas invitadas (él mismo las invitó). Para
+    los demás miembros salen enmascarados: antes un viewer veía los correos de gente que nunca entró."""
+    if rol == Rol.OWNER or not isinstance(detalle.get("email"), str):
+        return detalle
+    return {**detalle, "email": enmascarar_email(detalle["email"])}
+
+
 @router.get("/auditoria", response_model=list[RegistroSalida], summary="Historial de cambios (más reciente primero)")
 def historial(
     limite: int = Query(50, ge=1, le=200),
@@ -29,7 +43,7 @@ def historial(
             accion=r.accion,
             entidad=r.entidad,
             entidad_id=r.entidad_id,
-            detalle=r.detalle or {},
+            detalle=_detalle_para(acceso.rol, r.detalle or {}),
             usuario_id=r.usuario_id,
             usuario_nombre=nombre,
             creado_en=r.creado_en,

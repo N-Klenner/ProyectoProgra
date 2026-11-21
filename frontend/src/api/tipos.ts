@@ -16,6 +16,9 @@ export interface Usuario {
   creado_en: string;
   /** T89: la sesión actual se abrió con Google (cambiar la contraseña no pide la actual). */
   sesion_con_google?: boolean;
+  /** T118: el correo está probado como de esta persona (Google o código por correo). Sin esto no ve ni
+   *  acepta invitaciones. Solo `false` cuenta como sin verificar (un backend anterior no lo envía). */
+  email_verificado?: boolean;
 }
 
 export interface Proyecto {

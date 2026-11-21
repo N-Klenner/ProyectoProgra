@@ -30,6 +30,10 @@ export const api = {
   cambiarPassword: (passwordNueva: string, passwordActual?: string) =>
     post<Usuario>("/auth/password", { password_nueva: passwordNueva, password_actual: passwordActual || null }),
   googleDisponible: () => get<{ disponible: boolean }>("/auth/google/disponible"),
+  // T118: verificar el correo con un código
+  verificacionDisponible: () => get<{ disponible: boolean }>("/auth/verificacion/disponible"),
+  enviarCodigo: () => post<void>("/auth/verificacion/enviar"),
+  confirmarCodigo: (codigo: string) => post<Usuario>("/auth/verificacion/confirmar", { codigo }),
 
   // Proyectos
   proyectos: () => get<Proyecto[]>("/proyectos"),

@@ -6,6 +6,8 @@ import type { Proyecto } from "../api/tipos";
 import { useAvisos } from "../componentes/avisos";
 import { Barra } from "../componentes/Barra";
 import { Confirmar, Dialogo } from "../componentes/Dialogo";
+import { VerificarCorreo } from "../componentes/VerificarCorreo";
+import { useSesion } from "../auth/sesion";
 import { haceCuanto } from "../lib/formato";
 import { NOMBRE_ROL } from "../lib/textos";
 
@@ -13,6 +15,7 @@ export function Proyectos() {
   const cliente = useQueryClient();
   const navegar = useNavigate();
   const { avisar, avisarError } = useAvisos();
+  const { usuario } = useSesion();
   const proyectos = useQuery({ queryKey: ["proyectos"], queryFn: api.proyectos });
   const invitaciones = useQuery({ queryKey: ["mis-invitaciones"], queryFn: api.misInvitaciones });
   const [creando, setCreando] = useState(false);
@@ -68,6 +71,15 @@ export function Proyectos() {
             Nuevo proyecto
           </button>
         </div>
+
+        {usuario?.email_verificado === false && (
+          <section className="aviso aviso-info" aria-label="Verifica tu correo">
+            <p>
+              <strong>Verifica tu correo</strong> para ver las invitaciones a proyectos que te envíen.
+            </p>
+            <VerificarCorreo />
+          </section>
+        )}
 
         {invitaciones.data && invitaciones.data.length > 0 && (
           <section className="invitaciones" aria-label="Invitaciones pendientes">

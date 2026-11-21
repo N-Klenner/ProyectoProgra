@@ -32,6 +32,20 @@ class Config(BaseSettings):
 
     invitacion_dias: int = 7
 
+    # T118: envío del código de verificación por correo (SMTP). Sin SMTP_HOST, en desarrollo el código
+    # se escribe en el registro de la API (docker compose logs api) y en producción no se envía: la
+    # persona verifica su correo entrando con Google. Con Gmail: smtp.gmail.com, puerto 587, el correo
+    # como usuario y una «contraseña de aplicación» (no la contraseña normal).
+    smtp_host: str = ""
+    smtp_puerto: int = 587
+    smtp_usuario: str = ""
+    smtp_password: str = ""
+    smtp_remitente: str = ""  # vacío: se usa SMTP_USUARIO
+    codigo_minutos: int = 15
+
+    # T118: límite de intentos (por IP y por correo) en login, registro y código de verificación.
+    limite_intentos: bool = True
+
     def origenes_cors(self) -> list[str]:
         """FRONTEND_URL más CORS_ORIGENES_EXTRA, sin barras finales ni repetidos (T90)."""
         origenes: list[str] = []
@@ -40,6 +54,10 @@ class Config(BaseSettings):
             if origen and origen not in origenes:
                 origenes.append(origen)
         return origenes
+
+    @property
+    def es_produccion(self) -> bool:
+        return self.ambiente == "produccion"
 
     def validar_para_produccion(self) -> None:
         if self.ambiente == "produccion":

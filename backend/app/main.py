@@ -22,6 +22,7 @@ from app import __version__
 from app.config import Config
 from app.db import crear_fabrica, crear_motor
 from app.errores import registrar_manejadores
+from app.limite import Limitador
 from app.marca import MARCA
 from app.rutas import auditoria, auth, exportaciones, ideator, invitaciones, miembros, proyectos, salud, sso
 from app.servicios.estado_ideator import ContextoIA, liberar_bloqueos_huerfanos
@@ -76,7 +77,10 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
     config.validar_para_produccion()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
+    # T118: en producción no se publica la documentación interactiva (/docs, /redoc ni /openapi.json).
+    sin_docs = {"docs_url": None, "redoc_url": None, "openapi_url": None} if config.es_produccion else {}
     app = FastAPI(
+        **sin_docs,
         lifespan=ciclo_de_vida,
         title=f"{MARCA} API",
         version=__version__,
@@ -87,6 +91,7 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
     )
     motor = crear_motor(config.database_url)
     app.state.config = config
+    app.state.limitador = Limitador(config.limite_intentos)  # T118
     app.state.motor = motor
     app.state.fabrica_sesiones = crear_fabrica(motor)
     app.state.proveedor_google = (

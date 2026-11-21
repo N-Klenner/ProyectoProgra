@@ -15,7 +15,9 @@ services:
       POSTGRES_USER: ideator
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ideator}
     ports:
-      - "5432:5432"   # expuesto solo para correr las pruebas desde el equipo; no en producción
+      # T118: solo desde este mismo PC (127.0.0.1). Antes quedaba abierto a toda la red local (misma wifi)
+      # y, con la clave por defecto, cualquiera podía leer la base, correos incluidos.
+      - "127.0.0.1:5432:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./backend/docker/initdb:/docker-entrypoint-initdb.d:ro

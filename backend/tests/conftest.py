@@ -7,6 +7,7 @@ Por defecto las pruebas usan SQLite en memoria. Para correrlas contra PostgreSQL
 from __future__ import annotations
 
 import os
+import uuid
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -15,7 +16,7 @@ from ideator.proveedores import ProveedorFalso
 
 from app.config import Config
 from app.main import crear_app
-from app.modelos import Base
+from app.modelos import Base, Usuario
 from app.servicios.estado_ideator import ContextoIA
 from app.sso_google import DatosGoogle, ErrorSSO
 
@@ -83,11 +84,20 @@ def ia(app) -> ProveedorFalso:
 def nuevo_cliente(app):
     """Crea clientes independientes (cada uno con sus cookies), opcionalmente ya registrados."""
 
-    def crear(email: str | None = None, nombre: str = "Persona", password: str = "clave-segura-1") -> TestClient:
+    def crear(
+        email: str | None = None, nombre: str = "Persona", password: str = "clave-segura-1", verificado: bool = True
+    ) -> TestClient:
+        """T118: por defecto la cuenta queda con el correo verificado (como si hubiera confirmado el código),
+        para que pueda aceptar invitaciones. Con verificado=False queda como recién registrada."""
         cliente = TestClient(app)
         if email:
             r = cliente.post("/auth/registro", json={"email": email, "nombre": nombre, "password": password})
             assert r.status_code == 201, r.text
+            if verificado:
+                with app.state.fabrica_sesiones() as db:
+                    db.get(Usuario, uuid.UUID(r.json()["id"])).email_verificado = True
+                    db.commit()
+                r = cliente.get("/auth/me")
             cliente.usuario = r.json()
         return cliente
 

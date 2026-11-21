@@ -12,7 +12,7 @@ import { Marca } from "../componentes/Marca";
  * Si alguno de esos puntos cambia, hay que actualizar esta página y su fecha.
  */
 export const CONTACTO_PRIVACIDAD = "nicoklennerd@gmail.com";
-export const ACTUALIZADA = "20 de noviembre de 2026";
+export const ACTUALIZADA = "21 de noviembre de 2026";
 
 export function Privacidad() {
   return (
@@ -34,6 +34,10 @@ export function Privacidad() {
         <h2>Qué datos guardamos</h2>
         <ul>
           <li>
+            <strong>Verificación del correo:</strong> si pides verificar tu correo, te enviamos un código de 6 dígitos.
+            Guardamos solo su hash, vence en 15 minutos y se borra al usarlo.
+          </li>
+          <li>
             <strong>Tu cuenta:</strong> tu correo y tu nombre. Si creas una contraseña, se guarda solo su hash (Argon2),
             nunca la contraseña en sí.
           </li>
@@ -46,7 +50,8 @@ export function Privacidad() {
           <li>
             <strong>Tus proyectos:</strong> el nombre y la idea inicial, la conversación con la IA, las preguntas y tus
             respuestas, lo definido en cada etapa y los documentos generados. También los miembros de cada proyecto, sus
-            roles y los correos invitados a unirse (la app no envía correos: la invitación aparece al entrar).
+            roles y los correos invitados a unirse (la invitación aparece al entrar; para verla hay que verificar el correo).
+            Los correos de las personas invitadas solo los ve completos el owner del proyecto.
           </li>
           <li>
             <strong>Historial de cambios:</strong> quién hizo cada cambio en un proyecto y cuándo, para que el equipo pueda

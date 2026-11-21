@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.errores import ErrorApi
 from app.modelos import IdentidadExterna, Usuario
 from app.seguridad import hashear_password, verificar_password
+from app.servicios.verificacion import marcar_verificado
 
 
 def normalizar_email(email: str) -> str:
@@ -56,9 +57,18 @@ def desde_proveedor_externo(db: Session, proveedor: str, subject: str, email: st
 
     No se vincula si la cuenta ya tiene OTRA identidad del mismo proveedor (otra cuenta de Google con el
     mismo email): se responde 409 IDENTIDAD_YA_VINCULADA para no sumar accesos que el dueño no pidió.
+
+    T118: si la cuenta existente tiene contraseña pero su correo NUNCA se verificó, esa contraseña pudo
+    ponerla otra persona que registró el correo antes que su dueña. Se borra y se cierran sus sesiones:
+    desde aquí solo entra la dueña del correo, que puede agregar una contraseña nueva en «Tu cuenta».
+    Una cuenta que ya verificó su correo (con el código) conserva su contraseña. Entrar con Google deja
+    el correo verificado.
     """
     identidad = _buscar_identidad(db, proveedor, subject)
     if identidad:
+        if not identidad.usuario.email_verificado:
+            marcar_verificado(identidad.usuario)
+            db.commit()
         return identidad.usuario
     usuario = buscar_por_email(db, email)
     if usuario is not None:
@@ -66,10 +76,14 @@ def desde_proveedor_externo(db: Session, proveedor: str, subject: str, email: st
             raise ErrorApi(
                 409, "IDENTIDAD_YA_VINCULADA", "Esa cuenta de ThinkIT ya está vinculada a otra cuenta de Google."
             )
+        if not usuario.email_verificado and usuario.password_hash is not None:
+            usuario.password_hash = None
+            usuario.sesion_version = (usuario.sesion_version or 0) + 1
     else:
         usuario = Usuario(email=normalizar_email(email), nombre=(nombre or email.split("@")[0])[:120])
         db.add(usuario)
         db.flush()
+    marcar_verificado(usuario)
     db.add(IdentidadExterna(usuario_id=usuario.id, proveedor=proveedor, subject=subject))
     try:
         db.commit()

@@ -4,6 +4,7 @@ import { api } from "../api/endpoints";
 import { useSesion } from "../auth/sesion";
 import { textoError, useAvisos } from "./avisos";
 import { Dialogo } from "./Dialogo";
+import { VerificarCorreo } from "./VerificarCorreo";
 
 /** T89: muestra con qué métodos se puede entrar a la cuenta y permite agregar o cambiar la contraseña.
  *  Una cuenta creada con Google agrega aquí su contraseña; desde ahí entra con cualquiera de los dos. */
@@ -50,7 +51,18 @@ export function TuCuenta({ abierto, alCerrar }: { abierto: boolean; alCerrar: ()
 
   return (
     <Dialogo titulo="Tu cuenta" abierto={abierto} alCerrar={cerrar}>
-      <p className="secundario">{usuario.email}</p>
+      <p className="secundario">
+        {usuario.email}
+        {usuario.email_verificado === true && " · ✓ verificado"}
+        {usuario.email_verificado === false && " · sin verificar"}
+      </p>
+      {usuario.email_verificado === false && (
+        <div>
+          <p className="etiqueta">Verifica tu correo</p>
+          <p className="pequeno secundario">Así podrás ver y aceptar las invitaciones a proyectos que te envíen.</p>
+          <VerificarCorreo />
+        </div>
+      )}
       <div>
         <p className="etiqueta">Puedes entrar con</p>
         <ul className="metodos-acceso">

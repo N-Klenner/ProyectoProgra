@@ -113,6 +113,9 @@ def cancelar(db: Session, acceso: Acceso, invitacion_id: str) -> None:
 
 
 def mis_invitaciones(db: Session, usuario: Usuario) -> list[InvitacionSalida]:
+    """T118: con el correo sin verificar no se muestran (ni el nombre del proyecto ni quién invitó)."""
+    if not usuario.email_verificado:
+        return []
     filas = db.execute(
         _consulta_con_datos()
         .where(Invitacion.email == usuario.email, Invitacion.estado == "pendiente")
@@ -127,6 +130,12 @@ def _propia_y_pendiente(db: Session, usuario: Usuario, invitacion_id: str) -> In
         raise ErrorApi(404, "INVITACION_NO_ENCONTRADA", NO_ENCONTRADA)
     if invitacion.email != usuario.email:
         raise ErrorApi(403, "INVITACION_AJENA", "Esta invitación es para otro email.")
+    if not usuario.email_verificado:
+        # T118: si no, cualquiera podía registrarse con el correo de la persona invitada y entrar al proyecto.
+        raise ErrorApi(
+            403, "CORREO_NO_VERIFICADO",
+            "Verifica tu correo para aceptar invitaciones: pide el código en «Tu cuenta» o entra con Google con este correo.",
+        )
     if invitacion.estado != "pendiente":
         raise ErrorApi(409, "INVITACION_NO_PENDIENTE", f"La invitación ya está {invitacion.estado}.")
     if _expirada(invitacion):
