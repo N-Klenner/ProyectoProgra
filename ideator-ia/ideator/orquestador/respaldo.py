@@ -37,6 +37,11 @@ PALABRAS_MINIMAS_PARAFRASIS = 3
 # Mensaje que guarda Orquestador.responder: «Respuesta a P-001 («texto de la pregunta»): lo escrito».
 # El texto de la pregunta lo escribió la IA, así que no cuenta como palabras del usuario.
 _PREFIJO_RESPUESTA = re.compile(r"^Respuesta a P-\d+ \(«.*?»\):\s*", re.DOTALL)
+def sin_prefijo_de_respuesta(mensaje: str) -> str:
+    """El mensaje del usuario sin el encabezado «Respuesta a P-001 («…»): » que le pone `responder` (T117)."""
+    return _PREFIJO_RESPUESTA.sub("", mensaje or "", count=1)
+
+
 # Al modificar una respuesta (chat con tarjetas, T70+) se agrega la respuesta anterior: el usuario la está
 # corrigiendo, así que tampoco respalda nada.
 _NOTA_CORRECCION = re.compile(

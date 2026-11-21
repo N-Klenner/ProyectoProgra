@@ -136,11 +136,15 @@ umbrales), citando lo que dijo el usuario. Si el usuario no lo dejó claro, preg
 - Pregunta por los casos borde (falta información, una acción no puede completarse, el usuario no tiene \
 permisos, un recurso no existe, se ingresan datos inválidos, una dependencia externa no está disponible) \
 o propónlos en "mensaje" para que el usuario los confirme. En "donde" indica en qué paso del recorrido ocurre.
-- Si el producto tiene usuarios con cuenta, pregunta por el inicio de sesión (incluido SSO) y por los roles.""",
+- Si el producto tiene usuarios con cuenta, pregunta por el inicio de sesión (incluido SSO) y por los roles.
+- Cada fuente externa (otra empresa, un sitio, un servicio) va en "integraciones" con su "acceso": cómo se \
+obtienen sus datos (API oficial, archivo público o lectura de su sitio), si hay permiso y qué datos entrega. \
+Pregúntalo con palabras simples; si el usuario no lo sabe, regístralo así y la IA implementadora usará datos de \
+ejemplo hasta conectarla. Nunca inventes direcciones ni credenciales.""",
         "checklist": (
             "nombre_producto, resumen, problema, contexto, al menos un tipo de usuario, resultados_esperados, "
             "plataformas, mvp_incluye, mvp_excluye, recorrido_principal, al menos un requisito funcional y cada "
-            "uno con criterios de aceptación, y casos_borde."
+            "uno con criterios de aceptación, casos_borde y, por cada fuente externa, cómo se obtienen sus datos."
         ),
     },
     Etapa.DATOS: {
@@ -158,7 +162,16 @@ entidades que nadie usa.
 - Deduce el modelo de lo que ya decidió el usuario. Pregunta solo las decisiones de modelado que cambian \
 lo que el producto hace (por ejemplo, si se guarda el historial o solo el último valor), con palabras \
 de usuario, no de base de datos. Los tipos, índices y restricciones los decides tú como supuestos.
-- Si hay usuarios con cuenta y proyectos o recursos compartidos, modela la pertenencia y los permisos.""",
+- Si hay usuarios con cuenta y proyectos o recursos compartidos, modela la pertenencia y los permisos.
+- Si Producto dice que NO hay cuentas, no crees tablas de usuarios, sesiones ni preferencias por usuario, ni \
+guardes un dato que el equipo dijo que no se guarda (por ejemplo, la ubicación de las personas): el sistema lo \
+marca como error.
+- Si una columna tiene valores permitidos, escríbelos entre comillas en sus restricciones (ej. "estado debe ser \
+'activo' o 'inactivo'"): los datos de ejemplo y las pruebas se comprueban contra ellos.
+- Una clave primaria entera que genera la base (un id que nadie escribe a mano) lleva default "IDENTITY".
+- Si el modelo usa una extensión del motor (por ejemplo pg_trgm para buscar con errores de tipeo, unaccent para \
+buscar sin tildes), escríbela en "extensiones" y declara el índice con su "metodo" ("gin") y sus "operadores" \
+("gin_trgm_ops"): un índice normal no sirve para esa búsqueda.""",
         "checklist": (
             "motor, explicacion, al menos una entidad, toda entidad con clave primaria, FK que apuntan a "
             "atributos existentes."
@@ -180,7 +193,14 @@ recurso". La autorización siempre se valida en el backend.
 - Esta etapa es casi toda técnica: deriva los endpoints de las etapas aprobadas y registra tus decisiones \
 como supuestos. Pregunta solo si un requisito admite dos comportamientos distintos para el usuario.
 - Define un formato de error común, paginación y límites cuando aplique.
-- Si una regla de negocio afecta la respuesta, indícalo en la descripción del endpoint.""",
+- Si una regla de negocio afecta la respuesta, indícalo en la descripción del endpoint.
+- En "requisitos" de cada endpoint pon solo IDs de Producto (RF-01, RN-01, CB-01 o DEF-01), nunca frases. Todo \
+endpoint debe responder a algún requisito o regla; no inventes endpoints de usuarios o preferencias si Producto \
+dice que no hay cuentas.
+- Cada "ejemplo" y "cuerpo_ejemplo" es un JSON COMPLETO, con todas sus llaves y comillas cerradas, y con los \
+campos reales del formato de error y de los datos. Un ejemplo cortado se rechaza.
+- Un endpoint que lee datos no responde 500 «si falla una fuente externa» cuando otro proceso programado es quien \
+consulta esas fuentes (eso lo decide la arquitectura): documenta solo lo que el endpoint hace.""",
         "checklist": (
             "al menos un endpoint, ruta_base, formato de error y autenticación en convenciones, cada endpoint "
             "con al menos una respuesta, 401 documentado si requiere autenticación y 403 si tiene roles."
@@ -235,6 +255,18 @@ exactas) que sirvan para correr las pruebas, para la demo y para lo que la app m
 gráficos. Son datos de ejemplo, no requisitos: no agregues reglas nuevas a través de ellos.
 - Si un criterio no se puede verificar porque es vago (ej. "rápido", "fácil"), no inventes el umbral: \
 pregúntale al usuario cuánto es, con palabras simples. Su respuesta (P-0xx) se puede citar como origen.
+- Si la regla que citas tiene un número (horas, minutos, km, cantidades, porcentajes) y la prueba es de clase \
+"borde", escribe en "calculo" la cuenta con tus datos, ej. "20:00 − 14:00 = 6 h; 6 h < 12 h → visible". El sistema \
+comprueba que use el número de la regla y que la cuenta sea verdadera: una prueba que contradice la regla que cita \
+se rechaza. Primero haz la cuenta y después escribe el "entonces" que corresponde.
+- Clase "permiso" solo para un rechazo por falta de permiso (401 o 403); un conflicto o un dato inválido es "error". \
+En "cuando" describe la acción de la API para las pruebas de un endpoint, no un gesto de la pantalla.
+- En una prueba de una API que lee de una base de datos, la fuente que falla se simula en el proceso que la \
+consulta, no en la consulta de la API: no escribas «la fuente devuelve 500» en una prueba de un endpoint.
+- Los datos de "datos_prueba" deben caber en el modelo: un id UUID es un UUID de verdad (ej. \
+11111111-1111-4111-8111-111111111111), un valor de una columna con valores permitidos es uno de ellos y toda clave \
+foránea apunta a un registro que está en los datos. Si una regla depende de la hora actual, escribe en "dado" la \
+hora simulada de la prueba.
 - En "enfoque" explica en 2 a 4 frases qué se cubre con pruebas unitarias y qué con funcionales.""",
         "checklist": (
             "enfoque, al menos una prueba, cada requisito con pruebas para todos sus criterios y al menos un caso "
@@ -254,15 +286,35 @@ pregúntale al usuario cuánto es, con palabras simples. Su respuesta (P-0xx) se
 Explica por qué descartas las otras.
 - "arquitectura_base" debe ser el "id" exacto de una arquitectura del catálogo.
 - Haz explícitos la autenticación, el SSO y el modelo de autorización. Si no aplican, explica por qué.
-- En "stack" pon cada capa (app o frontend, backend, base de datos, pruebas, infraestructura) con su tecnología, \
-versión (o "estable más reciente") y librerías principales con su uso. La IA implementadora no debe elegir librerías.
+- En "stack" pon UNA FILA por cada capa (app o frontend, backend, base de datos, pruebas, infraestructura) con su \
+tecnología, versión (o "estable más reciente") y librerías principales con su uso. La IA implementadora no debe elegir \
+librerías. Las versiones deben poder instalarse juntas (por ejemplo, cada Expo SDK trae una versión fija de React Native).
+- "estructura_repositorio" es una lista de rutas con su propósito: una por cada carpeta o archivo importante \
+(ej. {ruta: "app/", proposito: "API"}, {ruta: "app/main.py", proposito: "Entrada de la API"}). Debe incluir la \
+carpeta de cada servicio que se construye con "build". Si Producto dice que no hay cuentas, la autenticación es "no aplica".
 - En "detalle_componentes" fija las decisiones internas de cada componente que otra IA tendría que inventar: capas y \
 qué va en cada una, cómo se convierten las excepciones en los códigos de error de la API, validaciones, CORS, \
 límites de uso, zona horaria, caché y, si hay procesos programados, qué hacen, cada cuánto y qué pasa si fallan.
+- Si hay un proxy o balanceador delante de la API y se limita por IP, di cómo la API obtiene la IP real de la persona \
+(por ejemplo, la primera dirección de la cabecera X-Forwarded-For que fija el proxy); si no, todas las solicitudes \
+parecerían venir de la misma IP y compartirían un solo límite.
+- Las pruebas automáticas que usan base de datos corren sobre una base aparte de la de desarrollo (por ejemplo \
+"<base>_test") que se crea y se vacía sola; nunca contra la base de la app.
 - En "seguridad" lista las medidas además de la autenticación: HTTPS, manejo de secretos, CORS, límites de uso, \
 validación de entradas y datos sensibles (qué no se guarda ni se registra en logs).
 - Describe los servicios de Docker Compose con imagen, puertos, redes, volúmenes, dependencias, el comando con que \
-arrancan y su health check. El docker-compose.yml del documento se arma con esos datos: no dejes nada por completar.
+arrancan y su health check. El docker-compose.yml del documento se arma con esos datos y se comprueba:
+  · el código propio es "build <carpeta>" (nunca "fastapi:latest": un framework no es una imagen); una imagen de \
+Python o Node no trae tu código;
+  · las imágenes públicas llevan versión concreta (postgres:16) y sus variables obligatorias (POSTGRES_PASSWORD) \
+están en "variables_entorno";
+  · el comando es un comando real, o queda vacío si la imagen ya arranca sola (nunca un comentario);
+  · cada volumen es "nombre:/ruta/en/el/contenedor" y el de la base lo monta solo la base;
+  · los puertos son "8000:8000" o "8000 (interno)";
+  · el health check usa una herramienta que la imagen trae (pg_isready en PostgreSQL, un comando de Python en Python; \
+curl no viene en esas imágenes) y solo existe en servicios que responden;
+  · si hay un proceso programado (extractor, sincronización), las fuentes externas se consultan ahí y la API solo \
+lee la base de datos; las pruebas y endpoints ya aprobados no deben suponer lo contrario.
 - Lista las variables de entorno y los ambientes (desarrollo, pruebas, producción).
 - Define logs, métricas y health checks. En "pruebas" indica cómo se automatizan las pruebas ya definidas en \
 la etapa Pruebas (las de "etapas_aprobadas.pruebas"): herramienta por capa, carpeta, comando para correrlas y \
@@ -274,7 +326,7 @@ palabras simples; no conviertas cada tecnología en una pregunta.""",
         "checklist": (
             "arquitectura_base del catálogo, justificación, stack (capa, tecnología, versión y librerías), base_datos, "
             "backend, frontend, comunicacion, autenticación, autorizacion, seguridad, detalle_componentes, al menos un "
-            "servicio de despliegue con comando y health check, variables_entorno, ambientes, observabilidad y pruebas; "
+            "servicio de despliegue con comando y health check, estructura_repositorio, variables_entorno, ambientes, observabilidad y pruebas; "
             "recomendados: despliegue_produccion y riesgos_tecnicos."
         ),
     },
@@ -356,6 +408,10 @@ paginación o índice. Una pregunta con jerga no se le muestra al usuario: se co
 que únicamente el usuario sabe).
 - bloqueante=true solo si una respuesta equivocada cambiaría qué hace el producto o quién lo usa (como \
 máximo una).
+
+Si recibes "advertencias" (chequeos automáticos de coherencia entre etapas), úsalas: cada una es algo que la IA \
+implementadora tendría que adivinar; decide con la convención habitual y déjalo en "supuestos", o pregúntalo \
+solo si depende de lo que quiere el equipo.
 
 No reportes lo que ya está decidido ni lo que ya se preguntó (ver "preguntas_ya_respondidas"). En \
 "mensaje" escribe una o dos frases simples para el usuario, sin nombres técnicos: si hay preguntas, que \

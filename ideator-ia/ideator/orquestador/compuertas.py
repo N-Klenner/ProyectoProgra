@@ -24,12 +24,16 @@ CAMPOS_DOCUMENTOS: dict[Etapa, dict[str, str]] = {
         "contexto": "Falta el contexto: dónde y cuándo ocurre el problema.",
         "resultados_esperados": "Faltan los resultados esperados: cómo se sabrá que el producto cumple su propósito.",
         "casos_borde": "Faltan los casos borde: qué pasa cuando algo falla, falta o no está permitido.",
+        # T117: sin requisitos los documentos salían con la tabla de RF y la matriz de trazabilidad vacías, y
+        # como era un pendiente común se podía «aceptar a mano». Ahora es un dato que los documentos exigen.
+        "requisitos_funcionales": "Falta al menos un requisito funcional.",
     },
     Etapa.DATOS: {"explicacion": "Falta la explicación general del modelo de datos."},
     Etapa.API: {"convenciones.ruta_base": "Falta la ruta base de la API en las convenciones (por ejemplo, /api)."},
     Etapa.FRONTEND: {"plataforma": "Falta la plataforma del frontend (web, móvil o escritorio)."},
     Etapa.PRUEBAS: {"casos": "Faltan las pruebas: cada requisito necesita pruebas que verifiquen sus criterios de aceptación."},
     Etapa.ARQUITECTURA: {
+        "estructura_repositorio": "Falta la estructura del repositorio: las carpetas y archivos principales y qué va en cada uno.",
         "stack": "Falta el stack: tecnología, versión y librerías principales de cada capa.",
         "base_datos": "Falta la tecnología de la base de datos.",
         "backend": "Falta la tecnología del backend.",
@@ -43,6 +47,15 @@ CAMPOS_DOCUMENTOS: dict[Etapa, dict[str, str]] = {
         "pruebas": "Falta cómo se automatizan las pruebas (herramienta, carpeta y comando para correrlas).",
     },
 }
+
+
+TEXTO_ACCESO = "Falta cómo se obtienen los datos de «{nombre}» (API oficial, archivo público, lectura de su sitio, permiso)."
+# Pendientes que nunca se dan por resueltos a mano (T117): sin ellos, los documentos salen sin lo esencial.
+FRAGMENTOS_OBLIGATORIOS = ("no tiene criterios de aceptación", "Falta cómo se obtienen los datos de")
+
+
+def es_obligatorio(texto: str) -> bool:
+    return any(f in texto for f in FRAGMENTOS_OBLIGATORIOS)
 
 
 def valor_campo(artefacto: dict, ruta: str):
@@ -84,11 +97,14 @@ def checklist(proyecto: Proyecto, etapa: Etapa) -> list[str]:
             faltas.append("Falta lo que queda fuera del MVP.")
         if not p.recorrido_principal:
             faltas.append("Falta el recorrido principal.")
-        if not p.requisitos_funcionales:
-            faltas.append("Falta al menos un requisito funcional.")
+        # «Falta al menos un requisito funcional.» sale de CAMPOS_DOCUMENTOS (T117).
         for rf in p.requisitos_funcionales:
             if not rf.criterios_aceptacion:
                 faltas.append(f"{rf.id} no tiene criterios de aceptación.")
+        # T117: sin saber cómo se obtienen los datos de una fuente externa, nadie puede construir la conexión.
+        for integracion in p.integraciones:
+            if not (integracion.acceso or "").strip():
+                faltas.append(TEXTO_ACCESO.format(nombre=integracion.nombre))
     elif etapa == Etapa.DATOS:
         d = proyecto.artefacto(etapa)
         if not d.entidades:

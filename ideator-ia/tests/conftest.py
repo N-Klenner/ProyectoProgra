@@ -134,6 +134,7 @@ PRUEBAS = {
         {
             "id": "PR-02", "nombre": "No sugiere con 2 caracteres", "tipo": "unitaria", "clase": "borde",
             "origen": "RF-01", "cita": "Sugerencias desde 3 caracteres", "componente": "EP-01",
+            "calculo": "'pa' tiene 2 caracteres; 2 < 3 → no sugiere",
             "dado": "Existe 'Paracetamol 500 mg'", "cuando": "Se escribe 'pa'", "entonces": "Responde 422 sin sugerencias",
         },
         {
@@ -184,11 +185,24 @@ ARQUITECTURA = {
         {"nombre": "api", "imagen": "build backend/Dockerfile.api", "puertos": ["8000 (interno)"], "redes": ["privada"], "depende_de": ["db"]},
         {"nombre": "db", "imagen": "postgres:16", "redes": ["privada"], "volumenes": ["db-data:/var/lib/postgresql/data"]},
     ],
-    "variables_entorno": [{"nombre": "DATABASE_URL", "servicio": "api", "ejemplo": "postgresql://...", "descripcion": "Conexión"}],
+    "variables_entorno": [
+        {"nombre": "DATABASE_URL", "servicio": "api", "ejemplo": "postgresql://...", "descripcion": "Conexión"},
+        {"nombre": "POSTGRES_PASSWORD", "servicio": "db", "ejemplo": "cambia_esto", "descripcion": "Clave de la base"},
+    ],
     "ambientes": [{"nombre": "Desarrollo", "descripcion": "docker compose local"}],
     "observabilidad": ["Logs JSON", "Health check"],
     # T78: datos que arquitectura.md necesita además de lo anterior
-    "stack": [{"capa": "Backend", "tecnologia": "Python + FastAPI", "version": "3.12", "librerias": ["SQLAlchemy 2 (ORM)"]}],
+    "stack": [
+        {"capa": "Backend", "tecnologia": "Python + FastAPI", "version": "3.12", "librerias": ["SQLAlchemy 2 (ORM)"]},
+        {"capa": "Base de datos", "tecnologia": "PostgreSQL", "version": "16"},
+        {"capa": "App móvil", "tecnologia": "React Native + Expo", "version": "Expo SDK 50 (React Native 0.73)"},
+        {"capa": "Pruebas", "tecnologia": "pytest", "version": "8"},
+    ],
+    "estructura_repositorio": [
+        {"ruta": "backend/", "proposito": "API"},
+        {"ruta": "backend/Dockerfile.api", "proposito": "Imagen de la API"},
+        {"ruta": "mobile/", "proposito": "App"},
+    ],
     "seguridad": ["HTTPS con Caddy", "Secretos solo en .env"],
     "detalle_componentes": [{"nombre": "API", "decisiones": ["Las rutas validan y llaman a los servicios"]}],
     "pruebas": ["pytest para la API"],

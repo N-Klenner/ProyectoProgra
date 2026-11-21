@@ -50,3 +50,19 @@ def supuesto_de_vacio(descripcion: str, sugerencia: str | None, opciones: list[s
     asumido = _frase(decision) if decision else "Se usa la convención habitual para un proyecto así."
     texto = f"{_frase(descripcion)} Se asume: {asumido}" if descripcion.strip() else f"Se asume: {asumido}"
     return texto[:1000]
+
+
+MARCA_SIN_RESPUESTA = "Sin respuesta del equipo a"
+
+
+def supuesto_de_pregunta(pregunta: str, sugerencia: str | None, opciones: list[str] | None) -> str:
+    """Supuesto con que se cierra una pregunta que nadie respondió (T117).
+
+    Antes el supuesto repetía la pregunta tal cual («¿Qué mensaje se muestra…? Se asume: …») y el documento
+    la mezclaba con los supuestos de la IA y con las decisiones del equipo. Ahora dice que fue una pregunta
+    sin respuesta, de qué trataba y qué se asume."""
+    tema = " ".join((pregunta or "").split()).strip("¿? ")
+    tema = tema[:1].lower() + tema[1:] if tema else "un punto sin definir"
+    decision = (sugerencia or "").strip() or next((o.strip() for o in opciones or [] if o.strip()), "")
+    asumido = _frase(decision) if decision else "Se usa la convención habitual para un proyecto así."
+    return f"{MARCA_SIN_RESPUESTA} «{tema}». Se asume: {asumido}"[:1000]

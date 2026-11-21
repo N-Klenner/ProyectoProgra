@@ -14,6 +14,7 @@ from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, Agente, Estado
 from ideator.esquemas.proyecto import Proyecto
 from ideator.orquestador import agentes, cola
 from ideator.orquestador.compuertas import pendientes
+from ideator.orquestador.consistencia import verificar_todo
 from ideator.orquestador.traspaso import decisiones_del_cliente
 from ideator.prompts.textos import ETAPAS, REGLA_ENTENDIDO, SISTEMA_PREPARACION
 
@@ -213,6 +214,8 @@ def construir_mensajes_preparacion(proyecto: Proyecto) -> list[dict]:
         "idea_inicial": proyecto.idea_inicial,
         "etapas": etapas,
         "supuestos": [s.texto for s in proyecto.supuestos],
+        # T117: lo que los chequeos automáticos de coherencia entre etapas encontraron (sin bloquear).
+        "advertencias": [p.descripcion for p in verificar_todo(proyecto) if p.severidad == "advertencia"][:15],
         "preguntas_ya_respondidas": [
             {"texto": p.texto, "respuesta": p.respuesta} for p in proyecto.preguntas if p.respuesta
         ],

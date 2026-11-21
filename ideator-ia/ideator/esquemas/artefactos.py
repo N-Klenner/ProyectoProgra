@@ -6,9 +6,10 @@ de los campos se envían a la IA como guía, así que están escritas para ella.
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ideator.esquemas.comunes import Base, Etapa
 
@@ -48,6 +49,14 @@ class Integracion(Base):
     nombre: str
     proposito: str = ""
     tipo: str | None = Field(default=None, description="Ej. 'sitio web', 'API REST', 'archivo público'.")
+    acceso: str | None = Field(
+        default=None,
+        description=(
+            "Cómo se obtienen sus datos, con palabras del equipo (T117): si tiene una API oficial, un archivo "
+            "público o hay que leer su sitio web, si hay permiso o acuerdo y qué datos entrega. Sin esto, la IA "
+            "implementadora no puede construir la conexión."
+        ),
+    )
 
 
 class CasoBorde(Base):
@@ -107,13 +116,30 @@ class Atributo(Base):
     fk: str | None = Field(default=None, description="Referencia con formato 'entidad.atributo'.")
     nulo: bool = Field(default=True, description="true si acepta NULL.")
     unico: bool = False
-    default: str | None = None
+    default: str | None = Field(
+        default=None,
+        description=(
+            "Valor por defecto SQL (ej. 'TRUE', 'now()', '0'). Para una clave primaria entera que genera la base "
+            "(un id que nadie escribe a mano) escribe 'IDENTITY': así el DDL la declara autogenerada y la IA "
+            "implementadora no tiene que adivinar cómo se crean los ids."
+        ),
+    )
     descripcion: str | None = None
 
 
 class Indice(Base):
     columnas: list[str]
     unico: bool = False
+    metodo: str | None = Field(
+        default=None,
+        description=(
+            "Método del índice si no es el normal (btree): 'gin', 'gist', 'hash' o 'brin'. Una búsqueda por "
+            "trigramas, texto completo o JSON necesita 'gin' o 'gist'; con btree no sirve."
+        ),
+    )
+    operadores: str | None = Field(
+        default=None, description="Clase de operadores del índice, ej. 'gin_trgm_ops' para trigramas con pg_trgm."
+    )
     descripcion: str | None = None
 
 
@@ -135,6 +161,10 @@ class Relacion(Base):
 
 class ArtefactoDatos(Base):
     motor: str | None = Field(default=None, description="Motor de base de datos, ej. 'PostgreSQL 16'.")
+    extensiones: list[str] = Field(
+        default_factory=list,
+        description="Extensiones del motor que el modelo necesita (ej. 'pg_trgm', 'unaccent'); el DDL las crea primero.",
+    )
     explicacion: str | None = Field(default=None, description="Explicación general del modelo.")
     entidades: list[Entidad] = Field(default_factory=list)
     relaciones: list[Relacion] = Field(default_factory=list)
@@ -157,7 +187,14 @@ class RespuestaEndpoint(Base):
     codigo: int = Field(description="Código HTTP, ej. 200, 201, 204, 400, 401, 403, 404, 409, 422, 500.")
     cuando: str
     codigo_error: str | None = Field(default=None, description="Código de error de la aplicación, si aplica.")
-    ejemplo: str | None = Field(default=None, description="Ejemplo de cuerpo JSON como texto.")
+    ejemplo: str | None = Field(
+        default=None,
+        description=(
+            "Ejemplo del cuerpo de la respuesta: un JSON COMPLETO escrito como texto, con todas sus llaves y "
+            "comillas cerradas, ej. '{\"error\": \"INVALID_PARAM\", \"mensaje\": \"Falta el nombre\"}'. "
+            "Si no cierra, el sistema lo rechaza (T117)."
+        ),
+    )
 
 
 class Endpoint(Base):
@@ -170,7 +207,9 @@ class Endpoint(Base):
     requiere_autenticacion: bool = False
     roles: list[str] = Field(default_factory=list, description="Roles autorizados; vacío si no aplica.")
     parametros: list[Parametro] = Field(default_factory=list)
-    cuerpo_ejemplo: str | None = Field(default=None, description="Ejemplo del cuerpo de la solicitud en JSON.")
+    cuerpo_ejemplo: str | None = Field(
+        default=None, description="Ejemplo del cuerpo de la solicitud: un JSON COMPLETO y cerrado, escrito como texto."
+    )
     respuestas: list[RespuestaEndpoint] = Field(default_factory=list)
 
 
@@ -257,6 +296,14 @@ class CasoPrueba(Base):
     componente: str | None = Field(
         default=None, description="Qué se prueba: un endpoint ('EP-03'), una pantalla ('PANT-02') o la regla/cálculo."
     )
+    calculo: str | None = Field(
+        default=None,
+        description=(
+            "Obligatorio cuando la regla citada tiene un número (horas, minutos, km, cantidades, porcentajes): la "
+            "cuenta del borde con los datos de 'dado', ej. '20:00 − 14:00 = 6 h; 6 h < 12 h → visible'. El sistema "
+            "comprueba que la cuenta use el número de la regla y que sea verdadera (T117)."
+        ),
+    )
     dado: str = Field(description="Situación inicial y datos de entrada concretos.")
     cuando: str = Field(description="La acción que se ejecuta.")
     entonces: str = Field(description="El resultado esperado, verificable (valor, código HTTP, mensaje, estado).")
@@ -294,6 +341,11 @@ class Componente(Base):
     nombre: str
     tecnologia: str
     responsabilidad: str = ""
+
+
+class RutaRepositorio(Base):
+    ruta: str = Field(description="Ruta relativa, ej. 'app/' (carpeta, termina en /) o 'app/main.py' (archivo).")
+    proposito: str = Field(default="", description="Qué va ahí, en una frase corta.")
 
 
 class ServicioDespliegue(Base):
@@ -366,7 +418,13 @@ class ArtefactoArquitectura(Base):
     variables_entorno: list[VariableEntorno] = Field(default_factory=list)
     ambientes: list[Ambiente] = Field(default_factory=list)
     observabilidad: list[str] = Field(default_factory=list, description="Logs, métricas, trazas, health checks.")
-    estructura_repositorio: str | None = None
+    estructura_repositorio: list[RutaRepositorio] = Field(
+        default_factory=list,
+        description=(
+            "Árbol del repositorio como lista de rutas con su propósito (T117): una por carpeta o archivo "
+            "importante, ej. {ruta: 'app/', proposito: 'API'}. El documento dibuja el árbol con ellas."
+        ),
+    )
     pruebas: list[str] = Field(
         default_factory=list,
         description=(
@@ -381,6 +439,28 @@ class ArtefactoArquitectura(Base):
     riesgos_tecnicos: list[str] = Field(
         default_factory=list, description="Riesgos técnicos y qué hacer si ocurren."
     )
+
+    @field_validator("estructura_repositorio", mode="before")
+    @classmethod
+    def _estructura_como_lista(cls, valor):
+        """Antes de T117 era un texto libre. Un texto (o una lista de textos) pasa a lista de rutas con su
+        propósito: cada línea «ruta — propósito» (o «ruta: propósito») es una ruta."""
+        if valor is None:
+            return []
+        if isinstance(valor, str):
+            valor = [linea for linea in valor.splitlines() if linea.strip()]
+        if isinstance(valor, list):
+            salida = []
+            for item in valor:
+                if isinstance(item, str):
+                    limpia = re.sub(r"^[\s│├└─|`+\\-]+", "", item).strip()
+                    partes = re.split(r"\s+(?:—|–|#)\s+|\s*:\s+|\s{2,}", limpia, maxsplit=1)
+                    if partes and partes[0]:
+                        salida.append({"ruta": partes[0].strip(), "proposito": partes[1].strip() if len(partes) > 1 else ""})
+                else:
+                    salida.append(item)
+            return salida
+        return valor
 
 
 # ---------------------------------------------------------------------------

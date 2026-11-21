@@ -1,0 +1,677 @@
+"""Chequeos de coherencia que se hacen en código, sin IA (T117).
+
+Nacen de la evaluación del 21-11 de los tres .md de una corrida real: una IA implementadora (ChatGPT) los
+recibió y el programa que armó no se pudo ejecutar sin retoques. Los documentos tenían ejemplos JSON
+cortados, un docker-compose que no arrancaba, un stack de una sola fila, una estructura de repositorio de una
+frase y tablas de usuarios en un producto «sin cuentas». Eran cosas que un chequeo en código detecta, pero
+que ninguna validación miraba.
+
+Ninguna regla de aquí nombra un rubro: hablan de imágenes de Docker, de JSON, de «sin cuentas» y de versiones.
+Cada función devuelve una lista de `(severidad, descripción)`; `consistencia.py` las envuelve como `Problema`.
+Los errores son pendientes (impiden generar los documentos); las advertencias solo se muestran.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+
+from ideator.esquemas.artefactos import (
+    ArtefactoApi,
+    ArtefactoArquitectura,
+    ArtefactoDatos,
+    ArtefactoFrontend,
+    ArtefactoProducto,
+)
+
+Hallazgo = tuple[str, str]  # (severidad, descripción)
+
+
+def _norma(texto: str) -> str:
+    """Minúsculas, sin tildes y con espacios simples: para buscar palabras."""
+    sin_tildes = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", sin_tildes.lower()).strip()
+
+
+# ---------------------------------------------------------------------------
+# Ejemplos JSON de la API
+# ---------------------------------------------------------------------------
+
+
+def json_valido(texto: str | None) -> bool:
+    """True si el texto es un JSON completo (todas sus llaves, corchetes y comillas cerradas)."""
+    try:
+        json.loads(texto or "")
+        return True
+    except ValueError:
+        return False
+
+
+def _cola(texto: str) -> str:
+    texto = " ".join((texto or "").split())
+    return texto if len(texto) <= 30 else "…" + texto[-30:]
+
+
+def problemas_ejemplos(api: ArtefactoApi) -> list[Hallazgo]:
+    """Un ejemplo que no es JSON completo hace que la IA implementadora adivine la forma de la respuesta.
+
+    Caso real: ocho ejemplos terminaban en `{ "error": ` (con el valor de texto sin escribir)."""
+    salida: list[Hallazgo] = []
+    for ep in api.endpoints:
+        if ep.cuerpo_ejemplo and not json_valido(ep.cuerpo_ejemplo):
+            salida.append((
+                "error",
+                f"{ep.id}: el ejemplo del cuerpo de la solicitud no es un JSON completo (termina en «{_cola(ep.cuerpo_ejemplo)}»). "
+                "Escríbelo entero, con todas sus llaves y comillas cerradas.",
+            ))
+        for respuesta in ep.respuestas:
+            if respuesta.ejemplo and not json_valido(respuesta.ejemplo):
+                salida.append((
+                    "error",
+                    f"{ep.id}: el ejemplo de la respuesta {respuesta.codigo} no es un JSON completo "
+                    f"(termina en «{_cola(respuesta.ejemplo)}»). Escríbelo entero, con todas sus llaves y comillas cerradas.",
+                ))
+    return salida
+
+
+# ---------------------------------------------------------------------------
+# Servicios de Docker Compose
+# ---------------------------------------------------------------------------
+
+# Nombres de frameworks y bibliotecas que NO son una imagen de Docker publicada.
+_NO_SON_IMAGENES = {
+    "fastapi", "flask", "django", "uvicorn", "gunicorn", "express", "nestjs", "react", "vue", "angular", "next",
+    "nextjs", "spring", "springboot", "rails", "laravel", "expo", "scrapy", "selenium", "streamlit",
+}
+# Imágenes de un lenguaje: traen el intérprete, no el código del proyecto.
+_LENGUAJES = {"python", "node", "ruby", "golang", "php", "openjdk", "eclipse-temurin", "dotnet"}
+# Imágenes que no traen curl ni wget (o que solo traen su propia herramienta de salud).
+_SIN_CURL = {"python", "postgres", "postgis", "redis", "mysql", "mariadb", "mongo"}
+_BASES_DE_DATOS = {"postgres", "postgis", "mysql", "mariadb", "mongo"}
+_PUERTO = re.compile(r"^\d{2,5}(:\d{2,5})?( \(interno\))?$")
+_VOLUMEN = re.compile(r"^[^:\s]+:/\S+$")
+# Variable que la imagen exige para arrancar.
+_VARIABLE_OBLIGATORIA = {
+    "postgres": "POSTGRES_PASSWORD",
+    "postgis": "POSTGRES_PASSWORD",
+    "mysql": "MYSQL_ROOT_PASSWORD",
+    "mariadb": "MARIADB_ROOT_PASSWORD",
+}
+
+
+def _imagen_base(imagen: str) -> tuple[str, str | None]:
+    """'postgis/postgis:16-3.4' → ('postgis', '16-3.4'); 'python:3.12-slim' → ('python', '3.12-slim')."""
+    nombre, _, etiqueta = imagen.strip().lower().partition(":")
+    return nombre.rsplit("/", 1)[-1], (etiqueta or None)
+
+
+def puertos_publicados(puertos: list[str]) -> list[str]:
+    """Un puerto sin «:» ni «(interno)» (por ejemplo '8000') se publica igual en el equipo: '8000:8000'."""
+    salida = []
+    for puerto in puertos:
+        texto = puerto.strip()
+        salida.append(f"{texto}:{texto}" if re.fullmatch(r"\d{2,5}", texto) else texto)
+    return salida
+
+
+def problemas_servicios(ar: ArtefactoArquitectura) -> list[Hallazgo]:
+    """Lo que haría que el docker-compose generado no arranque. Caso real: `fastapi:latest`, un comando que
+    era un comentario, un volumen sin ruta montado en dos servicios y un health check con `curl` en un
+    servicio sin servidor HTTP."""
+    salida: list[Hallazgo] = []
+    variables = {v.nombre.strip().upper() for v in ar.variables_entorno}
+    for s in ar.despliegue:
+        imagen = s.imagen.strip()
+        es_build = imagen.lower().startswith("build")
+        nombre, etiqueta = _imagen_base(imagen) if not es_build else ("", None)
+        if not es_build:
+            if nombre in _NO_SON_IMAGENES:
+                salida.append((
+                    "error",
+                    f"El servicio «{s.nombre}» usa «{imagen}», que no es una imagen de Docker publicada. "
+                    "Para el código propio escribe «build <carpeta>».",
+                ))
+            elif nombre in _LENGUAJES and not any(re.match(r"^(\.|/|~)", v) for v in s.volumenes):
+                salida.append((
+                    "error",
+                    f"El servicio «{s.nombre}» usa «{imagen}», una imagen que no trae el código del proyecto. "
+                    "Escribe «build <carpeta>» para construirla con su Dockerfile.",
+                ))
+            elif etiqueta in (None, "latest"):
+                salida.append((
+                    "advertencia",
+                    f"El servicio «{s.nombre}» no fija la versión de «{imagen}»: usa una etiqueta concreta (por ejemplo, 16 o 3.12).",
+                ))
+        if s.comando and s.comando.strip().startswith("#"):
+            salida.append((
+                "error",
+                f"El servicio «{s.nombre}» tiene como comando un comentario («{s.comando.strip()[:40]}»): "
+                "déjalo vacío si la imagen ya arranca sola, o escribe el comando real.",
+            ))
+        for volumen in s.volumenes:
+            if not _VOLUMEN.match(volumen.strip()):
+                salida.append((
+                    "error",
+                    f"El volumen «{volumen}» del servicio «{s.nombre}» no dice dónde se monta: usa «nombre:/ruta/en/el/contenedor».",
+                ))
+            elif nombre not in _BASES_DE_DATOS and re.search(
+                r"postgres|mysql|mongo|pgdata|dbdata|db_data", volumen.split(":")[0].lower()
+            ):
+                salida.append((
+                    "error",
+                    f"El servicio «{s.nombre}» monta el volumen «{volumen.split(':')[0]}», que es de la base de datos: "
+                    "solo la base debe montarlo.",
+                ))
+        for puerto in s.puertos:
+            if not _PUERTO.match(puerto.strip()):
+                salida.append((
+                    "error",
+                    f"El puerto «{puerto}» del servicio «{s.nombre}» no es válido: usa «8000:8000» o «8000 (interno)».",
+                ))
+        salud = (s.health_check or "").strip()
+        if salud:
+            herramienta = salud.split()[0].lower()
+            if herramienta in ("curl", "wget") and nombre in _SIN_CURL:
+                salida.append((
+                    "error",
+                    f"El health check de «{s.nombre}» usa {herramienta}, que la imagen «{imagen}» no trae: "
+                    "usa la herramienta de la imagen (por ejemplo, pg_isready) o un comando de Python.",
+                ))
+            if herramienta == "pg_isready" and not es_build and nombre not in ("postgres", "postgis"):
+                salida.append((
+                    "error",
+                    f"El health check de «{s.nombre}» usa pg_isready, pero «{imagen}» no es una base PostgreSQL.",
+                ))
+        obligatoria = _VARIABLE_OBLIGATORIA.get(nombre)
+        if obligatoria and obligatoria not in variables:
+            salida.append((
+                "error",
+                f"El servicio «{s.nombre}» usa «{imagen}», que no arranca sin la variable {obligatoria}: "
+                "agrégala en las variables de entorno.",
+            ))
+    return salida
+
+
+# ---------------------------------------------------------------------------
+# Stack y versiones
+# ---------------------------------------------------------------------------
+
+_CAPAS_DEL_STACK = (
+    ("Base de datos", ("dato", "base", "bd", "db", "sql")),
+    ("Backend", ("back", "api", "servidor", "server")),
+    ("Frontend", ("front", "app", "movil", "mobile", "web", "interfaz", "cliente", "pantalla")),
+    ("Pruebas", ("prueba", "test", "qa", "calidad")),
+)
+_SIN_CAPA = re.compile(r"^(no aplica|ninguno|ninguna|sin |n/a)", re.IGNORECASE)
+# React Native que trae cada versión de Expo SDK (versiones estables conocidas).
+EXPO_REACT_NATIVE = {47: "0.70", 48: "0.71", 49: "0.72", 50: "0.73", 51: "0.74", 52: "0.76"}
+
+
+def problemas_stack(ar: ArtefactoArquitectura) -> list[Hallazgo]:
+    """El stack debe tener una fila por capa y versiones que se puedan instalar juntas."""
+    salida: list[Hallazgo] = []
+    if ar.stack:
+        capas = [_norma(t.capa) for t in ar.stack]
+        valores = {
+            "Base de datos": ar.base_datos,
+            "Backend": ar.backend,
+            "Frontend": ar.frontend,
+            "Pruebas": "; ".join(ar.pruebas),
+        }
+        for capa, claves in _CAPAS_DEL_STACK:
+            valor = (valores[capa] or "").strip()
+            if valor and not _SIN_CAPA.match(valor) and not any(c in cap for cap in capas for c in claves):
+                salida.append((
+                    "error",
+                    f"El stack no tiene la fila de «{capa}»: agrega una fila por capa, con tecnología, versión y librerías.",
+                ))
+    texto = " ".join(
+        [ar.frontend or "", *(f"{t.tecnologia} {t.version or ''} {' '.join(t.librerias)}" for t in ar.stack)]
+    )
+    sdk = re.search(r"expo(?:\s+sdk)?\s*(\d{2})\b", texto, re.IGNORECASE)
+    rn = re.search(r"react[ -]native\s*v?(\d+\.\d+)", texto, re.IGNORECASE)
+    if sdk and rn:
+        esperado = EXPO_REACT_NATIVE.get(int(sdk.group(1)))
+        if esperado and esperado != rn.group(1):
+            salida.append((
+                "error",
+                f"Expo SDK {sdk.group(1)} trae React Native {esperado}, no {rn.group(1)}: deja una de las dos versiones "
+                "para que se puedan instalar juntas.",
+            ))
+    return salida
+
+
+def problemas_estructura(ar: ArtefactoArquitectura) -> list[Hallazgo]:
+    """Cada servicio que se construye con código propio debe tener su carpeta en la estructura del repositorio."""
+    salida: list[Hallazgo] = []
+    rutas = [_ruta(r.ruta) for r in ar.estructura_repositorio]
+    if not rutas:
+        return salida
+    for s in ar.despliegue:
+        if not s.imagen.lower().startswith("build"):
+            continue
+        destino = s.imagen.split(maxsplit=1)[1].strip() if " " in s.imagen.strip() else "."
+        carpeta = _ruta(destino.rpartition("/")[0] if destino.rsplit("/", 1)[-1].lower().startswith("dockerfile") else destino)
+        if carpeta and not any(r == carpeta or r.startswith(carpeta + "/") for r in rutas):
+            salida.append((
+                "advertencia",
+                f"El servicio «{s.nombre}» se construye desde «{carpeta}/», que no aparece en la estructura del repositorio.",
+            ))
+    return salida
+
+
+def _ruta(ruta: str) -> str:
+    return (ruta or "").strip().lstrip("./").strip("/")
+
+
+# ---------------------------------------------------------------------------
+# Alcance de Producto frente a lo técnico
+# ---------------------------------------------------------------------------
+
+_SIN_CUENTAS = re.compile(
+    r"\bsin (login|registro|cuentas?|autenticacion|inicio de sesion|iniciar sesion|registrarse|usuarios registrados)\b|"
+    r"\bno (hay|habra|requiere|necesita|quiero|queremos|se necesita|se requiere|tiene|existen?)\b[^.;]{0,25}"
+    r"\b(cuentas?|login|registro|autenticacion|iniciar sesion|inicio de sesion)\b|"
+    r"\b(cuentas?|login|registro|inicio de sesion|autenticacion)\b[^.;]{0,30}\b(fuera|no se (hace|incluye|necesita))\b|"
+    r"\busuarios? anonimos?\b|\banonim[oa]s?\b",
+)
+_TABLA_DE_CUENTAS = re.compile(r"usuario|user|cuenta|account|perfil|profile|sesion|session|credencial|login|preferencia")
+_RUTA_DE_CUENTAS = re.compile(r"login|logout|signin|signup|registr|sesion|session|cuenta|account|perfil|profile|usuario|user|preferenc|favorit")
+_PANTALLA_DE_CUENTAS = re.compile(r"login|inicio de sesion|iniciar sesion|registro|registrarse|perfil|mi cuenta|cuenta")
+_CLAVES = re.compile(r"contrasena|password|passwd|clave|hash")
+_AUTENTICACION_REAL = re.compile(r"jwt|oauth|sso|token de acceso|bearer|contrasena|password|inicio de sesion|login")
+_NO_APLICA = re.compile(r"no aplica|sin autenticacion|anonim|no hay|no se autentica|no requiere|sin login")
+
+# Lo que dijo el equipo que NO se guarda, y con qué palabras aparece en una tabla.
+_DATOS_PERSONALES = {
+    "ubicacion": ("ubicacion", "latitud", "longitud", "coordenada", "gps", "geoloc", "lat_", "lon_"),
+    "correo": ("correo", "email", "mail"),
+    "telefono": ("telefono", "celular", "phone", "movil"),
+    "historial": ("historial", "historico"),
+}
+_NO_GUARDAR = re.compile(r"\bno (?:quiero |queremos |se |hay que |debe |deben |vamos a )?(?:guard\w*|almacen\w*|registr\w*|record\w*|conserv\w*)\b([^.;]{0,60})")
+_CUENTA_NEGADA = re.compile(r"\bcuentas?\b|\blogin\b|\bregistro\b|\bsesion\b|\bautenticacion\b|\bregistrarse\b")
+
+
+def _texto_de_alcance(p: ArtefactoProducto) -> str:
+    partes = [p.resumen, p.problema, p.contexto, *p.mvp_excluye, *p.restricciones, *p.seguridad]
+    partes += [f"{u.nombre} {u.descripcion}" for u in p.usuarios]
+    return _norma(". ".join(x for x in partes if x))
+
+
+def frase_sin_cuentas(p: ArtefactoProducto) -> str | None:
+    """La frase de Producto que dice que no hay cuentas ni inicio de sesión, o None."""
+    for texto in [*p.mvp_excluye, *p.restricciones, *p.seguridad, p.problema or "", p.resumen or "", p.contexto or "",
+                  *(f"{u.nombre}. {u.descripcion}" for u in p.usuarios)]:
+        limpio = _norma(texto)
+        if _SIN_CUENTAS.search(limpio):
+            return texto.strip()
+        if limpio and any(limpio == _norma(x) for x in p.mvp_excluye) and _CUENTA_NEGADA.search(limpio):
+            return texto.strip()
+    return None
+
+
+def problemas_alcance(
+    producto: ArtefactoProducto, datos: ArtefactoDatos, api: ArtefactoApi, frontend: ArtefactoFrontend,
+    ar: ArtefactoArquitectura,
+) -> dict[str, list[Hallazgo]]:
+    """Lo técnico que contradice el alcance de Producto, por etapa (clave = valor de Etapa).
+
+    Si Producto dice «sin cuentas», las tablas de usuarios, los endpoints de usuario y las pantallas de
+    inicio de sesión sobran: son un invento que la IA implementadora tomaría como requisito. Lo mismo con un
+    dato que Producto dice que no se guarda."""
+    por_etapa: dict[str, list[Hallazgo]] = {"datos": [], "api": [], "frontend": [], "arquitectura": []}
+    frase = frase_sin_cuentas(producto)
+    if frase:
+        cita = f"Producto dice «{frase[:90]}»"
+        for entidad in datos.entidades:
+            if _TABLA_DE_CUENTAS.search(_norma(entidad.nombre)):
+                por_etapa["datos"].append((
+                    "error",
+                    f"{cita}, pero el modelo tiene la tabla «{entidad.nombre}», que guarda datos por usuario. "
+                    "Quítala, o cambia el alcance en Producto si el equipo sí quiere cuentas.",
+                ))
+            for atributo in entidad.atributos:
+                if _CLAVES.search(_norma(atributo.nombre)):
+                    por_etapa["datos"].append((
+                        "error",
+                        f"{cita}, pero «{entidad.nombre}.{atributo.nombre}» guarda una clave de acceso. Quítala.",
+                    ))
+        for ep in api.endpoints:
+            if _RUTA_DE_CUENTAS.search(_norma(ep.ruta)) or ep.requiere_autenticacion:
+                por_etapa["api"].append((
+                    "error",
+                    f"{cita}, pero {ep.id} ({ep.metodo} {ep.ruta}) trabaja con usuarios o exige sesión. "
+                    "Quítalo, o cambia el alcance en Producto si el equipo sí quiere cuentas.",
+                ))
+        for pantalla in frontend.pantallas:
+            if _PANTALLA_DE_CUENTAS.search(_norma(pantalla.nombre)):
+                por_etapa["frontend"].append((
+                    "error",
+                    f"{cita}, pero {pantalla.id} ({pantalla.nombre}) es una pantalla de cuenta o sesión. Quítala.",
+                ))
+        autenticacion = _norma(ar.autenticacion or "")
+        if autenticacion and _AUTENTICACION_REAL.search(autenticacion) and not _NO_APLICA.search(autenticacion):
+            por_etapa["arquitectura"].append((
+                "error",
+                f"{cita}, pero la arquitectura define una autenticación real. Debe decir que no aplica.",
+            ))
+    texto = _texto_de_alcance(producto)
+    for coincidencia in _NO_GUARDAR.finditer(texto):
+        resto = coincidencia.group(1)
+        for dato, palabras in _DATOS_PERSONALES.items():
+            if dato not in resto:
+                continue
+            for entidad in datos.entidades:
+                campos = [a.nombre for a in entidad.atributos if any(p in _norma(a.nombre) for p in palabras)]
+                if campos:
+                    por_etapa["datos"].append((
+                        "error",
+                        f"Producto dice que no se guarda {dato}, pero «{entidad.nombre}» guarda «{', '.join(campos)}». "
+                        "Quítalo, o cambia el alcance en Producto.",
+                    ))
+    # Trazabilidad: lo que no responde a ningún requisito puede ser un invento.
+    usadas = {e for ep in api.endpoints for e in ep.entidades}
+    referenciadas = {a.fk.split(".")[0] for ent in datos.entidades for a in ent.atributos if a.fk and "." in a.fk}
+    for ep in api.endpoints:
+        if not ep.requisitos:
+            por_etapa["api"].append((
+                "advertencia",
+                f"{ep.id} no cita ningún requisito o regla (RF, RN o CB): confirma que alguien lo pidió o quítalo.",
+            ))
+    if api.endpoints:
+        for entidad in datos.entidades:
+            if entidad.nombre not in usadas and entidad.nombre not in referenciadas:
+                por_etapa["datos"].append((
+                    "advertencia",
+                    f"La tabla «{entidad.nombre}» no la usa ningún endpoint ni otra tabla: confirma que algún requisito la necesita.",
+                ))
+    return por_etapa
+
+
+# ---------------------------------------------------------------------------
+# Arquitectura frente a lo que ya se aprobó
+# ---------------------------------------------------------------------------
+
+_PROCESO_PROGRAMADO = re.compile(r"programad|cron|scheduler|worker|extractor|sincroniz|\betl\b|segundo plano|batch|cada (hora|\d+ ?(h|horas|min|minutos|dias))")
+_FUENTE_EXTERNA = re.compile(r"fuente|proveedor|externa|externo|terceros|sitio|servicio de")
+_FALLA = re.compile(r"(responde|devuelve|retorna|da|con) (un )?(error )?[45]\d\d|\bfalla|no responde|timeout|no esta disponible|caida|no disponible|error 5")
+
+
+def proceso_programado(ar: ArtefactoArquitectura) -> str | None:
+    """Nombre del componente que corre en segundo plano o con horario, si la arquitectura tiene uno."""
+    for c in ar.componentes:
+        if _PROCESO_PROGRAMADO.search(_norma(f"{c.nombre} {c.tecnologia} {c.responsabilidad}")):
+            return c.nombre
+    for s in ar.despliegue:
+        if _PROCESO_PROGRAMADO.search(_norma(f"{s.nombre} {s.comando or ''}")):
+            return s.nombre
+    return None
+
+
+def cruces_con_pruebas_y_api(ar: ArtefactoArquitectura, api: ArtefactoApi, casos: list) -> list[Hallazgo]:
+    """Pruebas y endpoints que suponen que la API consulta una fuente externa en el momento, cuando la
+    arquitectura la consulta en un proceso programado. Pruebas se aprueba antes que Arquitectura, así que
+    nadie volvía a mirar esa suposición."""
+    proceso = proceso_programado(ar)
+    if not proceso:
+        return []
+    salida: list[Hallazgo] = []
+    for caso in casos:
+        componente = (caso.componente or "").strip().upper()
+        if not re.fullmatch(r"EP-\d+", componente):
+            continue
+        texto = _norma(f"{caso.dado} {caso.cuando}")
+        if _FALLA.search(texto) and _FUENTE_EXTERNA.search(texto):
+            salida.append((
+                "advertencia",
+                f"{caso.id} prueba {componente} como si la API consultara la fuente externa en el momento, pero la "
+                f"arquitectura la consulta en un proceso programado («{proceso}»). Pruébalo en el proceso, o cambia la arquitectura.",
+            ))
+    for ep in api.endpoints:
+        for respuesta in ep.respuestas:
+            if respuesta.codigo >= 500 and _FUENTE_EXTERNA.search(_norma(respuesta.cuando)) and _FALLA.search(_norma(respuesta.cuando) + " falla"):
+                salida.append((
+                    "advertencia",
+                    f"{ep.id} documenta un {respuesta.codigo} «{respuesta.cuando[:70]}», pero la arquitectura consulta las "
+                    f"fuentes en un proceso programado («{proceso}»): la API solo lee la base de datos.",
+                ))
+    return salida
+
+
+# ---------------------------------------------------------------------------
+# Pruebas: cálculo del borde, clase «permiso» y datos de ejemplo
+# ---------------------------------------------------------------------------
+
+_CODIGO_DE_ERROR_CITADO = re.compile(r"c[oó]digo(?:_error)?(?:\s+(?:es|=|:))?\s*[«\"'`]?\s*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)")
+
+
+def problemas_codigos_de_error(api: ArtefactoApi, casos: list) -> list[Hallazgo]:
+    """Una prueba de un endpoint no puede esperar un código de error que el endpoint no documenta.
+
+    Caso real: la API documentaba un 422 con UBICACION_FUERA_DE_LA_RM y una prueba esperaba, para un radio
+    inválido, un 422 con PARAMETRO_INVALIDO. La IA implementadora tenía que elegir entre las dos."""
+    salida: list[Hallazgo] = []
+    por_id = {ep.id.upper(): ep for ep in api.endpoints}
+    for caso in casos:
+        ep = por_id.get((caso.componente or "").strip().upper())
+        if ep is None:
+            continue
+        documentados = {r.codigo_error for r in ep.respuestas if r.codigo_error}
+        if not documentados:
+            continue
+        for citado in dict.fromkeys(_CODIGO_DE_ERROR_CITADO.findall(caso.entonces or "")):
+            if citado not in documentados:
+                salida.append((
+                    "error",
+                    f"{caso.id} espera el código de error {citado}, pero {ep.id} no lo documenta ({', '.join(sorted(documentados))}). "
+                    "Cambia la prueba o documenta ese código en la API.",
+                ))
+    return salida
+
+
+_RANGO_DE_PRUEBAS = re.compile(r"\bPR-(\d+)\s+(?:a|al|hasta|-)\s+PR-(\d+)\b", re.IGNORECASE)
+
+
+def problemas_citas_de_pruebas(ar: ArtefactoArquitectura, casos: list) -> list[Hallazgo]:
+    """Las pruebas que cita la arquitectura deben existir: «las pruebas PR-01 a PR-50» con 52 pruebas deja dos
+    sin automatizar (T117)."""
+    ids = {c.id.upper() for c in casos}
+    if not ids:
+        return []
+    mayor = max((int(i[3:]) for i in ids if re.fullmatch(r"PR-\d+", i)), default=0)
+    texto = " ".join([ar.justificacion or "", *ar.pruebas, *(d for c in ar.detalle_componentes for d in c.decisiones)])
+    salida: list[Hallazgo] = []
+    for m in _RANGO_DE_PRUEBAS.finditer(texto):
+        if int(m.group(2)) != mayor:
+            salida.append((
+                "advertencia",
+                f"La arquitectura dice «{m.group(0)}», pero las pruebas llegan hasta PR-{mayor:02d}: actualiza el rango o quítalo.",
+            ))
+    citadas = {f"PR-{int(n):02d}" for n in re.findall(r"\bPR-(\d+)\b", texto)}
+    for falta in sorted(c for c in citadas if c not in ids and not any(i.upper() == c for i in ids)):
+        salida.append(("advertencia", f"La arquitectura cita {falta}, que no existe en la etapa Pruebas."))
+    return salida
+
+_NUM = r"\d+(?:[.,]\d+)?"
+_UNIDAD = r"(?:h|hs|horas?|min|minutos?|seg|segundos?|s|d[ií]as?|km|metros?|m)"
+_CON_UNIDAD = re.compile(rf"({_NUM})\s*(?:h|hs|horas?|minutos?|min|segundos?|d[ií]as?|km|metros?|%|caracteres|intentos|resultados|unidades|veces|mb|kb)\b", re.IGNORECASE)
+_CON_COMPARADOR = re.compile(
+    rf"(?:m[aá]s de|menos de|al menos|como m[aá]ximo|a lo m[aá]s|m[aá]ximo de|m[ií]nimo de|hasta|dentro de|cada|exactamente|igual a)\s+({_NUM})",
+    re.IGNORECASE,
+)
+_HORA = rf"(?:(\d{{4}}-\d{{2}}-\d{{2}})[ T])?(\d{{1,2}}):(\d{{2}})"
+_RESTA_DE_HORAS = re.compile(rf"{_HORA}\s*[−–-]\s*{_HORA}\s*=\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
+_COMPARACION = re.compile(rf"({_NUM})\s*({_UNIDAD})?\s*(<=|>=|≤|≥|<|>)\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
+_MINUTOS = {"h": 60, "hs": 60, "hora": 60, "horas": 60, "min": 1, "minuto": 1, "minutos": 1, "seg": 1 / 60, "segundo": 1 / 60,
+            "segundos": 1 / 60, "s": 1 / 60, "dia": 1440, "dias": 1440, "día": 1440, "días": 1440}
+_RECHAZO_DE_PERMISO = re.compile(
+    r"\b(401|403)\b|sin permiso|no (tiene|esta|estan) (permiso|autoriz|autentic)|no autoriz|prohib|denegad|no puede acceder|no puede ver|no puede modificar"
+)
+
+
+def _numero(texto: str) -> float:
+    return float(texto.replace(",", "."))
+
+
+def umbrales(texto: str) -> list[str]:
+    """Los números de una regla que fijan un límite (con unidad o con «más de», «menos de», «hasta»…)."""
+    salida: list[str] = []
+    for patron in (_CON_COMPARADOR, _CON_UNIDAD):
+        for coincidencia in patron.finditer(texto or ""):
+            numero = coincidencia.group(1).replace(",", ".")
+            if numero not in salida:
+                salida.append(numero)
+    return salida
+
+
+def _numeros(texto: str) -> set[str]:
+    return {n.replace(",", ".").rstrip("0").rstrip(".") if "." in n.replace(",", ".") else n for n in re.findall(_NUM, texto or "")}
+
+
+def _minutos(unidad: str | None, valor: float, otra: str | None = None) -> float:
+    clave = (unidad or otra or "").lower()
+    return valor * _MINUTOS.get(clave, 1)
+
+
+def calculo_falso(calculo: str) -> str | None:
+    """La primera cuenta falsa que escribió la prueba («20:00 − 18:00 = 3 h», «6 h > 12 h»), o None."""
+    resto = calculo or ""
+    for c in _RESTA_DE_HORAS.finditer(resto):
+        fecha1, h1, m1, fecha2, h2, m2, valor, unidad = c.groups()
+        a = int(h1) * 60 + int(m1)
+        b = int(h2) * 60 + int(m2)
+        if fecha1 and fecha2:
+            from datetime import datetime
+
+            try:
+                delta = (datetime.fromisoformat(fecha1) - datetime.fromisoformat(fecha2)).days * 1440 + a - b
+            except ValueError:
+                continue
+        else:
+            delta = a - b
+        dicho = _minutos(unidad or "h", _numero(valor))
+        if abs(delta - dicho) > 1:
+            return f"{c.group(0).strip()}: la resta da {delta / 60:g} h"
+    sin_horas = _RESTA_DE_HORAS.sub(" ", resto)
+    for c in _COMPARACION.finditer(sin_horas):
+        izq, u1, signo, der, u2 = c.groups()
+        a, b = _minutos(u1, _numero(izq), u2), _minutos(u2, _numero(der), u1)
+        verdadero = {"<": a < b, ">": a > b, "<=": a <= b, "≤": a <= b, ">=": a >= b, "≥": a >= b}[signo]
+        if not verdadero:
+            return c.group(0).strip()
+    return None
+
+
+def problemas_calculo(caso, cita: str | None = None) -> list[Hallazgo]:
+    """Una prueba de borde sobre una regla con número debe mostrar la cuenta, y la cuenta debe ser cierta.
+
+    Caso real: una prueba esperaba ocultar un dato de 6 horas «porque tiene más de 12». La regla citada era
+    correcta y la prueba la contradecía; la IA implementadora tuvo que elegir entre ambas. Comprobar solo que
+    la cita esté en la especificación no lo detectaba."""
+    salida: list[Hallazgo] = []
+    limites = umbrales(cita if cita is not None else caso.cita)
+    if not limites or caso.clase != "borde":
+        return salida
+    calculo = (caso.calculo or "").strip()
+    if not calculo:
+        salida.append((
+            "error",
+            f"{caso.id} prueba el límite de una regla con número ({', '.join(limites)}) pero no trae el cálculo: "
+            "escribe la cuenta del borde con sus datos, por ejemplo «20:00 − 14:00 = 6 h; 6 h < 12 h → visible».",
+        ))
+        return salida
+    if not set(limites) & {n for n in re.findall(_NUM, calculo) for n in (n.replace(",", "."),)}:
+        salida.append((
+            "error",
+            f"El cálculo de {caso.id} no usa el número de la regla ({', '.join(limites)}): compara con ese límite.",
+        ))
+    falso = calculo_falso(calculo)
+    if falso:
+        salida.append(("error", f"El cálculo de {caso.id} es falso: «{falso}». Corrige la cuenta o los datos de la prueba."))
+    return salida
+
+
+def problemas_clase(caso) -> list[Hallazgo]:
+    """Una prueba de clase «permiso» debe probar un rechazo por falta de permiso (401 o 403), no cualquier error."""
+    if caso.clase == "permiso" and not _RECHAZO_DE_PERMISO.search(_norma(f"{caso.entonces}")):
+        return [(
+            "error",
+            f"{caso.id} es de clase «permiso», pero su resultado no es un rechazo por falta de permiso (401 o 403). "
+            "Cambia la clase (por ejemplo, a «error» si prueba un conflicto o un dato inválido).",
+        )]
+    return []
+
+
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def valores_permitidos(entidad, atributo) -> set[str] | None:
+    """Los valores que una restricción o la descripción de un atributo permiten, si los enumera entre comillas."""
+    nombre = re.escape(atributo.nombre)
+    for texto in [*entidad.restricciones, atributo.descripcion or ""]:
+        for frase in re.split(r"[.;]\s+|\n", texto):
+            if not re.search(rf"\b{nombre}\b", frase) and texto is not atributo.descripcion:
+                continue
+            otros = [a.nombre for a in entidad.atributos if a.nombre != atributo.nombre and re.search(rf"\b{re.escape(a.nombre)}\b", frase)]
+            if otros:
+                continue
+            valores = {a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", frase)}
+            if len(valores) >= 2:
+                return valores
+    return None
+
+
+def problemas_datos_prueba(datos: ArtefactoDatos, conjuntos: list) -> list[Hallazgo]:
+    """Los datos de ejemplo deben caber en el modelo: tipo UUID, valores permitidos y claves foráneas.
+
+    Caso real: los ids eran «med-001» en columnas UUID y la IA implementadora tuvo que cambiar el tipo."""
+    salida: list[Hallazgo] = []
+    entidades = {e.nombre: e for e in datos.entidades}
+    cargados: dict[str, list[dict]] = {}
+    for conjunto in conjuntos:
+        try:
+            registros = json.loads(conjunto.registros)
+        except ValueError:
+            continue
+        if isinstance(registros, list) and all(isinstance(r, dict) for r in registros):
+            cargados.setdefault(conjunto.entidad, []).extend(registros)
+    for conjunto in conjuntos:
+        entidad = entidades.get(conjunto.entidad)
+        registros = cargados.get(conjunto.entidad) if entidad else None
+        if not entidad or registros is None:
+            continue
+        for atributo in entidad.atributos:
+            valores = [r[atributo.nombre] for r in registros if r.get(atributo.nombre) is not None]
+            if not valores:
+                continue
+            if atributo.tipo.strip().upper().startswith("UUID"):
+                malos = [str(v) for v in valores if not (isinstance(v, str) and _UUID.match(v))]
+                if malos:
+                    salida.append((
+                        "error",
+                        f"Los datos «{conjunto.nombre}»: «{atributo.nombre}» es UUID pero trae «{malos[0]}». Escribe UUID de verdad "
+                        "(por ejemplo 11111111-1111-4111-8111-111111111111) o cambia el tipo en el modelo de datos.",
+                    ))
+            permitidos = valores_permitidos(entidad, atributo)
+            if permitidos:
+                fuera = [str(v) for v in valores if str(v) not in permitidos]
+                if fuera:
+                    salida.append((
+                        "error",
+                        f"Los datos «{conjunto.nombre}»: «{atributo.nombre}» trae «{fuera[0]}», que no es uno de los valores permitidos "
+                        f"({', '.join(sorted(permitidos))}).",
+                    ))
+            if atributo.fk and "." in atributo.fk:
+                destino, columna = atributo.fk.split(".", 1)
+                referidos = cargados.get(destino)
+                if referidos is not None:
+                    existentes = {str(r.get(columna)) for r in referidos}
+                    huerfanos = [str(v) for v in valores if str(v) not in existentes]
+                    if huerfanos:
+                        salida.append((
+                            "error",
+                            f"Los datos «{conjunto.nombre}»: «{atributo.nombre}» apunta a «{huerfanos[0]}», que no existe en los datos de «{destino}».",
+                        ))
+    return salida

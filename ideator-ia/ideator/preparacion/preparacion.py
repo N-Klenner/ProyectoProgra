@@ -12,11 +12,12 @@ from ideator.esquemas.proyecto import Proyecto, Supuesto
 from ideator.esquemas.respuestas import RespuestaPreparacion
 from ideator.orquestador.agentes import AGENTE_AUDITORIA
 from ideator.orquestador.cola import fila
-from ideator.orquestador.compuertas import CAMPOS_DOCUMENTOS, pendientes, valor_campo
+from ideator.orquestador.compuertas import CAMPOS_DOCUMENTOS, es_obligatorio, pendientes, valor_campo
 from ideator.orquestador.lenguaje import (
     MAX_PREGUNTAS_AUDITORIA,
     MAX_PREGUNTAS_AUDITORIA_TOTAL,
     es_tecnica,
+    supuesto_de_pregunta,
     supuesto_de_vacio,
 )
 from ideator.prompts.constructor import construir_mensajes_preparacion, construir_sistema_preparacion
@@ -35,7 +36,7 @@ CAMPOS_RECOMENDADOS: dict[Etapa, list[str]] = {
     Etapa.FRONTEND: ["formatos"],
     Etapa.PRUEBAS: ["datos_prueba"],
     Etapa.ARQUITECTURA: [
-        "componentes", "estructura_repositorio", "alternativas_descartadas", "despliegue_produccion", "riesgos_tecnicos",
+        "componentes", "alternativas_descartadas", "despliegue_produccion", "riesgos_tecnicos",
     ],
 }
 
@@ -84,7 +85,9 @@ def vacios_estructurales(proyecto: Proyecto) -> list[Vacio]:
 
     arquitectura = proyecto.artefacto(Etapa.ARQUITECTURA)
     for servicio in arquitectura.despliegue:
-        if servicio.imagen.lower().startswith("build") and not servicio.health_check:
+        # T117: solo los servicios que responden (los que publican un puerto) llevan health check; un proceso
+        # programado no responde y la regla del Constructor dice que no lo lleve.
+        if servicio.imagen.lower().startswith("build") and not servicio.health_check and servicio.puertos:
             vacios.append(Vacio(
                 Etapa.ARQUITECTURA, f"El servicio «{servicio.nombre}» no define su health check (se construye con código propio).", False,
             ))
@@ -127,7 +130,7 @@ def cerrar_con_supuestos(proyecto: Proyecto) -> list[Supuesto]:
     for pregunta in proyecto.preguntas:
         if pregunta.estado != EstadoPregunta.ABIERTA or pregunta.bloqueante:
             continue
-        texto = supuesto_de_vacio(pregunta.motivo or pregunta.texto, pregunta.sugerencia, pregunta.opciones)
+        texto = supuesto_de_pregunta(pregunta.texto, pregunta.sugerencia, pregunta.opciones)
         nuevos.append(proyecto.agregar_supuesto(Etapa.REVISION, texto))
         pregunta.estado = EstadoPregunta.DESCARTADA
         pregunta.respuesta = f"Sin respuesta al generar. {texto[texto.find('Se asume:'):]}"[:1000]
@@ -165,7 +168,7 @@ def puntos_para_generar(proyecto: Proyecto, forzar: bool = False, aceptados: Col
         puntos.extend(
             Punto(f"Pendiente de {NOMBRES_ETAPA[etapa]}: {texto}", "pendiente", etapa)
             for texto in pendientes(proyecto, etapa)
-            if texto in obligatorios or texto not in aceptados
+            if texto in obligatorios or es_obligatorio(texto) or texto not in aceptados
         )
     # Vacíos de la API (parámetros y cuerpos sin documentar). Los campos obligatorios ya salieron arriba.
     puntos.extend(

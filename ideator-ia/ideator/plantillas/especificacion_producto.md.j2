@@ -11,6 +11,9 @@
 - Respeta los identificadores: U (usuarios), RF (requisitos funcionales), RN (reglas de negocio), DEF (definiciones), CB (casos borde), EP (endpoints), PANT (pantallas) y PR (pruebas). Úsalos en comentarios, nombres de pruebas y mensajes de commit.
 - Las reglas de negocio y la autorización se aplican en el **backend**; la interfaz nunca es la única barrera.
 - Si encuentras un vacío, elige la opción más simple coherente con este documento y regístrala en la sección "Supuestos de implementación" del README.
+- Si un dato externo no está especificado (cómo se obtiene, su dirección, credenciales, permisos), no lo inventes: implementa un adaptador con los datos de ejemplo de `pruebas.md`, déjalo señalado en el README y sigue con lo demás.
+- Si una decisión de la sección 15 contradice un texto anterior de este documento (por ejemplo, el mensaje de una pantalla), gana la decisión de la sección 15.
+- Los códigos P-0xx que aparezcan en los documentos son respuestas del equipo: están en la sección 16.
 
 ## 1. Resumen
 
@@ -121,10 +124,10 @@ No se definieron reglas de negocio adicionales a los requisitos.
 **Integraciones externas**
 
 {% if producto.integraciones %}
-| Integración | Tipo | Propósito |
-| --- | --- | --- |
+| Integración | Tipo | Propósito | Cómo se obtienen los datos |
+| --- | --- | --- | --- |
 {% for i in producto.integraciones %}
-| {{ i.nombre | celda }} | {{ i.tipo | celda }} | {{ i.proposito | celda }} |
+| {{ i.nombre | celda }} | {{ i.tipo | celda }} | {{ i.proposito | celda }} | {{ i.acceso | celda }} |
 {% endfor %}
 {% else %}
 - Ninguna.
@@ -140,7 +143,9 @@ No se definieron reglas de negocio adicionales a los requisitos.
 
 ## 11. Modelo de datos
 
-**Motor:** {{ datos.motor or "" }}
+**Motor:** {{ datos.motor or "" }}{% if datos.extensiones %}
+
+**Extensiones:** {{ datos.extensiones | join(", ") }} (el DDL las crea primero){% endif %}
 
 {{ datos.explicacion or "" }}
 
@@ -160,7 +165,7 @@ No se definieron reglas de negocio adicionales a los requisitos.
 {% endfor %}
 {% if e.indices %}
 
-Índices: {% for i in e.indices %}{{ "único " if i.unico else "" }}({{ i.columnas | join(", ") }}){{ " — " ~ i.descripcion if i.descripcion else "" }}{{ "; " if not loop.last else "" }}{% endfor %}
+Índices: {% for i in e.indices %}{{ "único " if i.unico else "" }}({{ i.columnas | join(", ") }}){{ " " ~ (i.metodo | upper) ~ (" " ~ i.operadores if i.operadores else "") if i.metodo else "" }}{{ " — " ~ i.descripcion if i.descripcion else "" }}{{ "; " if not loop.last else "" }}{% endfor %}
 
 {% endif %}
 {% if e.restricciones %}
@@ -217,7 +222,7 @@ Restricciones: {{ e.restricciones | join("; ") }}
 | `{{ p.nombre }}` | {{ p.ubicacion }} | {{ p.tipo | celda }} | {{ "Sí" if p.obligatorio else "No" }} | {{ p.validacion | celda }} |
 {% endfor %}
 {% endif %}
-{% if ep.cuerpo_ejemplo %}
+{% if ep.cuerpo_ejemplo and ejemplo_valido(ep.cuerpo_ejemplo) %}
 
 Cuerpo de la solicitud:
 
@@ -231,7 +236,7 @@ Cuerpo de la solicitud:
 {% for r in ep.respuestas %}
 | {{ r.codigo }} | {{ r.cuando | celda }} | {{ r.codigo_error | celda }} |
 {% endfor %}
-{% for r in ep.respuestas if r.ejemplo %}
+{% for r in ep.respuestas if r.ejemplo and ejemplo_valido(r.ejemplo) %}
 
 Ejemplo {{ r.codigo }}:
 
@@ -306,15 +311,31 @@ Boceto (armado con los componentes y acciones de la pantalla):
 
 ## 15. Supuestos, decisiones y riesgos
 
-**Supuestos**
+**Supuestos del producto y del diseño**
 
-{% for s in supuestos %}
-- {{ s.texto }}
+{% for texto in supuestos_diseno %}
+- {{ texto }}
 {% else %}
 - Ninguno.
 {% endfor %}
+{% if supuestos_revision %}
 
+**Supuestos de la revisión final**
+
+{% for texto in supuestos_revision %}
+- {{ texto }}
+{% endfor %}
+{% endif %}
+{% if supuestos_sin_respuesta %}
+
+**Supuestos tomados al generar (el equipo no respondió estas preguntas)**
+
+{% for texto in supuestos_sin_respuesta %}
+- {{ texto }}
+{% endfor %}
+{% endif %}
 {% if decisiones_revision or revision.decisiones_finales %}
+
 **Decisiones tomadas en la revisión final**
 
 {% for d in decisiones_revision %}
@@ -323,8 +344,8 @@ Boceto (armado con los componentes y acciones de la pantalla):
 {% for d in revision.decisiones_finales %}
 - {{ d.tema }}: {{ d.decision }}
 {% endfor %}
-
 {% endif %}
+
 **Riesgos**
 
 {% for r in producto.riesgos %}
@@ -332,3 +353,13 @@ Boceto (armado con los componentes y acciones de la pantalla):
 {% else %}
 - No se identificaron riesgos.
 {% endfor %}
+{% if respuestas_equipo %}
+
+## 16. Respuestas del equipo
+
+Lo que el equipo respondió durante la conversación. Los códigos P-0xx que citan las pruebas y la arquitectura son estas respuestas.
+
+{% for r in respuestas_equipo %}
+- **{{ r.id }}** · {{ r.pregunta }} → {{ r.respuesta }}
+{% endfor %}
+{% endif %}

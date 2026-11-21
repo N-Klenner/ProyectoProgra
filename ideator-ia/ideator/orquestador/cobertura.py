@@ -110,6 +110,15 @@ ORIENTACION_CRITERIOS = (
 )
 LARGO_MAXIMO_REQUISITO = 70
 
+# T117: una fuente externa sin «cómo se obtienen sus datos». Se pregunta con el nombre que dio el usuario.
+TEXTO_ACCESO_FUENTE = "¿Cómo se obtienen los datos de «{nombre}»?"
+MOTIVO_ACCESO = "Sin saber cómo se consiguen, no se puede construir la conexión."
+OPCIONES_ACCESO = ["Tiene una API oficial", "Hay un archivo público", "Hay que leer su sitio web", "Aún no lo sé"]
+ORIENTACION_ACCESO = (
+    "Lo habitual es usar una API oficial si existe, después un archivo público y, solo si no hay otra forma, leer "
+    "el sitio con permiso. Si todavía no se sabe, se parte con datos de ejemplo y se conecta después."
+)
+
 
 def _vacio(valor) -> bool:
     return valor in (None, "", [], {})
@@ -150,6 +159,17 @@ def siguiente_pregunta(proyecto: Proyecto) -> PreguntaDeRespaldo | None:
                 proyecto, candidata.campo, candidata.texto, segunda_vuelta
             ):
                 return candidata
+    for integracion in artefacto.get("integraciones") or []:
+        if not isinstance(integracion, dict) or str(integracion.get("acceso") or "").strip():
+            continue
+        nombre = str(integracion.get("nombre") or "").strip()
+        if not nombre:
+            continue
+        texto = TEXTO_ACCESO_FUENTE.format(nombre=_resumen_requisito(nombre))
+        if not _ya_preguntado(proyecto, f"integraciones.{nombre}", texto):
+            return PreguntaDeRespaldo(
+                f"integraciones.{nombre}", texto, MOTIVO_ACCESO, list(OPCIONES_ACCESO), ORIENTACION_ACCESO
+            )
     for requisito in artefacto.get("requisitos_funcionales") or []:
         if not isinstance(requisito, dict) or requisito.get("criterios_aceptacion"):
             continue
@@ -168,7 +188,10 @@ def es_de_respaldo(pregunta: Pregunta) -> bool:
     if pregunta.texto in TEXTOS_RESPALDO:
         return True
     inicio, _, fin = TEXTO_CRITERIOS.partition("{requisito}")
-    return pregunta.texto.startswith(inicio) and pregunta.texto.endswith(fin)
+    inicio_acceso, _, fin_acceso = TEXTO_ACCESO_FUENTE.partition("{nombre}")
+    return (pregunta.texto.startswith(inicio) and pregunta.texto.endswith(fin)) or (
+        pregunta.texto.startswith(inicio_acceso) and pregunta.texto.endswith(fin_acceso)
+    )
 
 
 def completar_fila(proyecto: Proyecto, etapa: Etapa) -> Pregunta | None:

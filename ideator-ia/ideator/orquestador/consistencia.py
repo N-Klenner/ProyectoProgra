@@ -22,6 +22,7 @@ from ideator.esquemas.artefactos import (
 )
 from ideator.esquemas.comunes import ORDEN_ETAPAS, Etapa
 from ideator.esquemas.proyecto import Proyecto
+from ideator.orquestador import coherencia
 
 
 @dataclass
@@ -201,17 +202,28 @@ def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Probl
     e = Etapa.API
     entidades = {ent.nombre for ent in d.entidades}
     requisitos = {r.id for r in p.requisitos_funcionales}
+    # T117: un endpoint cita IDs de Producto (RF, RN, CB o DEF). Antes la comprobación se apagaba si Producto
+    # no tenía requisitos, y un endpoint podía «cubrir» un texto libre como «Regla de 12h: Ocultar…».
+    referenciables = (
+        {x.upper() for x in requisitos}
+        | {r.id.upper() for r in p.reglas_negocio}
+        | {f"CB-{i + 1:02d}" for i in range(len(p.casos_borde))}
+        | {f"DEF-{i + 1:02d}" for i in range(len(p.definiciones))}
+    )
     for dup in _duplicados([ep.id for ep in a.endpoints]):
         problemas.append(Problema("error", e, f"El ID de endpoint '{dup}' está repetido."))
     for dup in _duplicados([f"{ep.metodo} {ep.ruta}" for ep in a.endpoints]):
         problemas.append(Problema("error", e, f"El endpoint '{dup}' está definido dos veces."))
     for ep in a.endpoints:
         for entidad in ep.entidades:
-            if entidades and entidad not in entidades:
+            if entidad not in entidades:
                 problemas.append(Problema("error", e, f"{ep.id} usa la entidad '{entidad}', que no existe en el modelo de datos."))
         for rf in ep.requisitos:
-            if requisitos and rf not in requisitos:
-                problemas.append(Problema("error", e, f"{ep.id} referencia el requisito '{rf}', que no existe."))
+            if rf.strip().upper() not in referenciables:
+                problemas.append(Problema(
+                    "error", e,
+                    f"{ep.id} referencia el requisito '{rf}', que no existe en Producto (usa IDs como RF-01, RN-01 o CB-01).",
+                ))
         codigos = {r.codigo for r in ep.respuestas}
         if ep.requiere_autenticacion and 401 not in codigos:
             problemas.append(Problema("error", e, f"{ep.id} requiere autenticación pero no documenta 401."))
@@ -269,25 +281,56 @@ def _arquitectura(ar: ArtefactoArquitectura) -> list[Problema]:
     return problemas
 
 
+def _hallazgos(etapa: Etapa, hallazgos: list[tuple[str, str]]) -> list[Problema]:
+    return [Problema(severidad, etapa, texto) for severidad, texto in hallazgos]
+
+
+def _alcance(proyecto: Proyecto) -> dict[str, list[tuple[str, str]]]:
+    """Lo técnico que contradice el alcance de Producto (T117), por etapa."""
+    return coherencia.problemas_alcance(
+        proyecto.artefacto(Etapa.PRODUCTO), proyecto.artefacto(Etapa.DATOS), proyecto.artefacto(Etapa.API),
+        proyecto.artefacto(Etapa.FRONTEND), proyecto.artefacto(Etapa.ARQUITECTURA),
+    )
+
+
 def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
     """Problemas de una etapa, comparada con las etapas anteriores."""
     if etapa == Etapa.PRODUCTO:
         return _producto(proyecto.artefacto(Etapa.PRODUCTO))
     if etapa == Etapa.DATOS:
-        return _datos(proyecto.artefacto(Etapa.DATOS))
+        return _datos(proyecto.artefacto(Etapa.DATOS)) + _hallazgos(etapa, _alcance(proyecto)["datos"])
     if etapa == Etapa.API:
         api, datos, producto = (proyecto.artefacto(e) for e in (Etapa.API, Etapa.DATOS, Etapa.PRODUCTO))
-        return _api(api, datos, producto) + _roles_api(api, datos, producto)
+        return (
+            _api(api, datos, producto)
+            + _roles_api(api, datos, producto)
+            + _hallazgos(etapa, coherencia.problemas_ejemplos(api))
+            + _hallazgos(etapa, _alcance(proyecto)["api"])
+        )
     if etapa == Etapa.FRONTEND:
         frontend = proyecto.artefacto(Etapa.FRONTEND)
-        return _frontend(frontend, proyecto.artefacto(Etapa.API)) + _roles_frontend(frontend, proyecto.artefacto(Etapa.PRODUCTO))
+        return (
+            _frontend(frontend, proyecto.artefacto(Etapa.API))
+            + _roles_frontend(frontend, proyecto.artefacto(Etapa.PRODUCTO))
+            + _hallazgos(etapa, _alcance(proyecto)["frontend"])
+        )
     if etapa == Etapa.PRUEBAS:
         # T94: origen verificado de cada prueba, IDs repetidos, datos de ejemplo y sobreajuste.
         from ideator.orquestador.origen import problemas_pruebas
 
         return [Problema(severidad, Etapa.PRUEBAS, texto) for severidad, texto in problemas_pruebas(proyecto)]
     if etapa == Etapa.ARQUITECTURA:
-        return _arquitectura(proyecto.artefacto(Etapa.ARQUITECTURA))
+        ar = proyecto.artefacto(Etapa.ARQUITECTURA)
+        casos = proyecto.artefacto(Etapa.PRUEBAS).casos
+        return (
+            _arquitectura(ar)
+            + _hallazgos(etapa, coherencia.problemas_servicios(ar))
+            + _hallazgos(etapa, coherencia.problemas_stack(ar))
+            + _hallazgos(etapa, coherencia.problemas_estructura(ar))
+            + _hallazgos(etapa, _alcance(proyecto)["arquitectura"])
+            + _hallazgos(etapa, coherencia.cruces_con_pruebas_y_api(ar, proyecto.artefacto(Etapa.API), casos))
+            + _hallazgos(etapa, coherencia.problemas_citas_de_pruebas(ar, casos))
+        )
     return []
 
 

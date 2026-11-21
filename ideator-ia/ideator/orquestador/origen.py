@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from ideator.esquemas.artefactos import ArtefactoPruebas, CasoPrueba
+from ideator.orquestador import coherencia
 from ideator.esquemas.comunes import EstadoPregunta, Etapa
 from ideator.esquemas.proyecto import Proyecto
 from ideator.orquestador.respaldo import esta_respaldado, normalizar
@@ -37,7 +38,8 @@ ORIGEN_USUARIO = "usuario"
 Nivel = Literal["usuario", "diseño"]
 
 # Respuestas que no escribió nadie: no certifican una prueba.
-_RESPUESTAS_AUTOMATICAS = ("Se cerró sola", "Sin respuesta al generar", "Retirada")
+RESPUESTAS_AUTOMATICAS = ("Se cerró sola", "Sin respuesta al generar", "Retirada")
+_RESPUESTAS_AUTOMATICAS = RESPUESTAS_AUTOMATICAS
 
 CLASES_DE_BORDE = {"borde", "error", "permiso"}
 
@@ -290,6 +292,13 @@ def problemas_pruebas(proyecto: Proyecto) -> list[tuple[str, str]]:
     for ident, veces in vistos.items():
         if veces > 1:
             problemas.append(("error", f"El ID de prueba '{ident}' está repetido."))
+
+    # T117: el cálculo del borde y la clase «permiso».
+    for caso in pruebas.casos:
+        problemas.extend(coherencia.problemas_calculo(caso))
+        problemas.extend(coherencia.problemas_clase(caso))
+    problemas.extend(coherencia.problemas_datos_prueba(proyecto.artefacto(Etapa.DATOS), pruebas.datos_prueba))
+    problemas.extend(coherencia.problemas_codigos_de_error(proyecto.artefacto(Etapa.API), pruebas.casos))
 
     # Sobreajuste: dos pruebas del mismo origen con los mismos datos prueban lo mismo dos veces.
     por_datos: dict[tuple[str, str], list[str]] = {}

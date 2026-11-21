@@ -44,7 +44,7 @@ from ideator.orquestador.aplicar import (
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
 from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
-from ideator.orquestador.respaldo import CAMPOS_INICIO, filtrar_cambios, textos_del_usuario
+from ideator.orquestador.respaldo import CAMPOS_INICIO, filtrar_cambios, sin_prefijo_de_respuesta, textos_del_usuario
 from ideator.prompts.constructor import construir_mensajes, construir_sistema
 from ideator.prompts.textos import INSTRUCCION_INICIAR, INSTRUCCION_PROPONER
 from ideator.proveedores.base import ProveedorLLM, esquema_para_llm
@@ -564,7 +564,8 @@ class Orquestador:
             de_esta_etapa = pregunta is not None and (etapa == Etapa.REVISION or pregunta.etapa == etapa)
             if pregunta and de_esta_etapa and pregunta.estado == EstadoPregunta.ABIERTA:
                 pregunta.estado = EstadoPregunta.RESPONDIDA
-                pregunta.respuesta = mensaje_usuario[:1000]
+                # T117: solo lo que escribió el usuario, sin el «Respuesta a P-001 («…»):» de otra pregunta.
+                pregunta.respuesta = sin_prefijo_de_respuesta(mensaje_usuario)[:1000]
                 resultado.preguntas_resueltas.append(pregunta)
 
         # La IA revisa la fila y retira lo que ya no aplica (T72). Solo preguntas abiertas de la etapa que
