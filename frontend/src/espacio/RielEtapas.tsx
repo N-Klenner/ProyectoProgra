@@ -19,6 +19,14 @@ export function esReabrible(resumen: ResumenIdeator, tipo: TipoEtapa): boolean {
   return resumen.etapas.slice(0, indice).every((e) => e.estado === "aprobada");
 }
 
+/** T111: solo se puede abrir la etapa actual y las que ya se trabajaron; las no iniciadas (bloqueadas), no. */
+export function esAccesible(resumen: ResumenIdeator, tipo: TipoEtapa): boolean {
+  const etapa = resumen.etapas.find((e) => e.tipo === tipo);
+  return Boolean(etapa) && (tipo === resumen.etapa_actual || etapa!.estado !== "bloqueada");
+}
+
+export const MOTIVO_NO_ACCESIBLE = "Disponible al completar la etapa anterior";
+
 export function RielEtapas({ resumen, seleccionada, alSeleccionar, puedeEditar, alReabrir }: Props) {
   const elegida = resumen.etapas.find((e) => e.tipo === seleccionada);
   const reabrible = elegida && esReabrible(resumen, elegida.tipo);
@@ -26,14 +34,18 @@ export function RielEtapas({ resumen, seleccionada, alSeleccionar, puedeEditar, 
   return (
     <nav className="riel" aria-label="Etapas del proceso">
       <ol>
-        {resumen.etapas.map((etapa) => (
+        {resumen.etapas.map((etapa) => {
+          const accesible = esAccesible(resumen, etapa.tipo);
+          return (
           <li key={etapa.tipo}>
             <button
               type="button"
               className={`etapa-riel etapa-${etapa.estado}${etapa.tipo === seleccionada ? " etapa-riel-seleccionada" : ""}`}
               aria-current={etapa.tipo === resumen.etapa_actual ? "step" : undefined}
               aria-pressed={etapa.tipo === seleccionada}
-              onClick={() => alSeleccionar(etapa.tipo)}
+              disabled={!accesible}
+              title={accesible ? undefined : MOTIVO_NO_ACCESIBLE}
+              onClick={() => accesible && alSeleccionar(etapa.tipo)}
             >
               <span className="etapa-riel-numero" aria-hidden="true">
                 {etapa.estado === "aprobada" ? "✓" : etapa.numero}
@@ -43,6 +55,7 @@ export function RielEtapas({ resumen, seleccionada, alSeleccionar, puedeEditar, 
                 <span className="etapa-riel-estado">
                   {etapa.tipo === resumen.etapa_actual && etapa.estado !== "aprobada" ? "Etapa actual" : NOMBRE_ESTADO[etapa.estado]}
                 </span>
+                {!accesible && <span className="oculto-visual">. {MOTIVO_NO_ACCESIBLE}</span>}
               </span>
               {etapa.bloqueantes_abiertas > 0 && (
                 <span className="marca-bloqueantes" title={`${etapa.bloqueantes_abiertas} preguntas bloqueantes abiertas`}>
@@ -58,7 +71,8 @@ export function RielEtapas({ resumen, seleccionada, alSeleccionar, puedeEditar, 
               )}
             </button>
           </li>
-        ))}
+          );
+        })}
       </ol>
 
       <div className="riel-pie">

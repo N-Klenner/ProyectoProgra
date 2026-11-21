@@ -14,7 +14,7 @@ import { IndicePreguntas } from "../espacio/IndicePreguntas";
 import { EditorArtefacto } from "../espacio/EditorArtefacto";
 import { ListaRequisitos } from "../espacio/ListaRequisitos";
 import { PanelRevision } from "../espacio/PanelRevision";
-import { RielEtapas, esReabrible } from "../espacio/RielEtapas";
+import { RielEtapas, esReabrible, esAccesible } from "../espacio/RielEtapas";
 import { codigoEnPantalla, preguntasDelChat } from "../espacio/fila";
 import { idTarjeta, sinPrefijoDeRespuesta } from "../espacio/TarjetaPregunta";
 import { VistaArtefacto } from "../espacio/VistaArtefacto";
@@ -48,7 +48,9 @@ export function EspacioProyecto() {
   const proyecto = useQuery({ queryKey: ["proyecto", id], queryFn: () => api.proyecto(id) });
   const resumen = useQuery({ queryKey: ["resumen", id], queryFn: () => api.resumen(id), refetchInterval: 4000 });
   const [seleccion, setSeleccion] = useState<TipoEtapa | null>(null);
-  const tipo: TipoEtapa | undefined = seleccion ?? resumen.data?.etapa_actual;
+  // T111: una etapa no iniciada no se abre (ni desde el riel ni desde otro enlace): se vuelve a la actual.
+  const tipo: TipoEtapa | undefined =
+    seleccion && (!resumen.data || esAccesible(resumen.data, seleccion)) ? seleccion : resumen.data?.etapa_actual;
 
   const etapa = useQuery({ queryKey: ["etapa", id, tipo], queryFn: () => api.etapa(id, tipo!), enabled: Boolean(tipo) });
   const catalogo = useQuery({ queryKey: ["catalogo"], queryFn: api.catalogo, staleTime: Infinity, enabled: tipo === "arquitectura" });

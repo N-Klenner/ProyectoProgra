@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Pregunta, ResumenIdeator } from "../api/tipos";
-import { RielEtapas } from "../espacio/RielEtapas";
+import { RielEtapas, esAccesible } from "../espacio/RielEtapas";
 import { TarjetaPregunta } from "../espacio/TarjetaPregunta";
 
 const pregunta: Pregunta = {
@@ -128,6 +128,22 @@ describe("RielEtapas", () => {
     expect(alReabrir).toHaveBeenCalledWith(expect.objectContaining({ tipo: "producto" }));
     rerender(<RielEtapas resumen={resumen} seleccionada="producto" alSeleccionar={vi.fn()} puedeEditar={false} alReabrir={alReabrir} />);
     expect(screen.queryByRole("button", { name: "Reabrir producto" })).not.toBeInTheDocument();
+  });
+
+  it("T111: las etapas no iniciadas están deshabilitadas y explican por qué", async () => {
+    const alSeleccionar = vi.fn();
+    render(<RielEtapas resumen={resumen} seleccionada="datos" alSeleccionar={alSeleccionar} puedeEditar alReabrir={vi.fn()} />);
+    const api = screen.getByRole("button", { name: /Backend y API/ });
+    expect(api).toBeDisabled();
+    expect(api).toHaveAttribute("title", "Disponible al completar la etapa anterior");
+    expect(api).toHaveAccessibleName(/Disponible al completar la etapa anterior/);
+    await userEvent.click(api);
+    expect(alSeleccionar).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Producto/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Modelo de datos/ })).toBeEnabled();
+    expect(esAccesible(resumen, "api")).toBe(false);
+    expect(esAccesible(resumen, "datos")).toBe(true);
+    expect(esAccesible(resumen, "producto")).toBe(true);
   });
 
   it("al hacer clic en una etapa la selecciona", async () => {

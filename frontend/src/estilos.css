@@ -857,6 +857,14 @@ code,
 .etapa-bloqueada {
   color: var(--grafito);
 }
+/* T111: las etapas no iniciadas no se pueden abrir. */
+.etapa-riel:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.etapa-riel:disabled:hover {
+  background: transparent;
+}
 .marca-bloqueantes {
   display: inline-grid;
   place-items: center;
@@ -943,7 +951,6 @@ code,
 .mensaje-asistente .mensaje-cuerpo {
   background: var(--superficie);
   border: 1px solid var(--linea);
-  border-left: 3px solid var(--ultramar);
 }
 .mensaje-asistente .mensaje-autor {
   color: var(--ultramar);
