@@ -106,35 +106,36 @@ def test_caso_de_nico_la_ia_pregunto_por_el_campo_pero_sigue_vacio(orquestador, 
     resultado = orquestador.turno("Ponle «Comparador».")
     [pregunta] = resultado.preguntas_nuevas
     assert pregunta.campo_afectado == "requisitos_funcionales"
-    assert cobertura.es_de_respaldo(pregunta)
+    assert cobertura.es_de_respaldo(pregunta, proyecto)
 
 
 def test_la_pregunta_del_programa_no_se_repite(orquestador, proyecto, falso):
     _producto(proyecto, PRODUCTO_SIN_REQUISITOS)
-    texto = next(p.texto for p in cobertura.PREGUNTAS_PRODUCTO if p.campo == "requisitos_funcionales")
-    hecha = proyecto.agregar_pregunta(etapa=Etapa.PRODUCTO, texto=texto, campo_afectado="requisitos_funcionales")
-    hecha.estado, hecha.respuesta = EstadoPregunta.RESPONDIDA, "No sé"
-    assert cobertura.siguiente_pregunta(proyecto) is None
+    falta = next(f for f in cobertura.faltas_producto(proyecto) if f.campo == "requisitos_funcionales")
+    hecha = cobertura.agregar_pregunta(proyecto, falta)
+    hecha.estado, hecha.respuesta = EstadoPregunta.RESPONDIDA, "Algo que no alcanzó"
+    assert cobertura.siguiente_falta(proyecto) is None
 
 
 def test_primero_los_campos_que_nadie_pregunto(proyecto):
     # Problema preguntado por la IA y sin registrar; usuarios nunca preguntado: va primero usuarios.
     hecha = proyecto.agregar_pregunta(etapa=Etapa.PRODUCTO, texto="¿Qué te molesta hoy?", campo_afectado="problema")
     hecha.estado, hecha.respuesta = EstadoPregunta.RESPONDIDA, "No sé"
-    assert cobertura.siguiente_pregunta(proyecto).campo == "usuarios"
+    assert cobertura.siguiente_falta(proyecto).campo == "usuarios"
 
 
 def test_cada_falta_posible_del_checklist_tiene_su_pregunta(proyecto):
     # Aunque la IA haya preguntado (y no registrado) TODOS los campos, cada falta recibe una pregunta.
-    for p in cobertura.PREGUNTAS_PRODUCTO:
-        q = proyecto.agregar_pregunta(etapa=Etapa.PRODUCTO, texto=f"Pregunta de la IA sobre {p.campo}", campo_afectado=p.campo)
+    campos = [c for c, _ in cobertura.CAMPOS_COBERTURA]
+    for campo in campos:
+        q = proyecto.agregar_pregunta(etapa=Etapa.PRODUCTO, texto=f"Pregunta de la IA sobre {campo}", campo_afectado=campo)
         q.estado, q.respuesta = EstadoPregunta.RESPONDIDA, "algo"
     preguntados = set()
-    while (siguiente := cobertura.siguiente_pregunta(proyecto)) is not None:
+    while (siguiente := cobertura.siguiente_falta(proyecto)) is not None:
         preguntados.add(siguiente.campo)
-        q = proyecto.agregar_pregunta(etapa=Etapa.PRODUCTO, texto=siguiente.texto, campo_afectado=siguiente.campo)
+        q = cobertura.agregar_pregunta(proyecto, siguiente)
         q.estado, q.respuesta = EstadoPregunta.RESPONDIDA, "algo"
-    assert preguntados == {p.campo for p in cobertura.PREGUNTAS_PRODUCTO}
+    assert preguntados == set(campos)
 
 
 # ---------------------------------------------------------------------------

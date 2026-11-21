@@ -92,4 +92,4 @@ def test_p004_no_llega_a_la_pantalla(ana, proyecto, ia):
     # T107: con Producto vacío, en pantalla queda la pregunta de cobertura del programa, nunca la contradicción.
     preguntas = ana.get(url(proyecto, "/preguntas")).json()
     assert not any(p["texto"].startswith("Contradicción") for p in preguntas)
-    assert [p["texto"] for p in preguntas] == ["¿Qué problema principal quieres resolver con este producto?"]
+    assert [p["campo_afectado"] for p in preguntas] == ["problema"]  # T129: la escribe la IA (o la de respaldo)

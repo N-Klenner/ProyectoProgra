@@ -59,3 +59,25 @@ def quitar_falsa_completitud(mensaje: str, faltas: list[str]) -> tuple[str, list
         return mensaje, []
     limpio = "".join(quedan).strip()
     return (limpio or MENSAJE_SI_NO_QUEDA_NADA), [o.strip() for o in quitadas]
+
+
+# T127: «Agregué preguntas sobre nombre del producto, alcance MVP y recorrido principal» cuando la IA no mandó
+# ninguna pregunta. El usuario veía otra pregunta (la del programa) y el mensaje no calzaba con la pantalla.
+_ANUNCIA_PREGUNTAS = re.compile(
+    r"\b(agregue|agrego|anadi|anado|sume|sumo|deje|dejo|hice|hago|prepare|preparo|formule|incluyo|inclui|"
+    r"te (hare|dejo|hago))\b[^.!?]{0,40}\bpreguntas?\b"
+)
+
+
+def quitar_preguntas_no_hechas(mensaje: str, preguntas_de_la_ia: int) -> tuple[str, list[str]]:
+    """Si la IA no mandó ninguna pregunta nueva, quita las oraciones que dicen que agregó preguntas.
+    Devuelve (mensaje corregido, oraciones quitadas). Con alguna pregunta de la IA no cambia nada."""
+    if preguntas_de_la_ia or not (mensaje or "").strip():
+        return mensaje, []
+    quedan, quitadas = [], []
+    for oracion in _ORACION.findall(mensaje):
+        (quitadas if _ANUNCIA_PREGUNTAS.search(_simple(oracion)) else quedan).append(oracion)
+    if not quitadas:
+        return mensaje, []
+    limpio = "".join(quedan).strip()
+    return (limpio or MENSAJE_SI_NO_QUEDA_NADA), [o.strip() for o in quitadas]

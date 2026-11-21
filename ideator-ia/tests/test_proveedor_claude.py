@@ -216,7 +216,8 @@ def test_turno_completo_con_claude_simulado_y_reintento(proyecto):
     assert proyecto.artefacto(Etapa.PRODUCTO).nombre_producto == "Comparador"
     assert resultado.reintentos == 1
     # Todas las solicitudes, incluido el reintento, cumplen las reglas y terminan en "user".
-    assert len(mensajes.llamadas) == 2
+    # T129: la tercera es la consulta corta de cobertura (la fila quedó vacía y faltan datos de Producto).
+    assert len(mensajes.llamadas) == 3 and "consulta_cobertura" in str(mensajes.llamadas[2]["tools"])
     assert all(reglas_api_vigente(p) is None for p in mensajes.llamadas)
     assert mensajes.llamadas[1]["messages"][-1]["role"] == "user"
     assert mensajes.llamadas[0]["tools"][0]["input_schema"] == esquema_para_llm(RespuestaTurno)

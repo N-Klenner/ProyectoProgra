@@ -33,7 +33,7 @@ from ideator.esquemas.comunes import (
     ahora,
 )
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
-from ideator.esquemas.respuestas import Cambio, RespuestaTurno, crear_modelo_propuesta
+from ideator.esquemas.respuestas import Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_propuesta
 from ideator.orquestador import agentes, cobertura, cola, completitud, contradicciones, entendimiento, origen
 from ideator.orquestador.aplicar import (
     aplicar_uno_por_uno,
@@ -45,8 +45,8 @@ from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
 from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
 from ideator.orquestador.respaldo import CAMPOS_INICIO, filtrar_cambios, sin_prefijo_de_respuesta, textos_del_usuario
-from ideator.prompts.constructor import construir_mensajes, construir_sistema
-from ideator.prompts.textos import INSTRUCCION_INICIAR, INSTRUCCION_PROPONER
+from ideator.prompts.constructor import construir_consulta_cobertura, construir_inicio, construir_mensajes, construir_sistema
+from ideator.prompts.textos import INSTRUCCION_PROPONER
 from ideator.proveedores.base import ProveedorLLM, esquema_para_llm
 
 ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.PRUEBAS, Etapa.ARQUITECTURA}
@@ -59,6 +59,15 @@ MAX_BLOQUEANTES_POR_TURNO = 1
 # Preguntas que prepara el primer turno automático: varias cortas en vez de una que mezcla todo (T69).
 # Desde T72 se muestran de a una: es la fila completa (cola.MAX_FILA).
 MAX_PREGUNTAS_INICIO = cola.MAX_FILA
+# T125: tope de salida del primer turno. Lo normal son 350 a 450 tokens (un saludo, hasta cuatro campos con su cita
+# y tres preguntas); el tope solo corta una respuesta desbocada (por ejemplo, si el modelo razona en voz alta), que
+# a 4,6 tokens por segundo tardaría más de diez minutos con el tope general de 3000.
+MAX_TOKENS_INICIO = 1200
+# T129: la consulta corta de cobertura de Producto (ver Orquestador._cobertura). Como máximo dos por turno (la
+# segunda solo si la IA dijo que la primera falta ya estaba respondida) y una salida corta: una pregunta con su
+# orientación. Sin reintentos: si falla, sale la pregunta de respaldo.
+MAX_CONSULTAS_COBERTURA = 2
+MAX_TOKENS_COBERTURA = 400
 
 
 # Respuesta que queda en una pregunta de la auditoría que se cerró sola porque el dato se completó (T57).
@@ -178,6 +187,9 @@ class Orquestador:
         # llamada a la IA (para el registro de la API y el tiempo esperado) y un aviso al empezar cada intento.
         self.max_tokens_turno = max_tokens_turno
         self.llamadas: list[dict] = []
+        # T129: preguntas de Producto que la IA dejó sin orientación en este turno (las completa la consulta de
+        # cobertura, si se hace).
+        self._sin_orientacion: list[Pregunta] = []
         self.al_intentar: Callable[[int, int, str], None] | None = None
 
     @property
@@ -380,6 +392,7 @@ class Orquestador:
         no se registra nada más (ver orquestador/entendimiento.py)."""
         etapa = self.etapa
         self._verificar_editable(etapa)
+        self._sin_orientacion = []
         agente = agentes.agente_de_turno(etapa)
         propio = mensaje_usuario if texto_propio is None else texto_propio
         if entendimiento.parece_garabato(propio):
@@ -407,12 +420,101 @@ class Orquestador:
             self._completar_fila(etapa, resultado)
         return resultado
 
-    def _completar_fila(self, etapa: Etapa, resultado: ResultadoTurno) -> None:
-        """T107: si la fila de Producto quedó vacía y al checklist le falta algo, el programa agrega la
-        pregunta de respaldo de la primera falta (sin otra llamada a la IA; ver orquestador/cobertura.py)."""
-        nueva = cobertura.completar_fila(self.proyecto, etapa)
-        if nueva is not None:
-            resultado.preguntas_nuevas.append(nueva)
+    def _completar_fila(self, etapa: Etapa, resultado: ResultadoTurno, recien: str | None = None) -> None:
+        """T107/T129: si la fila de Producto quedó vacía y al checklist le falta algo, se agrega una pregunta para
+        la primera falta. La escribe la IA en una consulta corta (`_cobertura`); si falla, la de respaldo.
+        `recien`: la pregunta que el usuario acaba de responder, que no se vuelve a preguntar (T127)."""
+        if etapa != Etapa.PRODUCTO:
+            return
+        p = self.proyecto
+        sin_orientacion = [q for q in self._sin_orientacion if q.estado == EstadoPregunta.ABIERTA and not q.sugerencia]
+        self._sin_orientacion = []
+        falta = None if cola.fila(p, etapa) else cobertura.siguiente_falta(p, recien)
+        consultas = 0
+        while falta is not None or sin_orientacion:
+            respuesta = None
+            if consultas < MAX_CONSULTAS_COBERTURA:
+                consultas += 1
+                respuesta = self._cobertura(falta, sin_orientacion)
+            if respuesta is not None and sin_orientacion:
+                self._aplicar_orientaciones(sin_orientacion, respuesta.orientaciones)
+            sin_orientacion = []
+            if falta is None:
+                return
+            previa = self._ya_respondida(respuesta.ya_respondida_en if respuesta else None, recien)
+            if previa is not None:
+                guardado = cobertura.marcar_ya_respondida(p, falta, previa)
+                if guardado and guardado not in resultado.campos_cambiados:
+                    resultado.campos_cambiados.append(guardado)
+                if guardado:
+                    resultado.campos_descartados = [
+                        d for d in resultado.campos_descartados
+                        if guardado not in {d.split(":", 1)[0].rstrip("+").strip(), cobertura.campo_de_producto(d.split(":", 1)[0])}
+                    ]
+                falta = cobertura.siguiente_falta(p, recien)
+                continue
+            resultado.preguntas_nuevas.append(self._pregunta_de_cobertura(falta, respuesta))
+            return
+
+    def _cobertura(self, falta, sin_orientacion: list[Pregunta]) -> RespuestaCobertura | None:
+        """T129: consulta corta a la IA (Entrevistador) para formular la pregunta de una falta y las orientaciones
+        que faltan. Un solo intento, con tope de salida: si falla o no se puede leer, None (y se usa el respaldo)."""
+        sistema, mensajes = construir_consulta_cobertura(self.proyecto, falta, sin_orientacion)
+        proveedor = self.proveedor_de(Agente.ENTREVISTADOR)
+        try:
+            texto = self._generar(
+                proveedor, sistema, mensajes, esquema_para_llm(RespuestaCobertura), "consulta_cobertura",
+                MAX_TOKENS_COBERTURA,
+            )
+        except Exception as error:  # noqa: BLE001 — la consulta es una ayuda: si falla, sigue el respaldo
+            self.proyecto.registrar("consulta_cobertura_fallida", str(error)[:200], Etapa.PRODUCTO)
+            return None
+        self.llamadas[-1].update(agente=Agente.ENTREVISTADOR.value, esquema="consulta_cobertura", intento=1)
+        try:
+            return RespuestaCobertura.model_validate(extraer_json(texto))
+        except (ValidationError, ValueError) as error:
+            self.llamadas[-1]["errores"] = [str(error)[:200]]
+            self.proyecto.registrar("consulta_cobertura_fallida", f"respuesta ilegible: {str(error)[:150]}", Etapa.PRODUCTO)
+            return None
+
+    def _ya_respondida(self, id_pregunta: str | None, recien: str | None) -> Pregunta | None:
+        """La pregunta respondida que, según la IA, ya contesta la falta (solo una de las que se le mostraron)."""
+        if not id_pregunta:
+            return None
+        ids = {q.id.upper(): q for q in cobertura.preguntas_respondidas(self.proyecto)}
+        return ids.get(id_pregunta.strip().upper())
+
+    def _pregunta_de_cobertura(self, falta, respuesta: RespuestaCobertura | None) -> Pregunta:
+        """La pregunta que formuló la IA para la falta, limpia con las mismas reglas que las del turno; si no vino,
+        o repite una pregunta de la etapa, la de respaldo."""
+        p = self.proyecto
+        formulada = respuesta.pregunta if respuesta else None
+        texto = acotar_pregunta(formulada.texto) if formulada and formulada.texto.strip() else ""
+        if texto and _normalizar(texto) in {_normalizar(q.texto) for q in p.preguntas if q.etapa == Etapa.PRODUCTO}:
+            p.registrar("pregunta_repetida", f"la consulta de cobertura repitió: {texto[:200]}", Etapa.PRODUCTO)
+            texto = ""
+        if not texto:
+            nueva = cobertura.agregar_pregunta(p, falta)
+            p.registrar("pregunta_de_respaldo", f"{nueva.id}: la IA no formuló la pregunta de {falta.campo}", Etapa.PRODUCTO)
+            return nueva
+        sugerencia, marcas = limpiar_orientacion((formulada.sugerencia or "").strip() or None, textos_del_usuario(p, None))
+        nueva = cobertura.agregar_pregunta(p, falta, texto, formulada.opciones, formulada.motivo, sugerencia)
+        if marcas:
+            p.registrar("orientacion_descartada", f"{nueva.id}: nombraba {', '.join(marcas)}, que el usuario no mencionó", Etapa.PRODUCTO)
+        return nueva
+
+    def _aplicar_orientaciones(self, preguntas: list[Pregunta], orientaciones) -> None:
+        """T129: la orientación que la IA escribió en la consulta de cobertura para las preguntas que dejó sin ella."""
+        por_id = {o.id.strip().upper(): o.orientacion for o in orientaciones}
+        textos = textos_del_usuario(self.proyecto, None)
+        for pregunta in preguntas:
+            orientacion = " ".join((por_id.get(pregunta.id.upper()) or "").split())
+            if not orientacion:
+                continue
+            limpia, _ = limpiar_orientacion(orientacion, textos)
+            if limpia:
+                pregunta.sugerencia = limpia
+                self.proyecto.registrar("orientacion_de_cobertura", f"{pregunta.id}: la IA la escribió en la consulta de cobertura", Etapa.PRODUCTO)
 
     def _no_entendido(self, etapa: Etapa, mensaje_usuario: str, agente: Agente, reintentos: int, quien: str) -> ResultadoTurno:
         """T105: el mensaje no se entendió. Queda en la conversación con la respuesta «Lo siento, no entendí…»
@@ -435,8 +537,9 @@ class Orquestador:
         if not necesita_inicio(self.proyecto):
             raise ErrorIdeator("La conversación de este proyecto ya comenzó.", "YA_INICIADO")
         etapa = Etapa.PRODUCTO
-        sistema = construir_sistema(etapa, Agente.ENTREVISTADOR)
-        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_INICIAR, self.historial_turnos, Agente.ENTREVISTADOR)
+        self._sin_orientacion = []
+        # T125: prompt propio y corto (ver construir_inicio y SISTEMA_INICIO): ~1500 tokens en vez de ~4100.
+        sistema, mensajes = construir_inicio(self.proyecto, CAMPOS_INICIO, cola.cupo(self.proyecto, etapa))
 
         def validar(respuesta: RespuestaTurno):
             # En el primer turno solo cuenta la idea inicial (la instrucción no la escribió el usuario) y
@@ -450,7 +553,8 @@ class Orquestador:
             return errores, plan
 
         respuesta, plan, reintentos = self._llamar(
-            RespuestaTurno, sistema, mensajes, "respuesta_turno", validar, Agente.ENTREVISTADOR, limite=self.max_tokens_turno,
+            RespuestaTurno, sistema, mensajes, "respuesta_turno", validar, Agente.ENTREVISTADOR,
+            limite=min(self.max_tokens_turno or MAX_TOKENS_INICIO, MAX_TOKENS_INICIO),
         )
         # Pocas preguntas cortas para empezar (T69); en el primer turno no hay nada que resolver ni contradecir.
         respuesta = respuesta.model_copy(
@@ -529,7 +633,20 @@ class Orquestador:
         # texto de la pregunta, queda en la conversación para la IA (T63). Esto también reemplaza el
         # texto de cierre automático (T57) o el mensaje completo que guarda _registrar.
         pregunta.respuesta = texto[:1000]
-        self._completar_fila(self.etapa, resultado)  # la etapa en la que se conversa
+        # T127: si la IA dijo haberlo registrado pero el campo de la pregunta sigue vacío (cita descartada,
+        # otro campo o sin cambio), se guarda la respuesta del usuario tal cual. Así no se vuelve a preguntar.
+        if self.etapa == Etapa.PRODUCTO:
+            guardado = cobertura.registrar_respuesta(self.proyecto, pregunta, texto)
+            if guardado and guardado not in resultado.campos_cambiados:
+                resultado.campos_cambiados.append(guardado)
+            if guardado:
+                # El chat ya no dice «no se registró» de un campo que sí quedó guardado (con la respuesta).
+                # T129: también si la IA lo escribió con otro nombre («nombre» → nombre_producto).
+                resultado.campos_descartados = [
+                    d for d in resultado.campos_descartados
+                    if guardado not in {d.split(":", 1)[0].rstrip("+").strip(), cobertura.campo_de_producto(d.split(":", 1)[0])}
+                ]
+        self._completar_fila(self.etapa, resultado, recien=pregunta.id)  # la etapa en la que se conversa
         return resultado
 
     def _registrar(
@@ -641,6 +758,10 @@ class Orquestador:
                 motivo=nueva.motivo,
                 sugerencia=sugerencia,
             )
+            if etapa == Etapa.PRODUCTO and not sugerencia:
+                # T129 (antes T126, con un texto fijo por campo): la orientación la escribe la IA en la consulta
+                # de cobertura de este mismo turno.
+                self._sin_orientacion.append(pregunta)
             if marcas:
                 accion = "orientacion_recortada" if sugerencia else "orientacion_descartada"
                 p.registrar(accion, f"{pregunta.id}: nombraba {', '.join(marcas)}, que el usuario no mencionó", etapa)
@@ -687,6 +808,15 @@ class Orquestador:
         texto_ia, quitadas = completitud.quitar_falsa_completitud(respuesta.mensaje, self._faltas(etapa))
         if quitadas:
             p.registrar("afirmacion_quitada", f"la etapa no está completa: {' '.join(quitadas)[:200]}", etapa)
+            resultado.mensaje = texto_ia
+        # T127: tampoco anuncia preguntas que no mandó.
+        # T129: cuentan las que quedaron, no las que mandó: una contradicción descartada o una pregunta repetida
+        # no llega al usuario.
+        texto_ia, quitadas = completitud.quitar_preguntas_no_hechas(
+            texto_ia, len(resultado.preguntas_nuevas) + len(resultado.contradicciones)
+        )
+        if quitadas:
+            p.registrar("afirmacion_quitada", f"la IA no mandó preguntas: {' '.join(quitadas)[:200]}", etapa)
             resultado.mensaje = texto_ia
 
         p.mensajes.append(Mensaje(rol="usuario", etapa=etapa, contenido=mensaje_usuario))

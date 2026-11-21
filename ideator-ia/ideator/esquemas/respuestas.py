@@ -34,8 +34,8 @@ class PreguntaNueva(Base):
         default=None,
         description=(
             "Orientación en una frase: qué se hace habitualmente en proyectos parecidos y por qué, como punto de "
-            "partida. Vacía solo si la respuesta es algo que únicamente el usuario sabe (su problema, sus "
-            "usuarios, su negocio, el nombre)."
+            "partida. Si la respuesta es algo que únicamente el usuario sabe (su problema, sus usuarios, su "
+            "negocio, el nombre), cómo se suele responder, sin responder por él."
         ),
     )
 
@@ -122,6 +122,23 @@ class RespuestaTurno(Base):
     )
     supuestos_nuevos: list[str] = Field(default_factory=list)
     contradicciones: list[ContradiccionDetectada] = Field(default_factory=list)
+
+
+class OrientacionDePregunta(Base):
+    id: str = Field(description="ID de la pregunta (de \"sin_orientacion\").")
+    orientacion: str = Field(description="Una frase: qué se hace habitualmente, sin responder por el usuario.")
+
+
+class RespuestaCobertura(Base):
+    """T129: la consulta corta de cobertura de Producto (ver Orquestador._cobertura)."""
+
+    pregunta: PreguntaNueva | None = Field(
+        default=None, description="La pregunta para \"falta\", con tus palabras. null si ya está respondida."
+    )
+    ya_respondida_en: str | None = Field(
+        default=None, description="ID de una de las \"preguntas_respondidas\" cuya respuesta ya contesta \"falta\"."
+    )
+    orientaciones: list[OrientacionDePregunta] = Field(default_factory=list)
 
 
 class VacioDetectado(Base):

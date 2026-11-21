@@ -5,6 +5,9 @@ respuesta y si hubo que reintentar. Un texto fijo («puede tardar un par de minu
 mentía. Aquí se guarda, en memoria del proceso de la API:
 
 - el pedido en curso de cada proyecto: qué tipo de pedido es y en qué intento va (1 de 3, 2 de 3…);
+- T124: qué se pidió (acción) y el mensaje que mandó el usuario, en la etapa en que va a quedar. Así la
+  interfaz lo vuelve a mostrar («Tú, enviando…») si se cambia de pestaña, se recarga la página o lo mira
+  otro integrante: antes solo lo tenía la pestaña que envió el pedido y se perdía al salir de ella;
 - cuánto tardaron los últimos pedidos que terminaron bien, por tipo y etapa, medidos en este mismo equipo.
 
 El tiempo esperado es la mediana de los últimos `MUESTRAS` pedidos iguales (misma etapa y tipo; si no hay,
@@ -37,9 +40,20 @@ def tipo_de(esquema: str | None) -> str | None:
     return {"respuesta_turno": "conversacion", "respuesta_preparacion": "auditoria"}.get(esquema, esquema)
 
 
-def empezar(proyecto_id: uuid.UUID, etapa: str) -> None:
+def empezar(proyecto_id: uuid.UUID, etapa: str, accion: str | None = None, mensaje: str | None = None) -> None:
     with _candado:
-        _en_curso[proyecto_id] = {"etapa": etapa, "tipo": None, "intento": None, "intentos": None, "inicio": time.monotonic()}
+        _en_curso[proyecto_id] = {
+            "etapa": etapa, "tipo": None, "intento": None, "intentos": None, "inicio": time.monotonic(),
+            "accion": accion, "mensaje": mensaje,
+        }
+
+
+def anotar(proyecto_id: uuid.UUID, mensaje: str) -> None:
+    """T124: el mensaje del usuario cuando se arma dentro del pedido (responder o modificar una respuesta)."""
+    with _candado:
+        pedido = _en_curso.get(proyecto_id)
+        if pedido is not None:
+            pedido["mensaje"] = mensaje
 
 
 def intento(proyecto_id: uuid.UUID, numero: int, total: int, esquema: str) -> None:
@@ -75,13 +89,18 @@ def estimado(tipo: str | None, etapa: str | None) -> tuple[int | None, int]:
 
 
 def estado(proyecto_id: uuid.UUID) -> dict:
-    """Lo que la interfaz muestra del pedido en curso: intento y tiempo esperado. {} si no hay pedido con IA."""
+    """Lo que la interfaz muestra del pedido en curso: qué se pidió, el mensaje enviado, el intento y el
+    tiempo esperado. {} si no hay pedido en curso; sin intento ni tiempo si todavía no llamó a la IA."""
     with _candado:
         pedido = dict(_en_curso.get(proyecto_id) or {})
-    if not pedido.get("tipo"):
+    if not pedido:
         return {}
+    pedido_de = {"etapa": pedido["etapa"], "accion": pedido.get("accion"), "mensaje": pedido.get("mensaje")}  # T124
+    if not pedido.get("tipo"):
+        return pedido_de
     segundos, muestras = estimado(pedido["tipo"], pedido["etapa"])
     return {
+        **pedido_de,
         "tipo": pedido["tipo"],
         "intento": pedido["intento"],
         "intentos": pedido["intentos"],

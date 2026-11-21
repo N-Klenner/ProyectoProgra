@@ -71,7 +71,7 @@ def test_p004_consistente_no_se_le_pregunta_al_usuario(orquestador, proyecto, fa
     resultado = _turno(falso, orquestador, P004_CONSISTENTE)
     assert resultado.contradicciones == []
     assert [q for q in proyecto.preguntas if q.origen == "contradiccion"] == []
-    assert not [q for q in proyecto.preguntas_abiertas(solo_bloqueantes=True) if not es_de_respaldo(q)]
+    assert not [q for q in proyecto.preguntas_abiertas(solo_bloqueantes=True) if not es_de_respaldo(q, proyecto)]
     [descarte] = [e.detalle for e in proyecto.auditoria if e.accion == "contradiccion_descartada"]
     assert descarte.startswith("la misma IA dice que no es una contradicción")
 

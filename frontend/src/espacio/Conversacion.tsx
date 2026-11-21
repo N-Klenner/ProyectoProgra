@@ -18,6 +18,8 @@ interface Props {
   /** Qué hacer ahora cuando ThinkIT terminó y no dejó ninguna pregunta en pantalla (T88). */
   siguientePaso?: string | null;
   textoPendiente: string | null; // lo que el usuario acaba de enviar, mientras llega la respuesta
+  /** T124: quién lo envió, si no fue esta pestaña («Ana, enviando…»). Por defecto, «Tú». */
+  autorPendiente?: string;
   ultimoTurno: Turno | null;
   /** Si devuelve (o resuelve) false, el envío falló y el texto vuelve al cuadro para no perderlo (T61). */
   alEnviar: (contenido: string) => void | boolean | Promise<boolean>;
@@ -142,8 +144,14 @@ function NotaTurno({ turno }: { turno: Turno }) {
   // T97: las pruebas sin origen verificable llegan como «casos.PR-03: motivo» (o «pruebas.casos.…» en la Revisión).
   const todos = turno.campos_descartados ?? [];
   const esPrueba = (d: string) => /^(pruebas\.)?casos\./.test(d);
-  const descartados = todos.filter((d) => !esPrueba(d)).map((d) => d.split(":")[0].trim());
-  if (descartados.length) partes.push(`No registró, porque nadie lo dijo: ${descartados.join(", ")}`);
+  // T127: «porque nadie lo dijo» solo cuando faltó la cita del usuario. Si la IA usó un campo que no existe
+  // o un valor con otra forma, el usuario sí lo dijo: decir «nadie lo dijo» contradecía su respuesta.
+  const sinCita = (d: string) => /sin respaldo|cita algo que el usuario no escribi|la idea inicial no alcanza/.test(d);
+  const campo = (d: string) => d.split(":")[0].trim();
+  const noDichos = todos.filter((d) => !esPrueba(d) && sinCita(d)).map(campo);
+  const fallidos = todos.filter((d) => !esPrueba(d) && !sinCita(d)).map(campo);
+  if (noDichos.length) partes.push(`No registró, porque nadie lo dijo: ${noDichos.join(", ")}`);
+  if (fallidos.length) partes.push(`No pudo registrar (lo retomará): ${fallidos.join(", ")}`);
   const pruebas = todos.filter(esPrueba).map((d) => d.replace(/^(pruebas\.)?casos\./, ""));
   if (pruebas.length) partes.push(`No guardó estas pruebas, porque su origen no se pudo verificar: ${pruebas.join("; ")}`);
   // Las preguntas nuevas y las contradicciones ya aparecen como tarjetas en el chat (T70).
@@ -171,6 +179,7 @@ export function Conversacion({
   actividad = null,
   siguientePaso = null,
   textoPendiente,
+  autorPendiente = "Tú",
   ultimoTurno,
   alEnviar,
   errorInicio = null,
@@ -225,7 +234,7 @@ export function Conversacion({
     <>
       <div className="mensajes" aria-live="polite" aria-busy={Boolean(trabajando)}>
         {cargando && <p className="secundario pequeno">Cargando conversación…</p>}
-        {!cargando && mensajes.length === 0 && !trabajando && !errorInicio && <p className="secundario">{INVITACION[etapa.tipo]}</p>}
+        {!cargando && mensajes.length === 0 && !trabajando && !textoPendiente && !errorInicio && <p className="secundario">{INVITACION[etapa.tipo]}</p>}
         {errorInicio && !trabajando && (
           <div className="aviso aviso-error" role="alert" style={{ display: "grid", gap: "0.5rem" }}>
             <span>ThinkIT no pudo leer tu idea para hacer la primera pregunta: {errorInicio}</span>
@@ -288,7 +297,7 @@ export function Conversacion({
         })}
         {textoPendiente && (
           <div className="mensaje mensaje-usuario">
-            <span className="mensaje-autor">Tú, enviando…</span>
+            <span className="mensaje-autor">{autorPendiente}, enviando…</span>
             <CuerpoUsuario contenido={textoPendiente} />
           </div>
         )}

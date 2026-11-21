@@ -37,7 +37,7 @@ def test_la_ia_recibe_las_cerradas_y_no_puede_repetirlas(orquestador, proyecto, 
     _cerrar(proyecto.agregar_pregunta(etapa=Etapa.PRODUCTO, texto="¿Quiénes la usan?"), "Vecinos")
     falso.agregar({"mensaje": "ok", "preguntas_nuevas": [{"texto": "¿Quiénes la usan?", "bloqueante": False}]})
     resultado = orquestador.turno("hola")
-    assert [q for q in resultado.preguntas_nuevas if not es_de_respaldo(q)] == []
+    assert [q for q in resultado.preguntas_nuevas if not es_de_respaldo(q, proyecto)] == []
     enviado = falso.llamadas[0]["mensajes"][-1]["content"]
     contexto = json.loads(enviado.split("CONTEXTO DEL PROYECTO (JSON):\n")[1].split("\n\nMENSAJE DEL USUARIO")[0])
     assert contexto["preguntas_cerradas"][0]["respuesta"] == "Vecinos"

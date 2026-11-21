@@ -26,7 +26,8 @@ def test_mientras_la_ia_trabaja_se_sabe_el_intento(app, ana, proyecto, ia):
     original = ia.generar_json
 
     def espia(*args, **kwargs):
-        vistos.append(progreso.estado(pid))
+        if args[3] != "consulta_cobertura":  # T129: la consulta corta de cobertura no es un intento del turno
+            vistos.append(progreso.estado(pid))
         return original(*args, **kwargs)
 
     ia.generar_json = espia
@@ -91,4 +92,6 @@ def test_cada_pedido_deja_una_linea_con_lo_medido(app, ana, proyecto, ia):
         registro.setLevel(nivel)
         registro.disabled = apagado
     lineas = [m for m in registros if m.startswith("IA terminó")]
-    assert lineas and "1 llamada(s)" in lineas[0] and "respuesta_turno intento 1" in lineas[0]
+    assert lineas and "respuesta_turno intento 1" in lineas[0]
+    # T129: la fila quedó vacía con Producto sin datos: también se mide la consulta corta de cobertura.
+    assert "2 llamada(s)" in lineas[0] and "consulta_cobertura intento 1" in lineas[0]

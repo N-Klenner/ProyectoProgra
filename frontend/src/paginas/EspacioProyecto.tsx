@@ -22,6 +22,23 @@ import { estadoAprobacion } from "../espacio/aprobacion";
 import { NOMBRE_ESTADO, NOMBRE_ROL } from "../lib/textos";
 
 const CON_PROPUESTA: TipoEtapa[] = ["datos", "api", "frontend", "pruebas", "arquitectura"];
+
+/** Lo que dice el indicador según el pedido (T88). T124: la clave es la acción que devuelve la API en
+ *  `resumen.ocupado.accion`, para que diga lo mismo al volver de otra página o al recargar. */
+const TEXTO_ACCION: Record<string, string> = {
+  iniciar: "ThinkIT está leyendo tu idea y preparando la primera pregunta",
+  mensaje: "ThinkIT está leyendo tu mensaje y pensando la respuesta",
+  proponer: "ThinkIT está preparando una propuesta completa",
+  propuesta_automatica: "ThinkIT está preparando la propuesta de esta etapa a partir de lo que ya decidiste",
+  responder: "ThinkIT está registrando tu respuesta y pensando la siguiente pregunta",
+  modificar: "ThinkIT está registrando el cambio de respuesta",
+  auditoria: "ThinkIT está ejecutando la auditoría final del proyecto completo",
+  auditoria_automatica: "ThinkIT está auditando el proyecto completo antes de generar los documentos",
+  generar: "ThinkIT está generando los documentos",
+};
+
+/** Mensaje enviado que todavía no está en la conversación guardada (T124). */
+type Pendiente = { mensaje: string; etapa: TipoEtapa | null; autor: string };
 type Pestana = "preguntas" | "artefacto" | "aprobar" | "revision";
 
 /** Lo que eligió el usuario en el cuadro de mensajes: responder una pregunta (código) o escribir un
@@ -71,12 +88,13 @@ export function EspacioProyecto() {
     setUltimoTurno(null);
   }, [tipo]);
 
-  const refrescar = () => {
-    cliente.invalidateQueries({ queryKey: ["etapa", id] });
-    cliente.invalidateQueries({ queryKey: ["mensajes", id] });
-    cliente.invalidateQueries({ queryKey: ["preguntas", id] });
-    cliente.invalidateQueries({ queryKey: ["resumen", id] });
-  };
+  const refrescar = () =>
+    Promise.all([
+      cliente.invalidateQueries({ queryKey: ["etapa", id] }),
+      cliente.invalidateQueries({ queryKey: ["mensajes", id] }),
+      cliente.invalidateQueries({ queryKey: ["preguntas", id] }),
+      cliente.invalidateQueries({ queryKey: ["resumen", id] }),
+    ]);
 
   // Si otro integrante cambia algo, el resumen (que se consulta cada 4 s) cambia de firma y se recarga lo demás.
   const firma = useMemo(
@@ -160,8 +178,11 @@ export function EspacioProyecto() {
       else setErrorInicio(error instanceof Error ? error.message : "No se pudo iniciar la conversación.");
     },
   });
+  // T124: solo con un resumen pedido en esta visita. Al volver de «Miembros», el que queda en memoria es
+  // de antes de empezar el pedido (sin `ocupado`) y hacía que se pidiera otra vez (409 PROYECTO_OCUPADO).
+  const resumenFresco = resumen.isFetchedAfterMount;
   const debeIniciar =
-    Boolean(resumen.data?.necesita_inicio) && !resumen.data?.ocupado && Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
+    resumenFresco && Boolean(resumen.data?.necesita_inicio) && !resumen.data?.ocupado && Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
   useEffect(() => {
     if (!debeIniciar || iniciados.current.has(id)) return;
     iniciados.current.add(id);
@@ -192,7 +213,7 @@ export function EspacioProyecto() {
   });
   const etapaActual = resumen.data?.etapa_actual;
   const debeProponer =
-    Boolean(resumen.data?.necesita_propuesta) && !resumen.data?.ocupado && Boolean(etapaActual) && tipo === etapaActual &&
+    resumenFresco && Boolean(resumen.data?.necesita_propuesta) && !resumen.data?.ocupado && Boolean(etapaActual) && tipo === etapaActual &&
     Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
   useEffect(() => {
     const clave = `${id}:${etapaActual}`;
@@ -299,7 +320,7 @@ export function EspacioProyecto() {
     },
   });
   const debeAuditar =
-    Boolean(resumen.data?.necesita_auditoria) && !resumen.data?.ocupado && tipo === "revision" &&
+    resumenFresco && Boolean(resumen.data?.necesita_auditoria) && !resumen.data?.ocupado && tipo === "revision" &&
     Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
   useEffect(() => {
     if (!debeAuditar || auditorias.current.has(id)) return;
@@ -318,15 +339,15 @@ export function EspacioProyecto() {
   // Lo que ThinkIT está haciendo por un pedido de esta pestaña. T88: se suma generar los documentos y el
   // texto se muestra en el indicador «ThinkIT está pensando…» junto con el tiempo transcurrido.
   const pedidos = [
-    [iniciar, "ThinkIT está leyendo tu idea y preparando la primera pregunta"],
-    [enviar, "ThinkIT está leyendo tu mensaje y pensando la respuesta"],
-    [proponer, "ThinkIT está preparando una propuesta completa"],
-    [proponerSola, "ThinkIT está preparando la propuesta de esta etapa a partir de lo que ya decidiste"],
-    [responder, "ThinkIT está registrando tu respuesta y pensando la siguiente pregunta"],
-    [modificar, "ThinkIT está registrando el cambio de respuesta"],
-    [preparar, "ThinkIT está ejecutando la auditoría final del proyecto completo"],
-    [prepararSola, "ThinkIT está auditando el proyecto completo antes de generar los documentos"],
-    [generar, "ThinkIT está generando los documentos"],
+    [iniciar, TEXTO_ACCION.iniciar],
+    [enviar, TEXTO_ACCION.mensaje],
+    [proponer, TEXTO_ACCION.proponer],
+    [proponerSola, TEXTO_ACCION.propuesta_automatica],
+    [responder, TEXTO_ACCION.responder],
+    [modificar, TEXTO_ACCION.modificar],
+    [preparar, TEXTO_ACCION.auditoria],
+    [prepararSola, TEXTO_ACCION.auditoria_automatica],
+    [generar, TEXTO_ACCION.generar],
   ] as const;
   const enCurso = pedidos.find(([m]) => m.isPending);
   const trabajando = enCurso ? enCurso[1] : null;
@@ -345,20 +366,36 @@ export function EspacioProyecto() {
     ? { texto: enCurso[1], desde: enCurso[0].submittedAt || Date.now(), ...medicion }
     : ocupado
       ? {
-          texto: ocupadoPorMi ? "ThinkIT sigue trabajando en tu último pedido" : `ThinkIT está trabajando en un pedido de ${ocupado.por}`,
+          // T124: si el pedido es propio, se dice cuál es (como antes de salir de la página).
+          texto: ocupadoPorMi
+            ? (ocupado.accion && TEXTO_ACCION[ocupado.accion]) || "ThinkIT sigue trabajando en tu último pedido"
+            : `ThinkIT está trabajando en un pedido de ${ocupado.por}`,
           desde: inicioDesdeApi(ocupado.desde),
           ...medicion,
         }
       : null;
+  // T124: el mensaje enviado se ve mientras la IA trabaja aunque esta pestaña no haya hecho el pedido (se
+  // fue a «Miembros» y volvió, recargó la página, o lo envió otro integrante): la API lo devuelve en
+  // `ocupado.mensaje`. Al terminar se mantiene hasta que llega la conversación guardada, sin parpadeo.
+  const pendienteApi: Pendiente | null = ocupado?.mensaje
+    ? { mensaje: ocupado.mensaje, etapa: ocupado.etapa ?? null, autor: ocupadoPorMi ? "Tú" : ocupado.por }
+    : null;
+  const [retenido, setRetenido] = useState<Pendiente | null>(null);
+  const ultimoPendiente = useRef<Pendiente | null>(null);
+  if (pendienteApi) ultimoPendiente.current = pendienteApi;
   const habiaOcupado = useRef(false);
   useEffect(() => {
     const ahora = Boolean(ocupado);
     // T114: si la API está trabajando (o terminó) un pedido, un aviso de red anterior ya no corresponde.
     if (ahora !== habiaOcupado.current) setErrorIA(null);
     if (habiaOcupado.current && !ahora) {
-      refrescar();
+      const ultimo = ultimoPendiente.current;
+      setRetenido(ultimo);
+      refrescar().finally(() => setRetenido((actual) => (actual === ultimo ? null : actual)));
       cliente.invalidateQueries({ queryKey: ["exportaciones", id] });
     }
+    if (ahora) setRetenido(null);
+    ultimoPendiente.current = ahora ? ultimoPendiente.current : null;
     habiaOcupado.current = ahora;
   }, [Boolean(ocupado)]);
 
@@ -397,6 +434,22 @@ export function EspacioProyecto() {
   const esActual = tipo === resumen.data.etapa_actual;
   const ocupadoPorOtro = Boolean(resumen.data.ocupado) && !trabajando;
   const resumenEtapa = resumen.data.etapas.find((e) => e.tipo === tipo)!;
+  // Lo que esta pestaña acaba de enviar; si no hay, el pedido en curso según la API (T124), solo en su etapa.
+  const textoLocal = iniciar.isPending
+    ? `Idea inicial: ${proyecto.data.idea_inicial.trim()}`
+    : enviar.isPending
+      ? (enviar.variables ?? null)
+      : responder.isPending && responder.variables
+        ? `Respuesta a ${responder.variables.codigo} («»): ${responder.variables.respuesta}`
+        : modificar.isPending && modificar.variables
+          ? `Respuesta a ${modificar.variables.pregunta.codigo} («»): ${modificar.variables.respuesta}\n\n(Corrijo mi respuesta anterior, que era «${sinPrefijoDeRespuesta(modificar.variables.pregunta.respuesta ?? "")}». Actualiza lo que dependía de ella.)`
+          : null;
+  // Al terminar, el retenido se deja de mostrar apenas la conversación guardada lo trae (no se repite).
+  const yaGuardado = Boolean(
+    !pendienteApi && retenido && (mensajes.data ?? []).slice(-3).some((m) => m.rol === "usuario" && m.contenido === retenido.mensaje),
+  );
+  const candidato = pendienteApi ?? (yaGuardado ? null : retenido);
+  const pendienteVisible = candidato && candidato.etapa === tipo ? candidato : null;
   // T92: solo el owner fuerza la aprobación; el editor aprueba cuando la etapa está lista.
   const aprobacion = detalle ? estadoAprobacion(rol, detalle) : null;
 
@@ -515,17 +568,8 @@ export function EspacioProyecto() {
               trabajando={trabajando}
               actividad={actividad}
               siguientePaso={siguientePaso}
-              textoPendiente={
-                iniciar.isPending
-                  ? `Idea inicial: ${proyecto.data.idea_inicial}`
-                  : enviar.isPending
-                    ? (enviar.variables ?? null)
-                    : responder.isPending && responder.variables
-                      ? `Respuesta a ${responder.variables.codigo} («»): ${responder.variables.respuesta}`
-                      : modificar.isPending && modificar.variables
-                        ? `Respuesta a ${modificar.variables.pregunta.codigo} («»): ${modificar.variables.respuesta}\n\n(Corrijo mi respuesta anterior, que era «${sinPrefijoDeRespuesta(modificar.variables.pregunta.respuesta ?? "")}». Actualiza lo que dependía de ella.)`
-                        : null
-              }
+              textoPendiente={textoLocal ?? (pendienteVisible ? pendienteVisible.mensaje : null)}
+              autorPendiente={textoLocal ? "Tú" : pendienteVisible?.autor}
               ultimoTurno={ultimoTurno}
               alEnviar={(contenido) => enviar.mutateAsync(contenido).then(() => true, esRespuestaDemorada)}
               errorInicio={errorInicio && resumen.data.necesita_inicio && esActual ? errorInicio : null}

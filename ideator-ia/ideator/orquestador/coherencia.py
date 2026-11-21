@@ -300,11 +300,30 @@ def _texto_de_alcance(p: ArtefactoProducto) -> str:
     return _norma(". ".join(x for x in partes if x))
 
 
+def _raiz_usuario(nombre: str) -> str:
+    palabra = (_norma(nombre).split() or [""])[0]
+    return palabra[:-2] if palabra.endswith("es") else palabra[:-1] if palabra.endswith("s") else palabra
+
+
 def frase_sin_cuentas(p: ArtefactoProducto) -> str | None:
-    """La frase de Producto que dice que no hay cuentas ni inicio de sesión, o None."""
+    """La frase de Producto que dice que no hay cuentas ni inicio de sesión, o None.
+
+    T127: «sin cuenta» de UN tipo de usuario («Cliente: pide hora sin cuenta») no quita las cuentas de los
+    demás (el dueño y los mecánicos sí entran con contraseña). Solo cuenta para todo el producto si lo dicen
+    todos los tipos de usuario, o una frase general que no nombra a un tipo de usuario en particular."""
+    raices = {_raiz_usuario(u.nombre) for u in p.usuarios if _raiz_usuario(u.nombre)}
+    por_usuario = [f"{u.nombre}. {u.descripcion}" for u in p.usuarios]
+    todos_sin_cuenta = bool(por_usuario) and all(_SIN_CUENTAS.search(_norma(t)) for t in por_usuario)
+
+    def de_un_solo_tipo(limpio: str) -> bool:
+        nombrados = {r for r in raices if re.search(rf"\b{re.escape(r)}", limpio)}
+        return bool(nombrados) and len(raices) > len(nombrados)
+
     for texto in [*p.mvp_excluye, *p.restricciones, *p.seguridad, p.problema or "", p.resumen or "", p.contexto or "",
-                  *(f"{u.nombre}. {u.descripcion}" for u in p.usuarios)]:
+                  *(por_usuario if todos_sin_cuenta else [])]:
         limpio = _norma(texto)
+        if texto not in por_usuario and de_un_solo_tipo(limpio):
+            continue
         if _SIN_CUENTAS.search(limpio):
             return texto.strip()
         if limpio and any(limpio == _norma(x) for x in p.mvp_excluye) and _CUENTA_NEGADA.search(limpio):
@@ -503,6 +522,8 @@ _CON_COMPARADOR = re.compile(
 )
 _HORA = rf"(?:(\d{{4}}-\d{{2}}-\d{{2}})[ T])?(\d{{1,2}}):(\d{{2}})"
 _RESTA_DE_HORAS = re.compile(rf"{_HORA}\s*[−–-]\s*{_HORA}\s*=\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
+_SUMA_DE_HORAS = re.compile(rf"{_HORA}\s*([+−–-])\s*({_NUM})\s*({_UNIDAD})\s*=\s*{_HORA}", re.IGNORECASE)
+_COMPARACION_DE_HORAS = re.compile(rf"{_HORA}\s*(<=|>=|≤|≥|<|>)\s*{_HORA}")
 _COMPARACION = re.compile(rf"({_NUM})\s*({_UNIDAD})?\s*(<=|>=|≤|≥|<|>)\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
 _MINUTOS = {"h": 60, "hs": 60, "hora": 60, "horas": 60, "min": 1, "minuto": 1, "minutos": 1, "seg": 1 / 60, "segundo": 1 / 60,
             "segundos": 1 / 60, "s": 1 / 60, "dia": 1440, "dias": 1440, "día": 1440, "días": 1440}
@@ -554,7 +575,21 @@ def calculo_falso(calculo: str) -> str | None:
         dicho = _minutos(unidad or "h", _numero(valor))
         if abs(delta - dicho) > 1:
             return f"{c.group(0).strip()}: la resta da {delta / 60:g} h"
-    sin_horas = _RESTA_DE_HORAS.sub(" ", resto)
+    # T127: «10:00 + 1 h = 11:00» y «11:00 ≥ 11:00» (horas de reloj). Antes «11:00 ≥ 11:00» se leía «00 ≥ 11».
+    for c in _SUMA_DE_HORAS.finditer(resto):
+        _f1, h1, m1, signo, valor, unidad, _f2, h2, m2 = c.groups()
+        a = int(h1) * 60 + int(m1)
+        d = _minutos(unidad or "h", _numero(valor))
+        esperado = a + d if signo == "+" else a - d
+        if abs(esperado - (int(h2) * 60 + int(m2))) > 1:
+            return c.group(0).strip()
+    sin_horas = _SUMA_DE_HORAS.sub(" ", _RESTA_DE_HORAS.sub(" ", resto))
+    for c in _COMPARACION_DE_HORAS.finditer(sin_horas):
+        _f1, h1, m1, signo, _f2, h2, m2 = c.groups()
+        a, b = int(h1) * 60 + int(m1), int(h2) * 60 + int(m2)
+        if not {"<": a < b, ">": a > b, "<=": a <= b, "≤": a <= b, ">=": a >= b, "≥": a >= b}[signo]:
+            return c.group(0).strip()
+    sin_horas = _COMPARACION_DE_HORAS.sub(" ", sin_horas)
     for c in _COMPARACION.finditer(sin_horas):
         izq, u1, signo, der, u2 = c.groups()
         a, b = _minutos(u1, _numero(izq), u2), _minutos(u2, _numero(der), u1)

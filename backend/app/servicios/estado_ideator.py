@@ -362,7 +362,10 @@ def _registrar_llamadas(orquestador: Orquestador | None, etapa: str, segundos: f
 def ejecutar(
     db: Session, proyecto: Proyecto, usuario: Usuario, contexto: ContextoIA,
     operacion: Callable[[Orquestador], T],
+    accion: str | None = None, mensaje: str | None = None,
 ) -> T:
+    """`accion` y `mensaje` (T124): qué pidió el usuario y lo que escribió. El resumen los devuelve en
+    `ocupado` mientras dura el pedido, para que la interfaz los muestre aunque se cambie de página."""
     estado = asegurar(db, proyecto)
     tomar_bloqueo(db, proyecto.id, usuario.id, contexto.bloqueo_segundos)
     orquestador: Orquestador | None = None
@@ -379,7 +382,7 @@ def ejecutar(
             max_tokens_turno=contexto.max_tokens_turno,
         )
         # T115: en qué intento va y cuánto suele tardar (lo lee el resumen mientras el proyecto está ocupado).
-        progreso.empezar(proyecto.id, ia.etapa_actual.value)
+        progreso.empezar(proyecto.id, ia.etapa_actual.value, accion, mensaje)
         orquestador.al_intentar = lambda numero, total, esquema: progreso.intento(proyecto.id, numero, total, esquema)
         resultado = operacion(orquestador)
         db.refresh(estado)

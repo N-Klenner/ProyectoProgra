@@ -28,6 +28,17 @@ describe("campos descartados", () => {
     expect(screen.getByText("No registró, porque nadie lo dijo: plataformas, reglas_negocio")).toBeInTheDocument();
   });
 
+  it("T127: un campo que la IA no pudo aplicar no dice «nadie lo dijo»", () => {
+    mostrar({
+      campos_descartados: [
+        "cuentas: no se pudo aplicar (El campo 'cuentas' no existe en este artefacto.)",
+        "producto.usuarios: solo se modifica la etapa actual",
+      ],
+    });
+    expect(screen.queryByText(/nadie lo dijo/)).not.toBeInTheDocument();
+    expect(screen.getByText("No pudo registrar (lo retomará): cuentas, producto.usuarios")).toBeInTheDocument();
+  });
+
   it("sin descartes (o con una API anterior a T66) no aparece el aviso", () => {
     mostrar({ campos_cambiados: ["problema"] });
     expect(screen.queryByText(/No registró/)).not.toBeInTheDocument();

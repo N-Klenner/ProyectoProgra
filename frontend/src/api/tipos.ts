@@ -108,6 +108,12 @@ export interface Ocupado {
   intentos?: number | null;
   estimado_segundos?: number | null;
   muestras?: number;
+  /** T124: qué se pidió (iniciar, mensaje, responder, modificar, proponer, propuesta_automatica, auditoria,
+   *  auditoria_automatica…), en qué etapa y lo que escribió el usuario, tal como quedará en la conversación.
+   *  Con esto el mensaje se sigue viendo al volver de otra página, al recargar o desde otro integrante. */
+  accion?: string | null;
+  etapa?: TipoEtapa | null;
+  mensaje?: string | null;
 }
 
 export interface ResumenIdeator {

@@ -530,17 +530,15 @@ def test_una_fuente_sin_acceso_es_un_pendiente_obligatorio(proyecto_completo):
 
 def test_el_programa_pregunta_como_se_obtienen_los_datos_de_la_fuente(proyecto_completo):
     _guardar(proyecto_completo, Etapa.PRODUCTO, _producto_con_fuente("Tienda de la esquina"))
-    candidata = cobertura.siguiente_pregunta(proyecto_completo)
-    assert candidata is not None and candidata.texto == "¿Cómo se obtienen los datos de «Tienda de la esquina»?"
-    assert "Tiene una API oficial" in candidata.opciones and candidata.orientacion
+    falta = cobertura.siguiente_falta(proyecto_completo)
+    assert falta is not None and falta.campo == "integraciones.Tienda de la esquina"
+    assert "«Tienda de la esquina»" in falta.que_falta
+    # T129: sin opciones fijas («Tiene una API oficial…»): las escribe la IA si calzan con el producto.
+    pregunta = cobertura.agregar_pregunta(proyecto_completo, falta)
+    assert pregunta.opciones == [] and cobertura.es_de_respaldo(pregunta, proyecto_completo)
+    pregunta.estado, pregunta.respuesta = EstadoPregunta.RESPONDIDA, "No lo sé"
     # no se repite dos veces
-    pregunta = cobertura.completar_fila(proyecto_completo, Etapa.PRODUCTO)
-    assert pregunta is not None and cobertura.es_de_respaldo(pregunta)
-    pregunta.estado = EstadoPregunta.RESPONDIDA
-    pregunta.respuesta = "No lo sé"
-    pregunta.campo_afectado = "integraciones.Tienda de la esquina"
-    siguiente = cobertura.siguiente_pregunta(proyecto_completo)
-    assert siguiente is None or "Tienda de la esquina" not in siguiente.texto or True
+    assert cobertura.siguiente_falta(proyecto_completo) is None
 
 
 def test_la_especificacion_muestra_como_se_obtienen_los_datos(proyecto_completo):

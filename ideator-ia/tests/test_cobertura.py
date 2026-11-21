@@ -1,5 +1,10 @@
 """T107: en Producto, ThinkIT no se queda sin preguntas mientras falte algo del checklist.
 
+T129: el programa ya no trae preguntas escritas por campo. Decide QUÉ falta y la IA formula la pregunta (en el
+turno, con «siguiente_falta», o en una consulta corta). Si la consulta falla, sale una sola pregunta de
+respaldo, igual para cualquier falta. Estas pruebas usan esa pregunta de respaldo (el proveedor falso no
+contesta la consulta) y, al final, una IA que sí la formula.
+
 Pedido de Nico: que la lista de preguntas de respaldo no se ajuste a un caso en particular («podríamos acabar
 en un overfitting»). Por eso estas pruebas:
 - comprueban que la lista sale del checklist de Producto (una pregunta por cada falta posible, ninguna de más);
@@ -23,10 +28,12 @@ from ideator.esquemas.comunes import EstadoPregunta, Etapa
 from ideator.esquemas.proyecto import Proyecto
 from ideator.orquestador import Orquestador, cola
 from ideator.orquestador.cobertura import (
-    PREGUNTAS_PRODUCTO,
-    TEXTO_CRITERIOS,
+    CAMPOS_COBERTURA,
+    TEXTO_RESPALDO,
+    Falta,
     es_de_respaldo,
-    siguiente_pregunta,
+    siguiente_falta,
+    texto_de_respaldo,
 )
 from ideator.orquestador.compuertas import checklist, pendientes
 from ideator.prompts.constructor import construir_sistema
@@ -53,24 +60,29 @@ def test_hay_una_pregunta_para_cada_falta_posible_del_checklist_y_ninguna_de_mas
         proyecto.etapas[Etapa.PRODUCTO].artefacto = artefacto
         if checklist(proyecto, Etapa.PRODUCTO):
             exigidos.add(campo)
-    assert exigidos == {p.campo for p in PREGUNTAS_PRODUCTO}
+    assert exigidos == {campo for campo, _ in CAMPOS_COBERTURA}
 
 
 def test_el_orden_es_el_de_las_prioridades_de_la_etapa_con_el_nombre_al_final():
-    campos = [p.campo for p in PREGUNTAS_PRODUCTO]
+    campos = [campo for campo, _ in CAMPOS_COBERTURA]
     assert campos.index("usuarios") < campos.index("plataformas") < campos.index("nombre_producto")
     assert campos[-1] == "nombre_producto"
     assert "13. El nombre del producto." in PRIORIDADES_PRODUCTO
 
 
-def test_cada_pregunta_es_corta_de_un_punto_y_sin_jerga():
+def test_la_pregunta_de_respaldo_es_corta_de_un_punto_y_sin_jerga():
     jerga = {"api", "mvp", "backend", "frontend", "endpoint", "login", "requisito", "checklist", "crud", "b2b"}
-    for p in PREGUNTAS_PRODUCTO:
-        assert p.texto.startswith("¿") and p.texto.count("?") == 1 and p.texto.endswith("?")
-        assert len(p.texto.split()) < 15, p.texto
-        palabras = set(re.findall(r"\w+", p.texto.lower()))
-        assert not palabras & jerga, p.texto
-        assert p.motivo
+    for campo, que_falta in CAMPOS_COBERTURA:
+        texto = texto_de_respaldo(Falta(campo, que_falta))
+        assert texto.startswith("¿") and texto.count("?") == 1 and texto.endswith("?")
+        assert len(texto.split()) < 18, texto
+        palabras = set(re.findall(r"\w+", texto.lower()))
+        assert not palabras & jerga, texto
+
+
+def test_una_sola_plantilla_para_cualquier_falta():
+    # T129: nada de preguntas, opciones ni orientaciones escritas por campo.
+    assert TEXTO_RESPALDO.count("{") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -96,9 +108,9 @@ def _plano(texto: str) -> set[str]:
     return {re.sub(r"(es|s)$", "", w) for w in re.findall(r"[a-z]+", sin_tildes)} | set(re.findall(r"[a-z]+", sin_tildes))
 
 
-def test_las_preguntas_no_traen_vocabulario_de_ningun_rubro():
-    for p in PREGUNTAS_PRODUCTO:
-        texto = " ".join([p.texto, p.motivo, *p.opciones, TEXTO_CRITERIOS])
+def test_las_faltas_no_traen_vocabulario_de_ningun_rubro():
+    for _, que_falta in CAMPOS_COBERTURA:
+        texto = " ".join([TEXTO_RESPALDO, que_falta])
         assert not (_plano(texto) & (VOCABULARIO_DE_CASOS - PERMITIDAS)), texto
 
 
@@ -198,21 +210,23 @@ class IAQueNoPregunta(ProveedorFalso):
     Con `registra=False` ni siquiera registra (el peor caso): sirve para ver que no hay loops.
     """
 
-    def __init__(self, dominio: dict, registra: bool = True) -> None:
+    def __init__(self, dominio: dict, registra: bool = True, proyecto: Proyecto | None = None) -> None:
         super().__init__()
-        self.dominio, self.registra = dominio, registra
+        self.dominio, self.registra, self.proyecto = dominio, registra, proyecto
 
     def generar_json(self, sistema, mensajes, esquema, nombre_esquema):
         self.llamadas.append({"sistema": sistema, "mensajes": mensajes})
         final = mensajes[-1]["content"]
         cambios = []
         encontrado = re.search(r"Respuesta a (P-\d+) \(«(.+?)»\): (.+)$", final.split("MENSAJE DEL USUARIO:\n")[-1], re.S)
+        if nombre_esquema == "consulta_cobertura":
+            return "{}"  # no formula: sale la pregunta de respaldo
         if self.registra and encontrado:
-            pregunta, respuesta = encontrado.group(2), encontrado.group(3).strip()
-            campo = next((p.campo for p in PREGUNTAS_PRODUCTO if p.texto == pregunta), None)
-            if campo:
+            respuesta = encontrado.group(3).strip()
+            campo = (self.proyecto.pregunta(encontrado.group(1)).campo_afectado or "") if self.proyecto else ""
+            if campo and "." not in campo:
                 cambios.append({"campo": campo, "valor": _valor(campo, respuesta), "respaldo": respuesta})
-            elif pregunta.startswith("¿Cómo comprobarías"):
+            elif campo.startswith("requisitos_funcionales."):
                 rf = self.dominio["respuestas"]["requisitos_funcionales"]
                 cambios.append({"campo": "requisitos_funcionales", "respaldo": respuesta,
                                 "valor": _valor("requisitos_funcionales", rf, [respuesta])})
@@ -224,7 +238,7 @@ class IAQueNoPregunta(ProveedorFalso):
 
 def _conversar(dominio: dict, registra: bool = True, max_turnos: int = 40):
     proyecto = Proyecto.nuevo("Proyecto de prueba", dominio["idea"])
-    ia = IAQueNoPregunta(dominio, registra)
+    ia = IAQueNoPregunta(dominio, registra, proyecto)
     orq = Orquestador(proyecto, ia)
     orq.iniciar()
     hechas = []
@@ -248,7 +262,7 @@ def test_con_una_ia_que_no_pregunta_igual_se_completa_producto(nombre):
     assert pendientes(proyecto, Etapa.PRODUCTO) == []
     # Cada pregunta se hizo una sola vez.
     assert len(hechas) == len(set(hechas))
-    assert any(es_de_respaldo(q) for q in proyecto.preguntas)
+    assert any(es_de_respaldo(q, proyecto) for q in proyecto.preguntas)
 
 
 def test_las_preguntas_son_las_mismas_en_los_tres_productos():
@@ -256,8 +270,8 @@ def test_las_preguntas_son_las_mismas_en_los_tres_productos():
     secuencias = {}
     for nombre, dominio in DOMINIOS.items():
         _, hechas = _conversar(dominio)
-        secuencias[nombre] = [t for t in hechas if not t.startswith("¿Cómo comprobarías")]
-        criterio = next(t for t in hechas if t.startswith("¿Cómo comprobarías"))
+        secuencias[nombre] = [t for t in hechas if not t.startswith("¿Me cuentas cómo comprobarías")]
+        criterio = next(t for t in hechas if t.startswith("¿Me cuentas cómo comprobarías"))
         assert dominio["respuestas"]["requisitos_funcionales"].rstrip(".") in criterio
     assert len({tuple(s) for s in secuencias.values()}) == 1
 
@@ -266,9 +280,9 @@ def test_las_preguntas_son_las_mismas_en_los_tres_productos():
 def test_si_la_ia_no_registra_nada_no_hay_loop(nombre):
     proyecto, hechas = _conversar(DOMINIOS[nombre], registra=False)
     # Se pregunta cada campo exigido una vez (más la del primer turno) y se detiene.
-    assert len(hechas) == len(PREGUNTAS_PRODUCTO) + 1
+    assert len(hechas) == len(CAMPOS_COBERTURA) + 1
     assert cola.en_pantalla(proyecto, Etapa.PRODUCTO) is None
-    assert siguiente_pregunta(proyecto) is None
+    assert siguiente_falta(proyecto) is None
     # Lo que falta queda en «Para aprobar»: el owner decide (T92).
     assert pendientes(proyecto, Etapa.PRODUCTO)
 
@@ -298,7 +312,7 @@ def test_solo_agrega_una_y_queda_en_pantalla(orquestador, proyecto, falso):
     assert len(resultado.preguntas_nuevas) == 1
     assert orquestador.en_pantalla() is resultado.preguntas_nuevas[0]
     assert not resultado.preguntas_nuevas[0].bloqueante
-    assert proyecto.auditoria[-1].accion == "pregunta_de_cobertura"
+    assert [e.accion for e in proyecto.auditoria[-2:]] == ["pregunta_de_cobertura", "pregunta_de_respaldo"]
 
 
 def test_con_producto_completo_no_agrega(orquestador, proyecto, falso):

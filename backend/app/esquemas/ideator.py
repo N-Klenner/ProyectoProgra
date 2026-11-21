@@ -33,6 +33,15 @@ class Ocupado(BaseModel):
     intentos: int | None = None
     estimado_segundos: int | None = Field(default=None, description="Mediana de los últimos pedidos iguales.")
     muestras: int = 0
+    # T124: qué se pidió y lo que escribió el usuario, para que la interfaz lo siga mostrando aunque se cambie
+    # de pestaña, se recargue la página o lo vea otro integrante (antes solo lo sabía la pestaña que envió).
+    accion: str | None = Field(
+        default=None,
+        description="iniciar, mensaje, responder, modificar, proponer, propuesta_automatica, auditoria, "
+        "auditoria_automatica u otra operación (aprobar, reabrir, editar…).",
+    )
+    etapa: str | None = Field(default=None, description="Etapa en la que va a quedar el mensaje.")
+    mensaje: str | None = Field(default=None, description="Lo que envió el usuario, tal como quedará en la conversación.")
 
 
 class PuntoRevision(BaseModel):

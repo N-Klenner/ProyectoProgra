@@ -78,7 +78,10 @@ def vacios_estructurales(proyecto: Proyecto) -> list[Vacio]:
         declarados = {p.nombre for p in ep.parametros if p.ubicacion == "ruta"}
         for faltante in sorted(en_ruta - declarados):
             vacios.append(Vacio(Etapa.API, f"{ep.id} no documenta el parámetro de ruta «{faltante}».", True))
-        if ep.metodo in ("POST", "PUT", "PATCH") and not ep.cuerpo_ejemplo and not any(
+        # T127: un POST sobre un recurso que ya existe y se nombra en la ruta («/horas/{id}/aviso-listo») es una
+        # acción y puede no llevar cuerpo. Antes salía como pregunta bloqueante con jerga para el usuario.
+        accion_sin_cuerpo = ep.metodo == "POST" and bool(en_ruta)
+        if ep.metodo in ("POST", "PUT", "PATCH") and not accion_sin_cuerpo and not ep.cuerpo_ejemplo and not any(
             p.ubicacion == "cuerpo" for p in ep.parametros
         ):
             vacios.append(Vacio(Etapa.API, f"{ep.id} ({ep.metodo}) no documenta el cuerpo de la solicitud.", True))

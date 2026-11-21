@@ -55,7 +55,7 @@ from app.esquemas.ideator import (
 from app.modelos import Usuario
 from app.modelos_ideator import Mensaje
 from app.permisos import Acceso, Rol, requerir_rol
-from app.servicios import aprobacion, estado_ideator, requisitos, vistas_ideator
+from app.servicios import aprobacion, estado_ideator, progreso, requisitos, vistas_ideator
 from app.servicios.estado_ideator import ContextoIA
 
 router = APIRouter(prefix="/proyectos/{proyecto_id}", tags=["proceso de definición"])
@@ -208,7 +208,9 @@ def enviar_mensaje(
         _exigir_actual(orq, etapa)
         return orq.turno(datos.contenido)
 
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    resultado = estado_ideator.ejecutar(
+        db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="mensaje", mensaje=datos.contenido[:10000],
+    )
     return _turno(db, acceso, contexto, resultado)
 
 
@@ -225,7 +227,10 @@ def iniciar(
     """Solo en un proyecto recién creado (`necesita_inicio` en el resumen); si ya hay conversación,
     409 YA_INICIADO. Toma el bloqueo del proyecto como cualquier turno (409 PROYECTO_OCUPADO) y, si
     la IA falla, no se guarda nada y se puede reintentar."""
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.iniciar())
+    resultado = estado_ideator.ejecutar(
+        db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.iniciar(),
+        accion="iniciar", mensaje=f"Idea inicial: {(acceso.proyecto.idea_inicial or '').strip()}"[:10000],
+    )
     return _turno(db, acceso, contexto, resultado)
 
 
@@ -247,7 +252,10 @@ def proponer(
         _exigir_actual(orq, etapa)
         return orq.proponer(automatica=automatica)
 
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    resultado = estado_ideator.ejecutar(
+        db, acceso.proyecto, acceso.usuario, contexto, operacion,
+        accion="propuesta_automatica" if automatica else "proponer",
+    )
     return _turno(db, acceso, contexto, resultado)
 
 
@@ -270,6 +278,8 @@ def responder(
                 f"{pregunta.id} todavía no se muestra: primero responde {vista.id}.",
                 {"pregunta_en_pantalla": vista.id},
             )
+        # T124: lo que se verá en el chat mientras la IA responde (el mismo texto que guarda el núcleo).
+        progreso.anotar(acceso.proyecto.id, f"Respuesta a {pregunta.id} («{pregunta.texto}»): {datos.respuesta}")
         resultado = orq.responder(pregunta.id, datos.respuesta)
         # La respuesta queda ligada a su pregunta y en la auditoría, con quién respondió (T70). Si no se
         # entendió (T105), la pregunta sigue abierta y no se registra como respondida.
@@ -277,7 +287,7 @@ def responder(
             orq.proyecto.registrar("pregunta_respondida", f"{pregunta.id}: {pregunta.respuesta}", pregunta.etapa)
         return resultado
 
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="responder")
     return _turno(db, acceso, contexto, resultado)
 
 
@@ -317,8 +327,10 @@ def modificar_respuesta(
             )
         if datos.respuesta == _PREFIJO_ANTIGUO.sub("", anterior).strip():
             raise ErrorApi(422, "RESPUESTA_SIN_CAMBIOS", "La respuesta nueva es igual a la actual.")
+        correccion = mensaje_de_correccion(pregunta, anterior, datos.respuesta)
+        progreso.anotar(acceso.proyecto.id, correccion)  # T124
         resultado = orq.turno(
-            mensaje_de_correccion(pregunta, anterior, datos.respuesta),
+            correccion,
             texto_propio=datos.respuesta, opciones=pregunta.opciones,
         )
         if not resultado.entendido:
@@ -329,7 +341,7 @@ def modificar_respuesta(
         )
         return resultado
 
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="modificar")
     return _turno(db, acceso, contexto, resultado)
 
 
@@ -461,7 +473,10 @@ def preparar(
 ):
     # T116: la interfaz la pide sola al entrar a la Revisión (automatica=true); el botón «Revisar de nuevo» no.
     automatica = bool(datos and datos.automatica)
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.preparar(automatica))
+    resultado = estado_ideator.ejecutar(
+        db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.preparar(automatica),
+        accion="auditoria_automatica" if automatica else "auditoria",
+    )
     return PreparacionSalida(
         mensaje=resultado.mensaje,
         preguntas_nuevas=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.preguntas_nuevas],

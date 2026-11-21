@@ -99,7 +99,7 @@ def test_la_ia_retira_una_pregunta_que_ya_no_aplica(orquestador, proyecto, falso
     assert registro.estado == EstadoPregunta.DESCARTADA
     assert registro.respuesta == "Ya no aplica: No hay cuentas, así que no hay registro."
     assert cola.es_retirada(registro)
-    assert [q for q in orquestador.fila() if not es_de_respaldo(q)] == []
+    assert [q for q in orquestador.fila() if not es_de_respaldo(q, orquestador.proyecto)] == []
     assert any(e.accion == "pregunta_retirada" for e in proyecto.auditoria)
 
 

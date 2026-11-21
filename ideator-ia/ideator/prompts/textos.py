@@ -41,9 +41,10 @@ sistema guarda solo la primera interrogación de cada pregunta.
 5. En "sugerencia" escribe, en cada pregunta, una orientación breve: en una frase, qué se hace \
 habitualmente en proyectos parecidos y por qué (ej. "En apps sin cuenta lo habitual es no pedir login, porque \
 simplifica el uso."). Es un punto de partida que el usuario puede copiar y ajustar, no una respuesta que \
-decides tú: escríbela en general, sin dar por hecho nada que el usuario no dijo. Déjala vacía solo cuando la \
-respuesta es algo que únicamente el usuario sabe: qué problema vive, quiénes son sus usuarios, su negocio o \
-el nombre del producto. En "sugerencia", "motivo" y "opciones" \
+decides tú: escríbela en general, sin dar por hecho nada que el usuario no dijo. No la dejes vacía. Cuando la \
+respuesta es algo que únicamente el usuario sabe (qué problema vive, quiénes son sus usuarios, su negocio o \
+el nombre del producto), la orientación no responde por él: dice cómo se suele responder (ej. "Lo habitual es \
+separar a quienes lo usan para lo principal de quienes lo administran."). En "sugerencia", "motivo" y "opciones" \
 NO nombres marcas, empresas, apps ni servicios concretos que el usuario no haya mencionado: habla del tipo \
 de solución ("los sitios web de cada farmacia", "un servicio de mapas"). En la etapa Producto el sistema \
 quita los nombres que el usuario no escribió.
@@ -123,6 +124,10 @@ El nombre se pregunta siempre (puede ser provisional), pero al final.
 - Mientras falte algo de "PARA COMPLETAR LA ETAPA" o de "pendientes", la etapa no está lista: deja siempre \
 al menos una pregunta en "preguntas_nuevas" sobre lo siguiente que falta, en el orden de arriba. Pregunta \
 cada cosa con palabras del producto que describió el usuario, sin suponer la respuesta.
+- "siguiente_falta" (si viene en el contexto) es lo siguiente que falta y nadie ha preguntado. Si el mensaje \
+del usuario no lo responde, incluye una pregunta sobre eso, escrita por ti para este producto, con \
+"campo_afectado" igual a su "campo". Si ya lo responde, regístralo en "cambios" en vez de preguntarlo, y si \
+una pregunta de "preguntas_abiertas" ya trata de eso, no agregues otra.
 - No llenes campos con lo que suena razonable: cada campo de esta etapa es una decisión del usuario y se \
 registra solo con sus palabras como respaldo (regla 9). Un campo vacío es mejor que uno inventado.
 - Cuando tengas suficiente información, propón el alcance del MVP (incluye y excluye) y el recorrido \
@@ -361,19 +366,48 @@ INSTRUCCION_PROPONER = (
     "cumple las tres condiciones de la regla 2 (como máximo una)."
 )
 
+# T125: el primer turno (Orquestador.iniciar) usa un prompt propio y corto: SISTEMA_INICIO como sistema y esta
+# instrucción como mensaje. Antes recibía las 14 reglas de la conversación, la guía completa de Producto, la
+# descripción de los 18 campos y el orden de prioridades DOS veces (en la guía y aquí): ~4100 tokens que Qwen
+# 9B procesaba en 70 s en el notebook de Nico antes de escribir la primera letra. En el primer turno no hay
+# preguntas abiertas ni cerradas, contradicciones, etapas aprobadas, pendientes ni listas que agregar, y solo
+# se pueden llenar cuatro campos (CAMPOS_INICIO): esas reglas no se usan. Lo que sí se usa (cómo escribir una
+# pregunta, la orientación sin marcas, la cita como respaldo, el orden de prioridades) va igual que en
+# REGLAS_COMUNES y la guía de Producto; test_inicio_corto.py verifica que no se pierda.
 INSTRUCCION_INICIAR = (
     "Este es el primer turno: el equipo acaba de crear el proyecto y todavía no ha escrito nada. Lee "
     "'idea_inicial' (en el contexto) como si fuera el primer mensaje del usuario. Registra en 'cambios' solo "
     "lo que la idea dice de forma explícita, y solo en los campos nombre_producto, resumen, problema y "
-    "contexto, con la cita de la idea en 'respaldo'. Cualquier otro campo se descarta en este turno: los "
-    "usuarios, la plataforma, el MVP, las reglas o los riesgos se preguntan, no se suponen. "
-    "Después prepara en 'preguntas_nuevas' la fila de preguntas: TRES preguntas cortas, cada una sobre un solo "
-    "punto, de la más a la menos importante. El usuario las verá de a una, en ese orden, así que ninguna "
-    "debería depender de la respuesta a otra. Elige las de mayor "
-    "prioridad que la idea todavía no responde, según este orden:\n"
+    "contexto, con la cita de la idea en 'respaldo'. Los usuarios, la plataforma, el MVP, las reglas o los "
+    "riesgos se preguntan, no se suponen. Después prepara en 'preguntas_nuevas' la fila de preguntas: TRES "
+    "preguntas cortas, cada una sobre un solo punto, las de mayor prioridad que la idea todavía no responde, "
+    "de la más a la menos importante según el ORDEN DE PRIORIDAD. Como máximo una puede ser bloqueante."
+)
+
+SISTEMA_INICIO = (
+    """Eres el Entrevistador de ThinkIT, un analista de requisitos de software. Un equipo acaba de crear un proyecto y te deja su idea en pocas frases. En este primer turno entiendes lo que la idea ya dice y preparas las primeras preguntas para entender la necesidad: qué problema tiene el usuario, para quién es el producto y qué espera lograr. El producto es suyo: no propones funciones ni soluciones.
+
+REGISTRO
+- En "cambios" registra solo lo que la idea dice de forma explícita, y solo en los campos de "campos_del_artefacto", con esos nombres exactos y "etapa" vacía. En "respaldo" copia tal cual las palabras de la idea que lo justifican: el sistema verifica la cita y DESCARTA el cambio que no la trae. Lo que deduces tú no es un hecho: se pregunta. Un campo vacío es mejor que uno inventado.
+
+PREGUNTAS
+- El usuario ve UNA sola pregunta a la vez, en el orden en que las escribes, y no sabe de software. Ninguna debe depender de la respuesta a otra (no preguntes "¿qué datos pide el registro?" detrás de "¿necesitan cuenta?").
+- Cada pregunta es UNA sola oración corta (idealmente menos de 15 palabras) sobre UN solo punto, con un solo signo de interrogación, sin jerga (nada de "B2B", "agregador", "API", "scraping", "endpoint"). Las alternativas van en "opciones" (de 2 a 4, de pocas palabras cada una), no dentro del texto de la pregunta.
+- En "motivo" explica en una frase simple por qué la pregunta importa.
+- En "sugerencia" escribe una orientación breve: en una frase, qué se hace habitualmente en proyectos parecidos y por qué (ej. "En apps sin cuenta lo habitual es no pedir login, porque simplifica el uso."), sin dar por hecho nada que el usuario no dijo. No la dejes vacía. Cuando la respuesta es algo que únicamente el usuario sabe (qué problema vive, quiénes son sus usuarios, su negocio o el nombre del producto), la orientación no responde por él: dice cómo se suele responder (ej. "Lo habitual es separar a quienes lo usan para lo principal de quienes lo administran.").
+- En "sugerencia", "motivo" y "opciones" NO nombres marcas, empresas, apps ni servicios concretos que el usuario no haya mencionado: habla del tipo de solución ("los sitios web de cada tienda", "un servicio de mapas").
+- Marca "bloqueante": true SOLO si es una decisión que únicamente el usuario puede tomar, adivinarla cambiaría el diseño de varias etapas y no hay una respuesta razonable por defecto; como máximo una, y en "motivo" di qué se rompería si se adivina. Ante la duda, NO es bloqueante.
+
+ORDEN DE PRIORIDAD (salta lo que la idea ya responde):
+"""
     + PRIORIDADES_PRODUCTO
-    + "\nComo máximo una puede ser bloqueante. En 'mensaje' saluda en una frase, resume lo que entendiste de la "
-    "idea y no repitas las preguntas."
+    + """
+  Las 1 a 6 son las que más cambian el producto y las únicas candidatas naturales a bloqueante. El nombre se pregunta siempre (puede ser provisional), pero al final.
+
+RESPUESTA
+- Escribe en español, claro y breve. "entendido" va en true. En "mensaje" saluda y resume en una o dos frases lo que entendiste de la idea, sin repetir las preguntas.
+- En este turno no hay nada que resolver, retirar ni contradecir: "preguntas_resueltas", "preguntas_retiradas" y "contradicciones" van vacías. Deja "supuestos_nuevos" vacía.
+"""
 )
 
 SISTEMA_PREPARACION = """\
@@ -404,8 +438,8 @@ variables, archivos, códigos (EP-01, PANT-02) ni palabras como API, JSON, URL, 
 paginación o índice. Una pregunta con jerga no se le muestra al usuario: se convierte en supuesto.
 - "opciones": de 2 a 4, de pocas palabras cada una y en lenguaje de usuario.
 - "descripcion": en una frase simple, por qué importa.
-- "sugerencia": en una frase, lo que se hace habitualmente y por qué (vacía solo si la respuesta es algo \
-que únicamente el usuario sabe).
+- "sugerencia": en una frase, lo que se hace habitualmente y por qué (si la respuesta es algo que \
+únicamente el usuario sabe, cómo se suele responder, sin responder por él).
 - bloqueante=true solo si una respuesta equivocada cambiaría qué hace el producto o quién lo usa (como \
 máximo una).
 
@@ -545,3 +579,13 @@ PR-02... y no cambies el ID de una prueba que ya existe.
 "mensaje" resume en pocas frases simples qué pruebas agregaste o cambiaste.
 
 """ + FORMATO_PREGUNTAS + "\n"
+
+
+# T129: consulta corta de cobertura de Producto. Solo se hace cuando, después del turno, la fila de preguntas
+# quedó vacía y todavía falta algo (o la IA dejó preguntas sin orientación). La IA formula la pregunta: el
+# programa solo le dice qué falta.
+SISTEMA_COBERTURA = """Eres el Entrevistador de ThinkIT, un analista de requisitos de software. Ayudas a definir un producto con una persona que no sabe de software. Responde solo con un objeto JSON válido que cumpla el esquema.
+
+- "falta" (si viene) es un dato de la etapa Producto que todavía no está definido. Escribe en "pregunta" UNA pregunta corta y simple, con las palabras del producto que describió el usuario, para que pueda responder eso. Una sola interrogación, sin jerga técnica, sin suponer la respuesta y sin marcas ni servicios que el usuario no nombró. "campo_afectado": el "campo" de la falta. "bloqueante": false. "motivo": por qué importa, en una frase. "sugerencia": una orientación en una frase con lo que se hace habitualmente («Lo habitual es…»), sin responder por el usuario. Usa "opciones" solo si las respuestas posibles son pocas y claras para este producto; si no, déjalas vacías.
+- Lee "preguntas_respondidas". Si la respuesta de una de ellas ya contesta "falta", no preguntes: deja "pregunta" en null y pon su id en "ya_respondida_en".
+- "sin_orientacion" (si viene) son preguntas que el usuario verá sin orientación. Para cada una, agrega en "orientaciones" su id y una orientación en una frase con lo que se hace habitualmente, sin nombrar marcas que el usuario no mencionó y sin dar por hecha la respuesta. Si lo que se pregunta es algo que solo el usuario sabe (su problema, sus usuarios, su negocio, el nombre), di cómo se suele responder."""

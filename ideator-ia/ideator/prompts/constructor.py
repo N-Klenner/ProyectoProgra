@@ -16,7 +16,9 @@ from ideator.orquestador import agentes, cola
 from ideator.orquestador.compuertas import pendientes
 from ideator.orquestador.consistencia import verificar_todo
 from ideator.orquestador.traspaso import decisiones_del_cliente
-from ideator.prompts.textos import ETAPAS, REGLA_ENTENDIDO, SISTEMA_PREPARACION
+from ideator.prompts.textos import (
+    ETAPAS, INSTRUCCION_INICIAR, REGLA_ENTENDIDO, SISTEMA_COBERTURA, SISTEMA_INICIO, SISTEMA_PREPARACION,
+)
 
 
 def construir_sistema(etapa: Etapa, agente: Agente | None = None) -> str:
@@ -162,6 +164,12 @@ def _contexto_general(proyecto: Proyecto, etapa: Etapa) -> dict:
     elif proyecto.etapas[etapa].version > 0 and (faltas := pendientes(proyecto, etapa)):
         # Solo cuando ya hay algo trabajado: en una etapa vacía todo "falta" y no aporta.
         contexto["pendientes"] = faltas
+    if etapa == Etapa.PRODUCTO:
+        # T129: lo siguiente que falta y nadie preguntó, para que la IA lo pregunte con sus palabras en este turno.
+        from ideator.orquestador import cobertura
+
+        if falta := cobertura.falta_para_la_ia(proyecto):
+            contexto["siguiente_falta"] = falta
     if etapa == Etapa.REVISION:
         contexto["campos_por_etapa"] = {
             e.value: list(ARTEFACTOS[e].model_fields) for e in ORDEN_ETAPAS
@@ -202,6 +210,59 @@ def construir_mensajes(
     contexto = json.dumps(contexto_proyecto(proyecto, etapa, agente), ensure_ascii=False, separators=(",", ":"))
     final = f"CONTEXTO DEL PROYECTO (JSON):\n{contexto}\n\nMENSAJE DEL USUARIO:\n{mensaje_usuario}"
     return [*_historial(proyecto, etapa, max_turnos), {"role": "user", "content": final}]
+
+
+def construir_inicio(proyecto: Proyecto, campos: set[str], cupo: int) -> tuple[str, list[dict]]:
+    """Sistema y mensajes del primer turno (T125), más cortos que los de un turno normal.
+
+    El proyecto recién creado no tiene historial, preguntas, supuestos ni etapas aprobadas, así que el contexto
+    lleva solo la idea, el cupo de preguntas y la descripción de los campos que este turno puede llenar
+    (`campos`, los de respaldo.CAMPOS_INICIO): los otros 14 se descartarían igual. El formato del mensaje es el
+    de siempre («CONTEXTO DEL PROYECTO (JSON)» y «MENSAJE DEL USUARIO»).
+    """
+    descripciones = descripcion_campos(ARTEFACTOS[Etapa.PRODUCTO])
+    contexto = {
+        "nombre_proyecto": proyecto.nombre,
+        "idea_inicial": proyecto.idea_inicial,
+        "etapa_actual": Etapa.PRODUCTO.value,
+        "campos_del_artefacto": {nombre: texto for nombre, texto in descripciones.items() if nombre in campos},
+        "cupo_preguntas_nuevas": cupo,
+    }
+    texto = json.dumps(contexto, ensure_ascii=False, separators=(",", ":"))
+    final = f"CONTEXTO DEL PROYECTO (JSON):\n{texto}\n\nMENSAJE DEL USUARIO:\n{INSTRUCCION_INICIAR}"
+    return SISTEMA_INICIO, [{"role": "user", "content": final}]
+
+
+def construir_consulta_cobertura(proyecto: Proyecto, falta, sin_orientacion) -> tuple[str, list[dict]]:
+    """T129: sistema y mensaje de la consulta corta de cobertura (ver Orquestador._cobertura).
+
+    Lleva solo lo necesario para escribir una buena pregunta: la idea, lo que ya dice el producto (recortado),
+    las respuestas que dio el usuario en Producto, la falta y las preguntas sin orientación."""
+    from ideator.orquestador import cobertura
+
+    # Solo lo que da las palabras del producto (para escribir la pregunta como la diría el usuario); el resto del
+    # artefacto no hace falta y alargaría la consulta (con Qwen en el notebook, ~60 tokens de entrada por segundo).
+    artefacto = proyecto.etapas[Etapa.PRODUCTO].artefacto
+    producto = {
+        clave: artefacto.get(clave) for clave in ("nombre_producto", "resumen", "problema", "contexto")
+        if artefacto.get(clave)
+    }
+    if usuarios := [u.get("nombre") for u in artefacto.get("usuarios") or [] if isinstance(u, dict) and u.get("nombre")]:
+        producto["usuarios"] = usuarios
+    contexto: dict = {
+        "idea_inicial": proyecto.idea_inicial,
+        "producto": producto,
+        "preguntas_respondidas": [
+            {"id": p.id, "texto": p.texto, "respuesta": (p.respuesta or "")[:200]}
+            for p in cobertura.preguntas_respondidas(proyecto, maximo=8)
+        ],
+    }
+    if falta is not None:
+        contexto["falta"] = {"campo": falta.campo, "que_falta": falta.que_falta}
+    if sin_orientacion:
+        contexto["sin_orientacion"] = [{"id": p.id, "texto": p.texto} for p in sin_orientacion]
+    texto = json.dumps(contexto, ensure_ascii=False, separators=(",", ":"))
+    return SISTEMA_COBERTURA, [{"role": "user", "content": f"CONTEXTO (JSON):\n{texto}"}]
 
 
 def construir_mensajes_preparacion(proyecto: Proyecto) -> list[dict]:

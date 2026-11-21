@@ -59,6 +59,9 @@ _VACIAS = {
 }
 
 
+_NEGACIONES = {"no", "sin", "nunca", "ni", "tampoco", "ningun", "ninguna", "ninguno", "nada"}
+
+
 def normalizar(texto: str) -> str:
     """Minúsculas, sin tildes y sin puntuación, para comparar citas sin exigir la misma ortografía."""
     sin_tildes = unicodedata.normalize("NFKD", texto)
@@ -102,7 +105,18 @@ def esta_respaldado(cita: str | None, textos_normalizados: list[str]) -> bool:
     if any(con_espacios in f" {t} " for t in textos_normalizados):
         return True
     palabras = _palabras_con_contenido(cita_n)
+    if not palabras:
+        return False
     if len(palabras) < PALABRAS_MINIMAS_PARAFRASIS:
+        # T127: una cita corta se acepta si TODAS sus palabras con contenido están en un mismo texto del
+        # usuario y no agrega una negación que él no escribió. Qwen citó «solo celular» de la respuesta
+        # «Desde el celular»: antes se exigía la cita exacta, el cambio se descartaba y el programa volvía a
+        # preguntar lo que el usuario acababa de responder.
+        negaciones = set(cita_n.split()) & _NEGACIONES
+        for texto in textos_normalizados:
+            presentes = set(texto.split())
+            if all(p in presentes for p in palabras) and negaciones <= presentes:
+                return True
         return False
     for texto in textos_normalizados:
         presentes = set(texto.split())
