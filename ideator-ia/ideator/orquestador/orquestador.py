@@ -33,7 +33,7 @@ from ideator.esquemas.comunes import (
 )
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import Cambio, RespuestaTurno, crear_modelo_propuesta
-from ideator.orquestador import agentes, cola, contradicciones, origen
+from ideator.orquestador import agentes, cobertura, cola, contradicciones, entendimiento, origen
 from ideator.orquestador.aplicar import aplicar_cambios, describir_error_validacion, extraer_json
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
@@ -86,6 +86,9 @@ class ResultadoTurno:
     preguntas_retiradas: list[Pregunta] = field(default_factory=list)
     reintentos: int = 0
     agente: Agente = Agente.ENTREVISTADOR  # T95: qué agente respondió
+    # T105: False si el mensaje no se entendió (teclas al azar). Entonces no se registró nada y `mensaje` es
+    # entendimiento.MENSAJE_NO_ENTENDI.
+    entendido: bool = True
 
 
 def necesita_inicio(proyecto: Proyecto) -> bool:
@@ -290,23 +293,58 @@ class Orquestador:
             salida.append(cambio.model_copy(update={"valor": valor}))
         return salida
 
-    def turno(self, mensaje_usuario: str) -> ResultadoTurno:
+    def turno(self, mensaje_usuario: str, texto_propio: str | None = None, opciones: list[str] | None = None) -> ResultadoTurno:
         """Mensaje libre (o respuesta a una pregunta). Lo atiende el agente de la etapa (T95): el Gestor de
-        pruebas en Pruebas y el Entrevistador en las demás."""
+        pruebas en Pruebas y el Entrevistador en las demás.
+
+        T105: `texto_propio` es lo que escribió el usuario, sin el prefijo «Respuesta a P-001 («…»): » (por
+        defecto, el mensaje entero), y `opciones` las de la pregunta que responde. Si el texto parece teclas
+        al azar, o la IA dice que no lo entendió y es un texto corto, se responde «Lo siento, no entendí…» y
+        no se registra nada más (ver orquestador/entendimiento.py)."""
         etapa = self.etapa
         self._verificar_editable(etapa)
         agente = agentes.agente_de_turno(etapa)
+        propio = mensaje_usuario if texto_propio is None else texto_propio
+        if entendimiento.parece_garabato(propio):
+            return self._no_entendido(etapa, mensaje_usuario, agente, 0, "filtro")
         sistema = construir_sistema(etapa, agente)
         mensajes = construir_mensajes(self.proyecto, etapa, mensaje_usuario, self.historial_turnos, agente)
+
+        def no_entendido(r: RespuestaTurno) -> bool:
+            return not r.entendido and entendimiento.se_puede_no_entender(propio, opciones)
+
         respuesta, plan, reintentos = self._llamar(
             RespuestaTurno,
             sistema,
             mensajes,
             "respuesta_turno",
-            lambda r: self._preparar_cambios(etapa, r.cambios, mensaje_usuario, agente=agente),
+            # Si no entendió, no se validan los cambios: se descartan todos.
+            lambda r: ([], None) if no_entendido(r) else self._preparar_cambios(etapa, r.cambios, mensaje_usuario, agente=agente),
             agente,
         )
-        return self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
+        if no_entendido(respuesta):
+            return self._no_entendido(etapa, mensaje_usuario, agente, reintentos, "ia")
+        resultado = self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
+        if self._respondiendo is None:  # al responder una pregunta, se completa después de cerrarla
+            self._completar_fila(etapa, resultado)
+        return resultado
+
+    def _completar_fila(self, etapa: Etapa, resultado: ResultadoTurno) -> None:
+        """T107: si la fila de Producto quedó vacía y al checklist le falta algo, el programa agrega la
+        pregunta de respaldo de la primera falta (sin otra llamada a la IA; ver orquestador/cobertura.py)."""
+        nueva = cobertura.completar_fila(self.proyecto, etapa)
+        if nueva is not None:
+            resultado.preguntas_nuevas.append(nueva)
+
+    def _no_entendido(self, etapa: Etapa, mensaje_usuario: str, agente: Agente, reintentos: int, quien: str) -> ResultadoTurno:
+        """T105: el mensaje no se entendió. Queda en la conversación con la respuesta «Lo siento, no entendí…»
+        y en la auditoría; no cambia el artefacto ni las preguntas."""
+        p = self.proyecto
+        texto = entendimiento.MENSAJE_NO_ENTENDI
+        p.registrar("mensaje_no_entendido", f"{'filtro' if quien == 'filtro' else 'la IA'}: {mensaje_usuario[:200]}", etapa)
+        p.mensajes.append(Mensaje(rol="usuario", etapa=etapa, contenido=mensaje_usuario))
+        p.mensajes.append(Mensaje(rol="asistente", etapa=etapa, contenido=texto, agente=agente))
+        return ResultadoTurno(mensaje=texto, reintentos=reintentos, agente=agente, entendido=False)
 
     def iniciar(self) -> ResultadoTurno:
         """Primer turno automático al crear el proyecto: la IA lee la idea inicial, registra lo que ya
@@ -344,7 +382,9 @@ class Orquestador:
             }
         )
         idea = (self.proyecto.idea_inicial or "").strip()
-        return self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos, Agente.ENTREVISTADOR)
+        resultado = self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos, Agente.ENTREVISTADOR)
+        self._completar_fila(etapa, resultado)
+        return resultado
 
     def proponer(self) -> ResultadoTurno:
         """La IA propone el artefacto completo de la etapa a partir de las aprobadas: el Constructor en las
@@ -392,9 +432,11 @@ class Orquestador:
         mensaje = f"Respuesta a {pregunta.id} («{pregunta.texto}»): {texto}"
         self._respondiendo = pregunta.id.upper()
         try:
-            resultado = self.turno(mensaje)
+            resultado = self.turno(mensaje, texto_propio=texto, opciones=pregunta.opciones)
         finally:
             self._respondiendo = None
+        if not resultado.entendido:
+            return resultado  # T105: la pregunta sigue abierta, esperando una respuesta que se entienda
         if pregunta.estado == EstadoPregunta.ABIERTA:
             pregunta.estado = EstadoPregunta.RESPONDIDA
             resultado.preguntas_resueltas.append(pregunta)
@@ -402,6 +444,7 @@ class Orquestador:
         # texto de la pregunta, queda en la conversación para la IA (T63). Esto también reemplaza el
         # texto de cierre automático (T57) o el mensaje completo que guarda _registrar.
         pregunta.respuesta = texto[:1000]
+        self._completar_fila(self.etapa, resultado)  # la etapa en la que se conversa
         return resultado
 
     def _registrar(

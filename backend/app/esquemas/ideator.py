@@ -185,6 +185,7 @@ class TurnoSalida(BaseModel):
     contradicciones: list[PreguntaSalida]
     reintentos: int
     agente: str = Field("entrevistador", description="Qué agente respondió (T95): entrevistador, constructor o pruebas.")
+    entendido: bool = Field(True, description="T105: false si el mensaje no se entendió; entonces no se registró nada.")
     resumen: ResumenIdeator
 
 

@@ -124,6 +124,7 @@ def _turno(db: Session, acceso: Acceso, contexto: ContextoIA, resultado) -> Turn
         contradicciones=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.contradicciones],
         reintentos=resultado.reintentos,
         agente=resultado.agente.value,
+        entendido=resultado.entendido,
         resumen=_resumen(db, acceso, contexto),
     )
 
@@ -264,8 +265,10 @@ def responder(
                 {"pregunta_en_pantalla": vista.id},
             )
         resultado = orq.responder(pregunta.id, datos.respuesta)
-        # La respuesta queda ligada a su pregunta y en la auditoría, con quién respondió (T70).
-        orq.proyecto.registrar("pregunta_respondida", f"{pregunta.id}: {pregunta.respuesta}", pregunta.etapa)
+        # La respuesta queda ligada a su pregunta y en la auditoría, con quién respondió (T70). Si no se
+        # entendió (T105), la pregunta sigue abierta y no se registra como respondida.
+        if resultado.entendido:
+            orq.proyecto.registrar("pregunta_respondida", f"{pregunta.id}: {pregunta.respuesta}", pregunta.etapa)
         return resultado
 
     resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
@@ -308,7 +311,12 @@ def modificar_respuesta(
             )
         if datos.respuesta == _PREFIJO_ANTIGUO.sub("", anterior).strip():
             raise ErrorApi(422, "RESPUESTA_SIN_CAMBIOS", "La respuesta nueva es igual a la actual.")
-        resultado = orq.turno(mensaje_de_correccion(pregunta, anterior, datos.respuesta))
+        resultado = orq.turno(
+            mensaje_de_correccion(pregunta, anterior, datos.respuesta),
+            texto_propio=datos.respuesta, opciones=pregunta.opciones,
+        )
+        if not resultado.entendido:
+            return resultado  # T105: no se entendió; la respuesta anterior sigue vigente.
         pregunta.respuesta = datos.respuesta[:1000]
         orq.proyecto.registrar(
             "respuesta_modificada", f"{pregunta.id}: «{anterior[:300]}» → «{pregunta.respuesta[:300]}»", pregunta.etapa,

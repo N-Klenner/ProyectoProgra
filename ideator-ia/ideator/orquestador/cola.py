@@ -34,12 +34,19 @@ PREFIJO_RETIRADA = "Ya no aplica"
 # Orden de prioridad de los campos de Producto (el mismo de PRIORIDADES_PRODUCTO en textos.py). Sirve para
 # elegir cuáles guardar cuando la IA propone más preguntas que el cupo. Un campo que no está va al final.
 PRIORIDAD_CAMPOS_PRODUCTO = (
-    ("problema", "resumen", "contexto", "resultados_esperados"),
+    ("problema", "resumen", "contexto"),
     ("usuarios",),
     ("seguridad",),  # cuentas e inicio de sesión
     ("integraciones",),  # de dónde salen los datos
     ("reglas_negocio",),  # transacciones
     ("plataformas",),
+    # T107: el resto de lo que exige el checklist, antes del nombre (que va al final).
+    ("resultados_esperados",),
+    ("mvp_incluye", "mvp_excluye"),
+    ("recorrido_principal",),
+    ("requisitos_funcionales",),
+    ("definiciones",),
+    ("casos_borde",),
     ("nombre_producto",),
 )
 

@@ -147,7 +147,9 @@ export function EspacioProyecto() {
       api.modificarRespuesta(id, pregunta.codigo, respuesta, pregunta.respuesta ?? ""),
     onSuccess: (turno, { pregunta }) => {
       alTurno(turno);
-      avisar(`Respuesta de ${pregunta.codigo} modificada.`, "ok");
+      // T105: si no se entendió la respuesta nueva, queda la anterior.
+      if (turno.entendido === false) avisar(`No se entendió la respuesta nueva de ${pregunta.codigo}; se mantuvo la anterior.`, "error");
+      else avisar(`Respuesta de ${pregunta.codigo} modificada.`, "ok");
     },
     onError: alFallar,
   });
@@ -343,10 +345,18 @@ export function EspacioProyecto() {
           ? "ThinkIT no tiene más preguntas por ahora. El siguiente paso es «Ejecutar auditoría final» en el panel Documentos: revisa el proyecto completo con tus últimas respuestas."
           : "ThinkIT no tiene más preguntas. Revisa «Antes de generar» en el panel Documentos para ver qué falta.";
     } else {
+      // T107: antes decía «no tiene preguntas pendientes… o aprobar la etapa» aunque faltaran campos de la
+      // etapa. Ahora cuenta lo que falta (sin lo que el owner dio por cumplido, T50).
+      const faltan = detalle.requisitos.length > 0
+        ? detalle.requisitos.filter((r) => !r.cumplido_a_mano).length
+        : detalle.pendientes.length;
+      const conPropuesta = CON_PROPUESTA.includes(tipo);
       siguientePaso =
-        detalle.faltantes_para_aprobar.length === 0
-          ? `ThinkIT no tiene preguntas pendientes en esta etapa. Puedes seguir conversando${CON_PROPUESTA.includes(tipo) ? ", pedir una propuesta completa" : ""} o aprobar la etapa.`
-          : "ThinkIT no tiene una pregunta en pantalla. Revisa «Para aprobar» para ver qué falta antes de aprobar la etapa.";
+        detalle.faltantes_para_aprobar.length > 0
+          ? "ThinkIT no tiene una pregunta en pantalla. Revisa «Para aprobar» para ver qué falta antes de aprobar la etapa."
+          : faltan > 0
+            ? `A esta etapa le ${faltan === 1 ? "falta 1 punto" : `faltan ${faltan} puntos`} (míralos en «Para aprobar»). Puedes completarlos conversando${conPropuesta ? " o con una propuesta completa" : ""}; solo el owner puede aprobarla así.`
+            : `ThinkIT no tiene preguntas pendientes en esta etapa. Puedes seguir conversando${conPropuesta ? ", pedir una propuesta completa" : ""} o aprobar la etapa.`;
     }
   }
 

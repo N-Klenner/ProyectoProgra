@@ -5,6 +5,7 @@ Reproduce lo que vio Nico en la prueba con LM Studio: P-005 y P-006 aparecieron 
 
 import json
 
+from ideator.orquestador.cobertura import es_de_respaldo  # T107: la pregunta de cobertura no es de la IA
 from ideator.esquemas.comunes import EstadoEtapa, EstadoPregunta, Etapa
 from ideator.orquestador import cola
 from ideator.orquestador.orquestador import Orquestador
@@ -98,7 +99,7 @@ def test_la_ia_retira_una_pregunta_que_ya_no_aplica(orquestador, proyecto, falso
     assert registro.estado == EstadoPregunta.DESCARTADA
     assert registro.respuesta == "Ya no aplica: No hay cuentas, así que no hay registro."
     assert cola.es_retirada(registro)
-    assert orquestador.fila() == []
+    assert [q for q in orquestador.fila() if not es_de_respaldo(q)] == []
     assert any(e.accion == "pregunta_retirada" for e in proyecto.auditoria)
 
 

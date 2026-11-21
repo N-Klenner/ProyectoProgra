@@ -212,6 +212,8 @@ export interface Turno {
   reintentos: number;
   /** T96: qué agente respondió. */
   agente?: Agente;
+  /** T105: false si el mensaje no se entendió; no se registró nada. */
+  entendido?: boolean;
   resumen: ResumenIdeator;
 }
 

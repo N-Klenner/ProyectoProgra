@@ -164,7 +164,8 @@ describe("espacio de trabajo con una pregunta a la vez", () => {
     expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.getByRole("article", { name: /P-005/ })).toBeInTheDocument();
     expect(screen.queryByRole("article", { name: /P-006/ })).not.toBeInTheDocument();
-    expect(screen.getByText("Después viene 1 pregunta más.")).toBeInTheDocument();
+    // T106: el aviso de la que viene después ya no está bajo el cuadro (queda en el índice y al pasar el mouse).
+    expect(document.querySelector(".redactor-pie .redactor-destino-texto")).toHaveAttribute("title", expect.stringContaining("después viene 1 pregunta más"));
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     // Se mantienen la orientación y las opciones de la pregunta en pantalla
     expect(screen.getByRole("button", { name: "Sí, con mapa integrado" })).toBeInTheDocument();

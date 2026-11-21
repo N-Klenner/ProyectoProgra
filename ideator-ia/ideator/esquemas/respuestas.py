@@ -76,6 +76,16 @@ class RetiroPregunta(Base):
 
 
 class RespuestaTurno(Base):
+    # T105: false solo si el mensaje del usuario no tiene ningún sentido posible (teclas al azar). Ver
+    # orquestador/entendimiento.py: con false no se registra nada y se responde «Lo siento, no entendí…».
+    entendido: bool = Field(
+        default=True,
+        description=(
+            "false SOLO si el último mensaje del usuario no tiene ningún significado posible (teclas al azar como "
+            "'adsada' o 'kjhkjh'). Respuestas cortas ('sí', 'no', 'ok', 'la segunda', un número), con faltas de "
+            "ortografía, en otro idioma o fuera de tema SÍ se entienden. Ante la duda, true."
+        ),
+    )
     mensaje: str = Field(description="Resumen breve para el usuario de lo registrado en este turno.")
     cambios: list[Cambio] = Field(default_factory=list)
     preguntas_nuevas: list[PreguntaNueva] = Field(default_factory=list)

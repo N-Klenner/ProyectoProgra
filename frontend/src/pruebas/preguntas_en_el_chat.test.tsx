@@ -101,7 +101,11 @@ describe("Conversacion con preguntas", () => {
 
   it("lo que se escribe abajo queda ligado a la pregunta en curso", async () => {
     const props = conversacion();
-    expect(document.querySelector(".redactor-destino-texto")).toHaveTextContent("Respondiendo a P-002 ¿Pregunta P-002?");
+    // T106: sin la franja «Respondiendo a…»; queda una marca discreta bajo el cuadro, con la pregunta al pasar el mouse.
+    const marca = document.querySelector(".redactor-pie .redactor-destino-texto");
+    expect(marca).toHaveTextContent("Responde a P-002");
+    expect(marca).toHaveAttribute("title", expect.stringContaining("¿Pregunta P-002?"));
+    expect(document.querySelector(".redactor-destino")).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Respuesta a P-002"), "Solo vecinos{Enter}");
     expect(props.alResponder).toHaveBeenCalledWith("P-002", "Solo vecinos");
     expect(props.alEnviar).not.toHaveBeenCalled();

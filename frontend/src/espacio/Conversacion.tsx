@@ -108,7 +108,6 @@ export function intercalar(mensajes: Mensaje[], preguntas: Pregunta[]): Elemento
   return elementos;
 }
 
-const recortar = (texto: string, largo = 70) => (texto.length > largo ? `${texto.slice(0, largo - 1)}…` : texto);
 
 function verTarjeta(codigo: string) {
   document.getElementById(idTarjeta(codigo))?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -300,40 +299,10 @@ export function Conversacion({
       <form className="redactor" onSubmit={enviar}>
         {puedeEscribir ? (
           <>
-            {puedeResponder && respondibles.length > 0 && (
-              <div className={`redactor-destino${destino ? " redactor-destino-pregunta" : ""}`}>
-                <span className="redactor-destino-texto">
-                  {destino ? (
-                    <>
-                      Respondiendo a{" "}
-                      <button type="button" className="mensaje-ligado" onClick={() => verTarjeta(destino.codigo)}>
-                        {destino.codigo}
-                      </button>{" "}
-                      <span className="secundario">{recortar(destino.texto)}</span>
-                    </>
-                  ) : (
-                    `Mensaje libre: no responde ${respondibles[0].codigo}.`
-                  )}
-                </span>
-                {/* Una sola pregunta a la vez (T75): se responde la que está en pantalla o se escribe un mensaje libre. */}
-                <button
-                  type="button"
-                  className="boton boton-texto boton-chico"
-                  onClick={() => elegir(destino ? null : respondibles[0].codigo)}
-                  disabled={Boolean(trabajando)}
-                >
-                  {destino ? "Escribir un mensaje libre" : `Volver a responder ${respondibles[0].codigo}`}
-                </button>
-                {enEspera > 0 && (
-                  <span className="redactor-espera pequeno secundario">
-                    {enEspera === 1 ? "Después viene 1 pregunta más." : `Después vienen ${enEspera} preguntas más.`}
-                  </span>
-                )}
-              </div>
-            )}
             <label className="oculto-visual" htmlFor="mensaje">
               {destino ? `Respuesta a ${destino.codigo}` : "Mensaje para ThinkIT"}
             </label>
+            {/* T106: sin la franja «Respondiendo a…»: un cuadro más grande, con el botón a su altura. */}
             <div className="redactor-fila">
               <textarea
                 id="mensaje"
@@ -345,12 +314,44 @@ export function Conversacion({
                 placeholder="Escribe tu mensaje"
                 maxLength={10000}
                 disabled={Boolean(trabajando)}
-                rows={2}
+                rows={4}
               />
-              <button type="submit" className="boton" disabled={Boolean(trabajando) || !texto.trim()}>
+              <button type="submit" className="boton redactor-enviar" disabled={Boolean(trabajando) || !texto.trim()}>
                 {destino ? "Responder" : "Enviar"}
               </button>
             </div>
+            {puedeResponder && respondibles.length > 0 && (
+              <div className="redactor-pie pequeno">
+                {/* Qué responde el cuadro, discreto (T106). Una sola pregunta a la vez (T75). */}
+                <span
+                  className="redactor-destino-texto secundario"
+                  title={
+                    destino
+                      ? `${destino.texto}${enEspera > 0 ? ` (${enEspera === 1 ? "después viene 1 pregunta más" : `después vienen ${enEspera} preguntas más`})` : ""}`
+                      : undefined
+                  }
+                >
+                  {destino ? (
+                    <>
+                      Responde a{" "}
+                      <button type="button" className="mensaje-ligado" onClick={() => verTarjeta(destino.codigo)}>
+                        {destino.codigo}
+                      </button>
+                    </>
+                  ) : (
+                    `Mensaje libre: no responde ${respondibles[0].codigo}.`
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="boton boton-texto boton-chico redactor-cambiar"
+                  onClick={() => elegir(destino ? null : respondibles[0].codigo)}
+                  disabled={Boolean(trabajando)}
+                >
+                  {destino ? "Escribir un mensaje libre" : `Volver a responder ${respondibles[0].codigo}`}
+                </button>
+              </div>
+            )}
           </>
         ) : (
           <p className="secundario pequeno">{motivoNoEscribir}</p>

@@ -91,7 +91,13 @@ PRIORIDADES_PRODUCTO = """\
   4. De dónde salen los datos (los ingresa el usuario, se obtienen de terceros, de sensores, etc.).
   5. Si hay transacciones (compras, pagos, reservas).
   6. En qué plataforma se usa (web, móvil, escritorio).
-  7. El nombre del producto."""
+  7. Cómo se sabrá que el producto cumple su propósito (resultados esperados).
+  8. Qué incluye la primera versión y qué queda para más adelante.
+  9. El recorrido principal: los pasos que sigue una persona para lograr lo principal.
+  10. Los requisitos: qué acciones permite el producto y cómo se comprueba cada una.
+  11. Las reglas y los términos con un significado preciso (qué cuenta como qué, límites, plazos).
+  12. Los casos borde: qué pasa cuando algo falla, falta o no está permitido.
+  13. El nombre del producto."""
 
 ETAPAS: dict[Etapa, dict[str, str]] = {
     Etapa.PRODUCTO: {
@@ -109,6 +115,9 @@ propongas funciones ni soluciones hasta saber qué quiere lograr el usuario.
   Las preguntas 1 a 6 son las que más cambian el producto y las únicas candidatas naturales a bloqueante. \
 El nombre se pregunta siempre (puede ser provisional), pero al final.
 - No te quedes en una lista de funciones: entiende la necesidad que origina el proyecto.
+- Mientras falte algo de "PARA COMPLETAR LA ETAPA" o de "pendientes", la etapa no está lista: deja siempre \
+al menos una pregunta en "preguntas_nuevas" sobre lo siguiente que falta, en el orden de arriba. Pregunta \
+cada cosa con palabras del producto que describió el usuario, sin suponer la respuesta.
 - No llenes campos con lo que suena razonable: cada campo de esta etapa es una decisión del usuario y se \
 registra solo con sus palabras como respaldo (regla 9). Un campo vacío es mejor que uno inventado.
 - Cuando tengas suficiente información, propón el alcance del MVP (incluye y excluye) y el recorrido \
@@ -353,6 +362,16 @@ como supuestos. Escribe en español. Si no encuentras vacíos relevantes, devuel
 # ---------------------------------------------------------------------------
 
 # Cómo se escribe una pregunta para el usuario: lo comparten los tres agentes (resume las reglas 2 a 5).
+# T105: para los agentes que reciben mensajes del usuario (Entrevistador y Gestor de pruebas).
+REGLA_ENTENDIDO = """\
+MENSAJES SIN SENTIDO
+Si el último mensaje del usuario no tiene ningún significado posible (teclas al azar como "adsada" o \
+"kjhkjh"), responde con "entendido": false y deja todo lo demás vacío. No lo interpretes como una orden ni \
+como un "sigue adelante". Respuestas cortas ("sí", "no", "ok", "dale", "la segunda", un número), mensajes \
+con faltas de ortografía, en otro idioma o fuera de tema SÍ se entienden: respóndelos normalmente con \
+"entendido": true. Ante la duda, "entendido": true.
+"""
+
 FORMATO_PREGUNTAS = """\
 PREGUNTAS AL USUARIO
 - El usuario ve UNA sola pregunta a la vez y no sabe de software. Agrega en "preguntas_nuevas" como máximo \

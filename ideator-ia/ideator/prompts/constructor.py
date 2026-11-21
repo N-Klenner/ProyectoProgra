@@ -14,7 +14,7 @@ from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, Agente, Estado
 from ideator.esquemas.proyecto import Proyecto
 from ideator.orquestador import agentes, cola
 from ideator.orquestador.compuertas import pendientes
-from ideator.prompts.textos import ETAPAS, SISTEMA_PREPARACION
+from ideator.prompts.textos import ETAPAS, REGLA_ENTENDIDO, SISTEMA_PREPARACION
 
 
 def construir_sistema(etapa: Etapa, agente: Agente | None = None) -> str:
@@ -25,14 +25,21 @@ def construir_sistema(etapa: Etapa, agente: Agente | None = None) -> str:
     agente = agente or agentes.agente_de_turno(etapa)
     textos = ETAPAS[etapa]
     numero = ORDEN_ETAPAS.index(etapa) + 1
+    # T105: quien recibe los mensajes del usuario en esta etapa sabe qué hacer con uno sin sentido.
+    entendido = f"{REGLA_ENTENDIDO}\n" if agente == agentes.agente_de_turno(etapa) else ""
     return (
         f"{agentes.reglas(agente)}\n"
+        f"{entendido}"
         f"ETAPA ACTUAL: {numero} de {len(ORDEN_ETAPAS)}, {NOMBRES_ETAPA[etapa]}\n"
         f"OBJETIVO: {textos['objetivo']}\n\n"
         f"CÓMO TRABAJAR EN ESTA ETAPA:\n{textos['guia']}\n\n"
         f"PARA COMPLETAR LA ETAPA SE NECESITA: {textos['checklist']}\n"
-        "La etapa se puede aprobar sin todo lo anterior (queda como pendiente), pero no con preguntas "
-        "bloqueantes abiertas. Los pendientes se exigen antes de generar los documentos.\n"
+        # T107: antes decía «se puede aprobar sin todo lo anterior», y un modelo chico lo tomaba como permiso
+        # para dejar de preguntar. Desde T92 solo el owner aprueba con pendientes.
+        "Mientras falte algo de lo anterior, la etapa no está lista: sigue completándolo (pregunta lo que "
+        "decide el usuario; lo técnico decídelo tú y déjalo en supuestos). Nadie la aprueba con preguntas "
+        "bloqueantes abiertas; con pendientes, solo el owner, y los pendientes se exigen antes de generar los "
+        "documentos.\n"
     )
 
 

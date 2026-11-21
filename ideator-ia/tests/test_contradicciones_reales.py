@@ -7,6 +7,7 @@ sugerencia «No requiere acción correctiva.».
 
 import pytest
 
+from ideator.orquestador.cobertura import es_de_respaldo  # T107: la pregunta de cobertura no es de la IA
 from ideator.esquemas.respuestas import ContradiccionDetectada
 from ideator.orquestador.contradicciones import motivo_descarte, opciones
 
@@ -35,7 +36,7 @@ def _turno(falso, orquestador, *contradicciones):
 def test_p004_no_se_le_pregunta_al_usuario(orquestador, proyecto, falso):
     resultado = _turno(falso, orquestador, P004)
     assert resultado.contradicciones == []
-    assert proyecto.preguntas == []
+    assert [q for q in proyecto.preguntas if not es_de_respaldo(q)] == []
     descartes = [e.detalle for e in proyecto.auditoria if e.accion == "contradiccion_descartada"]
     assert len(descartes) == 1 and descartes[0].startswith("la misma IA dice que no es una contradicción")
 

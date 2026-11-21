@@ -89,5 +89,7 @@ def test_p004_no_llega_a_la_pantalla(ana, proyecto, ia):
         url(proyecto, "/etapas/producto/mensajes"), json={"contenido": "Quiero comparar precios y ver el stock"}
     ).json()
     assert turno["contradicciones"] == []
-    assert turno["resumen"]["pregunta_en_pantalla"] is None
-    assert ana.get(url(proyecto, "/preguntas")).json() == []
+    # T107: con Producto vacío, en pantalla queda la pregunta de cobertura del programa, nunca la contradicción.
+    preguntas = ana.get(url(proyecto, "/preguntas")).json()
+    assert not any(p["texto"].startswith("Contradicción") for p in preguntas)
+    assert [p["texto"] for p in preguntas] == ["¿Qué problema principal quieres resolver con este producto?"]
