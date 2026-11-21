@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import httpx
 
 from app.config import Config
-from app.sso_google import URL_JWKS
+from app.sso_google import MARGEN_RELOJ_S, URL_JWKS
 
 RUTA_CALLBACK = "/auth/google/callback"
 
@@ -97,6 +99,31 @@ def revisar_red(cliente: httpx.Client | None = None) -> Resultado:
         return Resultado("error", f"El backend no llega a Google ({error.__class__.__name__}). Revisa la conexión a internet del equipo o de Docker.")
 
 
+def revisar_reloj(cliente: httpx.Client | None = None, ahora: float | None = None) -> Resultado:
+    """T121: compara la hora de este equipo con la de Google (cabecera Date de su respuesta).
+
+    Si el reloj está atrasado, Google entrega un id_token "del futuro" y el inicio de sesión falla con
+    «Google rechazó el inicio de sesión». Con Docker Desktop en Windows pasa tras suspender el notebook.
+    """
+    try:
+        cliente = cliente or httpx.Client(timeout=10)
+        fecha = cliente.get(URL_JWKS).headers.get("date")
+        hora_google = parsedate_to_datetime(fecha).timestamp()
+    except Exception as error:
+        return Resultado("aviso", f"No se pudo comparar la hora con Google ({error.__class__.__name__}).")
+    diferencia = (time.time() if ahora is None else ahora) - hora_google
+    if abs(diferencia) > MARGEN_RELOJ_S:
+        sentido = "atrasado" if diferencia < 0 else "adelantado"
+        return Resultado(
+            "error",
+            f"El reloj de este equipo está {sentido} {abs(int(diferencia))} s respecto de Google: el inicio de sesión "
+            "con Google va a fallar. Con Docker en Windows: wsl --shutdown, abre Docker Desktop y docker compose up -d.",
+        )
+    if abs(diferencia) > 30:
+        return Resultado("aviso", f"El reloj de este equipo difiere {abs(int(diferencia))} s de Google; aún se tolera, pero conviene sincronizarlo.")
+    return Resultado("ok", "La hora de este equipo coincide con la de Google.")
+
+
 def recordatorios(config: Config) -> list[str]:
     entrada = config.frontend_url.rstrip("/")
     return [
@@ -112,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     resultados = revisar_configuracion(config)
     if "--sin-red" not in (argv if argv is not None else sys.argv[1:]):
         resultados.append(revisar_red())
+        resultados.append(revisar_reloj())
     marcas = {"ok": "[OK]   ", "aviso": "[AVISO]", "error": "[ERROR]"}
     print("Revisión del inicio de sesión con Google\n")
     for r in resultados:

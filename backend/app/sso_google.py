@@ -24,6 +24,12 @@ URL_TOKEN = "https://oauth2.googleapis.com/token"
 URL_JWKS = "https://www.googleapis.com/oauth2/v3/certs"
 EMISORES = ("https://accounts.google.com", "accounts.google.com")
 
+# T121: tolerancia al validar las fechas del id_token (iat y exp). Sin ella, si el reloj del equipo que
+# corre la API está atrasado aunque sea un segundo respecto de Google, el token "todavía no es válido"
+# y Google parece rechazar el inicio de sesión. Pasa mucho con Docker Desktop en Windows después de
+# suspender el notebook: el reloj de la máquina virtual queda atrás. 5 minutos es el margen habitual.
+MARGEN_RELOJ_S = 300
+
 
 class ErrorSSO(Exception):
     """El proveedor rechazó el código o el id_token no es válido."""
@@ -88,9 +94,16 @@ class ProveedorGoogle:
             )
         except httpx.HTTPError as error:
             raise ErrorSSO(f"No se pudo contactar a Google: {error}") from error
-        if respuesta.status_code != 200 or "id_token" not in respuesta.json():
-            raise ErrorSSO(f"Google rechazó el código ({respuesta.status_code}).")
-        return self.validar_id_token(respuesta.json()["id_token"], nonce)
+        try:
+            cuerpo = respuesta.json()
+        except ValueError:
+            cuerpo = {}
+        if respuesta.status_code != 200 or "id_token" not in cuerpo:
+            # T121: el motivo que da Google (invalid_grant, invalid_client, redirect_uri_mismatch...) va al
+            # log; antes se perdía y no había cómo saber por qué falló.
+            motivo = cuerpo.get("error_description") or cuerpo.get("error") or "sin detalle"
+            raise ErrorSSO(f"Google rechazó el código ({respuesta.status_code}): {motivo}.")
+        return self.validar_id_token(cuerpo["id_token"], nonce)
 
     def validar_id_token(self, id_token: str, nonce: str) -> DatosGoogle:
         try:
@@ -101,7 +114,19 @@ class ProveedorGoogle:
                 algorithms=["RS256"],
                 audience=self.client_id,
                 options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+                leeway=MARGEN_RELOJ_S,
             )
+        except jwt.ImmatureSignatureError as error:
+            raise ErrorSSO(
+                "id_token con fecha futura: el reloj del equipo de la API está atrasado más de "
+                f"{MARGEN_RELOJ_S // 60} minutos. Sincroniza la hora (con Docker en Windows: wsl --shutdown "
+                "y vuelve a abrir Docker Desktop)."
+            ) from error
+        except jwt.ExpiredSignatureError as error:
+            raise ErrorSSO(
+                "id_token vencido: o el reloj del equipo de la API está adelantado, o la respuesta de Google "
+                "tardó demasiado. Revisa la hora del equipo."
+            ) from error
         except jwt.PyJWTError as error:
             raise ErrorSSO(f"id_token inválido: {error}") from error
         if datos.get("iss") not in EMISORES:

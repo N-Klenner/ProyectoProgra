@@ -7,7 +7,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.seguridad import COOKIE_SESION
-from app.sso_google import DatosGoogle, ErrorSSO, ProveedorGoogle, generar_pkce
+from app.sso_google import MARGEN_RELOJ_S, DatosGoogle, ErrorSSO, ProveedorGoogle, generar_pkce
 
 from conftest import FRONT, parametros
 
@@ -168,7 +168,7 @@ def test_proveedor_valida_id_token_y_envia_pkce(claves):
 
 @pytest.mark.parametrize(
     "cambios",
-    [{"aud": "otra-app"}, {"iss": "https://malicioso.test"}, {"nonce": "otro"}, {"exp": int(time.time()) - 10}],
+    [{"aud": "otra-app"}, {"iss": "https://malicioso.test"}, {"nonce": "otro"}, {"exp": int(time.time()) - MARGEN_RELOJ_S - 10}],
 )
 def test_proveedor_rechaza_id_token_invalido(claves, cambios):
     proveedor, _ = _proveedor(claves, _id_token(claves[0], **cambios))
