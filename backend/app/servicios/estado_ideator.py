@@ -38,8 +38,11 @@ from app.servicios import auditoria, proyectos
 T = TypeVar("T")
 
 # Código del núcleo → estado HTTP. Lo no listado responde 409.
+# T109: antes era 502. Un 502 lo puede reemplazar el túnel o Vercel por su propia página de error, y la
+# interfaz lo mostraba como «no se pudo llegar a la API» (parecía un problema del túnel). La API sí respondió:
+# fue la IA la que no entregó algo usable. 422 pasa intacto por el túnel y llega con su mensaje.
 ESTADO_HTTP = {
-    "IA_RESPUESTA_INVALIDA": 502,
+    "IA_RESPUESTA_INVALIDA": 422,
     "PREGUNTA_NO_ENCONTRADA": 404,
 }
 
@@ -314,6 +317,14 @@ def liberar_bloqueo(db: Session, proyecto_id: uuid.UUID, usuario_id: uuid.UUID) 
 def traducir(error: ErrorIdeator | ErrorProveedor) -> ErrorApi:
     if isinstance(error, ErrorProveedor):
         return ErrorApi(503, "IA_NO_DISPONIBLE", f"No se pudo usar la IA: {error}")
+    if error.codigo == "IA_RESPUESTA_INVALIDA":
+        # T109: un mensaje para el equipo; el detalle técnico (qué falló en cada intento) queda en `detalles`.
+        return ErrorApi(
+            422, error.codigo,
+            "La IA respondió con un formato que ThinkIT no pudo usar, ni siquiera después de reintentar. No se "
+            "guardó nada y lo que escribiste volvió al cuadro: envíalo de nuevo. Si se repite, escríbelo con otras palabras.",
+            [str(error), *(error.detalles or [])],
+        )
     return ErrorApi(ESTADO_HTTP.get(error.codigo, 409), error.codigo, str(error), error.detalles)
 
 

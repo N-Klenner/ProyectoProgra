@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import get_origin
+from typing import get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -14,6 +14,7 @@ from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, Agente, Estado
 from ideator.esquemas.proyecto import Proyecto
 from ideator.orquestador import agentes, cola
 from ideator.orquestador.compuertas import pendientes
+from ideator.orquestador.traspaso import decisiones_del_cliente
 from ideator.prompts.textos import ETAPAS, REGLA_ENTENDIDO, SISTEMA_PREPARACION
 
 
@@ -47,14 +48,38 @@ def construir_sistema_preparacion() -> str:
     return SISTEMA_PREPARACION
 
 
+def _nombre_tipo(anotacion) -> str:
+    tipo = str(anotacion) if get_origin(anotacion) else getattr(anotacion, "__name__", str(anotacion))
+    return re.sub(r"[\w.]*\.(\w+)", r"\1", tipo)  # quita prefijos de módulo
+
+
+def _modelo_interno(anotacion) -> type[BaseModel] | None:
+    """El modelo de un campo compuesto (list[ResultadoEsperado] -> ResultadoEsperado), si lo hay."""
+    if isinstance(anotacion, type) and issubclass(anotacion, BaseModel):
+        return anotacion
+    for argumento in get_args(anotacion):
+        interno = _modelo_interno(argumento)
+        if interno is not None:
+            return interno
+    return None
+
+
 def descripcion_campos(modelo: type[BaseModel]) -> dict[str, str]:
-    """Campos de primer nivel del artefacto con su descripción, para guiar a la IA."""
+    """Campos de primer nivel del artefacto con su descripción, para guiar a la IA.
+
+    T109: en los campos compuestos se agrega su forma («Cada elemento: {criterio: str, meta: str}»). Antes
+    la IA solo veía «list[ResultadoEsperado]» y adivinaba la estructura: Qwen inventó una «meta» como objeto
+    y el turno falló tres veces seguidas.
+    """
     campos = {}
     for nombre, campo in modelo.model_fields.items():
-        anotacion = campo.annotation
-        tipo = str(anotacion) if get_origin(anotacion) else getattr(anotacion, "__name__", str(anotacion))
-        tipo = re.sub(r"[\w.]*\.(\w+)", r"\1", tipo)  # quita prefijos de módulo
-        campos[nombre] = f"{tipo}. {campo.description or ''}".strip()
+        texto = f"{_nombre_tipo(campo.annotation)}. {campo.description or ''}".strip()
+        interno = _modelo_interno(campo.annotation)
+        if interno is not None:
+            forma = ", ".join(f"{n}: {_nombre_tipo(c.annotation)}" for n, c in interno.model_fields.items())
+            prefijo = "Cada elemento" if get_origin(campo.annotation) in (list, tuple, set) else "Forma"
+            texto += f" {prefijo}: {{{forma}}}."
+        campos[nombre] = texto
     return campos
 
 
@@ -107,7 +132,7 @@ def fila_para_la_ia(proyecto: Proyecto, etapa: Etapa) -> list[dict]:
 def contexto_proyecto(proyecto: Proyecto, etapa: Etapa, agente: Agente | None = None) -> dict:
     """Contexto en JSON que recibe la IA. Con `agente`, recortado a lo que ese agente usa (T95)."""
     contexto = _contexto_general(proyecto, etapa)
-    return agentes.recortar_contexto(agente, etapa, contexto) if agente else contexto
+    return agentes.recortar_contexto(agente, etapa, contexto, proyecto) if agente else contexto
 
 
 def _contexto_general(proyecto: Proyecto, etapa: Etapa) -> dict:
@@ -190,6 +215,10 @@ def construir_mensajes_preparacion(proyecto: Proyecto) -> list[dict]:
         "supuestos": [s.texto for s in proyecto.supuestos],
         "preguntas_ya_respondidas": [
             {"texto": p.texto, "respuesta": p.respuesta} for p in proyecto.preguntas if p.respuesta
+        ],
+        # T108: también los mensajes libres del cliente, para que la auditoría no los pase por alto.
+        "mensajes_del_cliente": [
+            d["mensaje"] for d in decisiones_del_cliente(proyecto, Etapa.REVISION) if "mensaje" in d
         ],
     }
     texto = json.dumps(datos, ensure_ascii=False, separators=(",", ":"))

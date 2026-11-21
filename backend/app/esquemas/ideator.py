@@ -41,6 +41,13 @@ class ResumenIdeator(BaseModel):
         False,
         description="Proyecto recién creado: la interfaz debe llamar a POST /ideator/iniciar para que la IA haga la primera pregunta.",
     )
+    necesita_propuesta: bool = Field(
+        False,
+        description=(
+            "T108: la etapa actual (Datos, API, Frontend, Pruebas o Arquitectura) está recién abierta: la interfaz "
+            "debe llamar a POST /etapas/{tipo}/proponer?automatica=true para que su agente la proponga."
+        ),
+    )
     # Una sola pregunta a la vez (T72/T74): la que se muestra en la etapa actual y cuántas esperan detrás.
     pregunta_en_pantalla: str | None = Field(
         None, description="Código de la única pregunta abierta que se muestra ahora (la primera de la fila).",

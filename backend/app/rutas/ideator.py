@@ -231,6 +231,11 @@ def iniciar(
 @router.post("/etapas/{tipo}/proponer", response_model=TurnoSalida, summary="La IA propone el artefacto completo de la etapa")
 def proponer(
     tipo: str,
+    automatica: bool = Query(
+        False,
+        description="T108: true cuando la interfaz la pide sola al entrar a la etapa (`necesita_propuesta`); "
+        "si la etapa ya se empezó a trabajar, 409 YA_INICIADO.",
+    ),
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
@@ -239,7 +244,7 @@ def proponer(
 
     def operacion(orq: Orquestador):
         _exigir_actual(orq, etapa)
-        return orq.proponer()
+        return orq.proponer(automatica=automatica)
 
     resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
     return _turno(db, acceso, contexto, resultado)

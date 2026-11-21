@@ -23,6 +23,8 @@ interface Props {
   alEnviar: (contenido: string) => void | boolean | Promise<boolean>;
   errorInicio?: string | null; // la IA no pudo iniciar sola la conversación al crear el proyecto
   alReintentarInicio?: () => void;
+  /** T109: el último envío falló en la IA (o no llegó a la API). Queda a la vista hasta el próximo envío. */
+  errorIA?: string | null;
 
   // --- Preguntas en el chat (T70) ---
   /** Preguntas de la etapa: se muestran como tarjetas, intercaladas con los mensajes. */
@@ -45,6 +47,8 @@ interface Props {
  *  se mostraba como una acción (T64). */
 export const ACCIONES = new Map<string, string>([
   ["[Pedí una propuesta completa de esta etapa]", "pidió una propuesta completa de esta etapa"],
+  // T108: al entrar a una etapa vacía, su agente la propone solo.
+  ["[Propuesta automática al entrar a la etapa]", "entró a la etapa y ThinkIT preparó una propuesta completa"],
 ]);
 
 const INVITACION: Record<string, string> = {
@@ -168,6 +172,7 @@ export function Conversacion({
   alEnviar,
   errorInicio = null,
   alReintentarInicio,
+  errorIA = null,
   preguntas = [],
   respondibles = [],
   objetivo = null,
@@ -229,6 +234,11 @@ export function Conversacion({
                 </button>
               </div>
             )}
+          </div>
+        )}
+        {errorIA && !trabajando && !textoPendiente && (
+          <div className="aviso aviso-error" role="alert" data-testid="error-ia">
+            {errorIA}
           </div>
         )}
         {intercalar(mensajes, preguntas).map((elemento) => {

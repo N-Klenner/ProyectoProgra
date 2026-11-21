@@ -59,7 +59,8 @@ export const api = {
   mensajes: (id: string, tipo: TipoEtapa) => get<Mensaje[]>(`${p(id)}/etapas/${tipo}/mensajes?limite=200`),
   enviarMensaje: (id: string, tipo: TipoEtapa, contenido: string) => post<Turno>(`${p(id)}/etapas/${tipo}/mensajes`, { contenido }),
   iniciar: (id: string) => post<Turno>(`${p(id)}/ideator/iniciar`),
-  proponer: (id: string, tipo: TipoEtapa) => post<Turno>(`${p(id)}/etapas/${tipo}/proponer`),
+  proponer: (id: string, tipo: TipoEtapa, automatica = false) =>
+    post<Turno>(`${p(id)}/etapas/${tipo}/proponer${automatica ? "?automatica=true" : ""}`),
   editarArtefacto: (id: string, tipo: TipoEtapa, artefacto: unknown, version: number) =>
     put<EtapaDetalle>(`${p(id)}/etapas/${tipo}/artefacto`, { artefacto, version }),
   marcarRequisito: (id: string, tipo: TipoEtapa, texto: string, cumplido: boolean, version: number) =>

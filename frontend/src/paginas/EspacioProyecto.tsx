@@ -88,7 +88,19 @@ export function EspacioProyecto() {
     cliente.invalidateQueries({ queryKey: ["preguntas", id] });
   }, [firma, cliente, id]);
 
+  // T109: si el envío falló en la IA, el aviso queda en el chat (no solo unos segundos arriba) y explica qué
+  // pasó: lo escrito volvió al cuadro (T61) y basta con volver a enviarlo.
+  const [errorIA, setErrorIA] = useState<string | null>(null);
+  useEffect(() => setErrorIA(null), [tipo]);
   const alFallar = (error: unknown) => {
+    if (error instanceof ErrorApi && ["IA_RESPUESTA_INVALIDA", "IA_NO_DISPONIBLE", "SIN_CONEXION"].includes(error.codigo)) {
+      setErrorIA(
+        error.codigo === "IA_RESPUESTA_INVALIDA"
+          ? error.message
+          : `${error.message} Lo que escribiste volvió al cuadro: envíalo de nuevo cuando se resuelva.`,
+      );
+      return; // el aviso queda en el chat; no se repite arriba
+    }
     // T90: el túnel cortó la espera, pero la API sigue con el pedido. No es un error: el indicador sigue
     // por resumen.ocupado y, al liberarse el proyecto, se recarga lo que la IA haya cambiado.
     if (esRespuestaDemorada(error)) {
@@ -100,6 +112,7 @@ export function EspacioProyecto() {
     if (error instanceof ErrorApi && ["PROYECTO_OCUPADO", "ETAPA_NO_ACTUAL", "VERSION_DESACTUALIZADA", "PREGUNTA_NO_ABIERTA", "PREGUNTA_EN_ESPERA"].includes(error.codigo)) refrescar();
   };
   const alTurno = (turno: Turno) => {
+    setErrorIA(null);
     setUltimoTurno(turno);
     cliente.setQueryData(["resumen", id], turno.resumen);
     refrescar();
@@ -140,6 +153,31 @@ export function EspacioProyecto() {
 
   const enviar = useMutation({ mutationFn: (contenido: string) => api.enviarMensaje(id, tipo!, contenido), onSuccess: alTurno, onError: alFallar });
   const proponer = useMutation({ mutationFn: () => api.proponer(id, tipo!), onSuccess: alTurno, onError: alFallar });
+  // T108: al entrar a una etapa técnica recién abierta, su agente (el Constructor, o el Gestor en Pruebas)
+  // la propone solo, igual que el primer turno de Producto. Una vez por etapa y pestaña.
+  const propuestasAutomaticas = useRef(new Set<string>());
+  const proponerSola = useMutation({
+    mutationFn: (etapa: TipoEtapa) => api.proponer(id, etapa, true),
+    onSuccess: alTurno,
+    onError: (error, etapa) => {
+      if (esRespuestaDemorada(error)) cliente.invalidateQueries({ queryKey: ["resumen", id] });
+      else if (error instanceof ErrorApi && error.codigo === "PROYECTO_OCUPADO") {
+        propuestasAutomaticas.current.delete(`${id}:${etapa}`); // al liberarse, si sigue vacía, se intenta de nuevo
+        refrescar();
+      } else if (error instanceof ErrorApi && error.codigo === "YA_INICIADO") refrescar();
+      else alFallar(error);
+    },
+  });
+  const etapaActual = resumen.data?.etapa_actual;
+  const debeProponer =
+    Boolean(resumen.data?.necesita_propuesta) && !resumen.data?.ocupado && Boolean(etapaActual) && tipo === etapaActual &&
+    Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
+  useEffect(() => {
+    const clave = `${id}:${etapaActual}`;
+    if (!debeProponer || !etapaActual || propuestasAutomaticas.current.has(clave)) return;
+    propuestasAutomaticas.current.add(clave);
+    proponerSola.mutate(etapaActual);
+  }, [debeProponer, id, etapaActual]);
   const responder = useMutation({ mutationFn: ({ codigo, respuesta }: { codigo: string; respuesta: string }) => api.responder(id, codigo, respuesta), onSuccess: alTurno, onError: alFallar });
   // Modificar una respuesta (T70): pasa por la IA para que actualice lo que dependía de la anterior.
   const modificar = useMutation({
@@ -237,6 +275,7 @@ export function EspacioProyecto() {
     [iniciar, "ThinkIT está leyendo tu idea y preparando la primera pregunta"],
     [enviar, "ThinkIT está leyendo tu mensaje y pensando la respuesta"],
     [proponer, "ThinkIT está preparando una propuesta completa"],
+    [proponerSola, "ThinkIT está preparando la propuesta de esta etapa a partir de lo que ya decidiste"],
     [responder, "ThinkIT está registrando tu respuesta y pensando la siguiente pregunta"],
     [modificar, "ThinkIT está registrando el cambio de respuesta"],
     [preparar, "ThinkIT está ejecutando la auditoría final del proyecto completo"],
@@ -431,6 +470,7 @@ export function EspacioProyecto() {
               alEnviar={(contenido) => enviar.mutateAsync(contenido).then(() => true, esRespuestaDemorada)}
               errorInicio={errorInicio && resumen.data.necesita_inicio && esActual ? errorInicio : null}
               alReintentarInicio={reintentarInicio}
+              errorIA={errorIA}
               preguntas={preguntasChat}
               respondibles={respondibles}
               objetivo={objetivo}

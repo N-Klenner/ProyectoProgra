@@ -105,6 +105,27 @@ def necesita_inicio(proyecto: Proyecto) -> bool:
     )
 
 
+# Lo que queda como mensaje del usuario cuando ThinkIT arma sola la propuesta al entrar a la etapa (T108).
+MENSAJE_PROPUESTA_AUTOMATICA = "[Propuesta automática al entrar a la etapa]"
+
+
+def necesita_propuesta(proyecto: Proyecto) -> bool:
+    """True si la etapa actual es de las que se proponen (Datos, API, Frontend, Pruebas y Arquitectura) y
+    nadie la ha trabajado todavía: ni versión, ni mensajes, ni preguntas.
+
+    T108: entonces su agente (el Constructor, o el Gestor en Pruebas) arma la propuesta solo, igual que el
+    primer turno de Producto (T53), sin esperar a que alguien pulse «Pedir una propuesta completa».
+    """
+    etapa = proyecto.etapa_actual
+    return (
+        etapa in ETAPAS_CON_PROPUESTA
+        and proyecto.estado(etapa) == EstadoEtapa.EN_CURSO
+        and proyecto.etapas[etapa].version == 0
+        and not proyecto.mensajes_de(etapa)
+        and not any(p.etapa == etapa for p in proyecto.preguntas)
+    )
+
+
 def acotar_pregunta(texto: str) -> str:
     """Deja solo la primera interrogación de una pregunta que trae varias (T69).
 
@@ -386,13 +407,17 @@ class Orquestador:
         self._completar_fila(etapa, resultado)
         return resultado
 
-    def proponer(self) -> ResultadoTurno:
+    def proponer(self, automatica: bool = False) -> ResultadoTurno:
         """La IA propone el artefacto completo de la etapa a partir de las aprobadas: el Constructor en las
         etapas técnicas y el Gestor de pruebas en Pruebas (T95)."""
         etapa = self.etapa
         self._verificar_editable(etapa)
         if etapa not in ETAPAS_CON_PROPUESTA:
             raise ErrorIdeator("La propuesta automática está disponible en las etapas Datos, API, Frontend, Pruebas y Arquitectura.", "PROPUESTA_NO_DISPONIBLE")
+        if automatica and not necesita_propuesta(self.proyecto):
+            # T108: la propuesta automática es solo para una etapa recién abierta (otro integrante pudo
+            # haberla empezado mientras tanto).
+            raise ErrorIdeator("Esta etapa ya se empezó a trabajar.", "YA_INICIADO")
         agente = agentes.agente_de_propuesta(etapa)
         modelo = crear_modelo_propuesta(ARTEFACTOS[etapa])
         sistema = construir_sistema(etapa, agente)
@@ -418,7 +443,8 @@ class Orquestador:
             supuestos_nuevos=propuesta.supuestos_nuevos,
         )
         plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
-        return self._registrar(etapa, "[Pedí una propuesta completa de esta etapa]", respuesta, plan, reintentos, agente)
+        pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
+        return self._registrar(etapa, pedido, respuesta, plan, reintentos, agente)
 
     def responder(self, id_pregunta: str, texto: str) -> ResultadoTurno:
         """Responde una pregunta concreta pasando la respuesta por la IA para que la registre.

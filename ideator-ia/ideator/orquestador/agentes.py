@@ -5,10 +5,11 @@ su propio prompt, su propio contexto, lo que puede modificar y, si se configura,
 
 | Agente            | Cuándo trabaja                                         | Qué escribe                         |
 | ----------------- | ------------------------------------------------------ | ----------------------------------- |
-| Entrevistador     | Mensaje libre y respuestas en todas las etapas, menos   | La etapa actual (en Producto, solo  |
-|                   | Pruebas; el primer turno al crear el proyecto           | con la cita del usuario, T65)       |
-| Constructor       | «Proponer» en Datos, API, Frontend y Arquitectura; la   | La etapa técnica que propone; los   |
-|                   | auditoría final antes de generar los .md                | supuestos técnicos                  |
+| Entrevistador     | Mensaje libre y respuestas en Producto y en la Revisión;| La etapa actual (en Producto, solo  |
+|                   | el primer turno al crear el proyecto                    | con la cita del usuario, T65)       |
+| Constructor       | Todo en Datos, API, Frontend y Arquitectura (propuesta  | La etapa técnica en la que trabaja; |
+|                   | automática al entrar, «Proponer», mensajes y respuestas,| los supuestos técnicos              |
+|                   | T108); la auditoría final antes de generar los .md      |                                     |
 | Gestor de pruebas | Todo en la etapa Pruebas (mensaje libre y «Proponer»)   | Solo la etapa Pruebas, y solo       |
 |                   |                                                        | pruebas con origen verificado (T94) |
 
@@ -33,8 +34,17 @@ ETAPAS_DEL_CONSTRUCTOR = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.ARQUITEC
 
 
 def agente_de_turno(etapa: Etapa) -> Agente:
-    """Quién responde un mensaje libre (o la respuesta a una pregunta) en la etapa."""
-    return Agente.PRUEBAS if etapa == Etapa.PRUEBAS else Agente.ENTREVISTADOR
+    """Quién responde un mensaje libre (o la respuesta a una pregunta) en la etapa.
+
+    T108: cada etapa tiene un dueño. El Entrevistador conversa en Producto y en la Revisión (ahí se
+    deciden cosas del cliente); el Constructor, en las etapas técnicas que él mismo propone; el Gestor de
+    pruebas, en Pruebas. Antes el Entrevistador atendía también las etapas técnicas.
+    """
+    if etapa == Etapa.PRUEBAS:
+        return Agente.PRUEBAS
+    if etapa in ETAPAS_DEL_CONSTRUCTOR:
+        return Agente.CONSTRUCTOR
+    return Agente.ENTREVISTADOR
 
 
 def agente_de_propuesta(etapa: Etapa) -> Agente:
@@ -134,7 +144,7 @@ def _vistazo_aprobadas(aprobadas: dict) -> dict:
     return {k: {c: v for c, v in d.items() if v not in (None, "", [], {})} for k, d in salida.items()}
 
 
-def recortar_contexto(agente: Agente, etapa: Etapa, contexto: dict) -> dict:
+def recortar_contexto(agente: Agente, etapa: Etapa, contexto: dict, proyecto=None) -> dict:
     """Ajusta el contexto general (`prompts.constructor.contexto_proyecto`) a lo que usa cada agente."""
     contexto = dict(contexto)
     aprobadas = dict(contexto.get("etapas_aprobadas") or {})
@@ -144,4 +154,9 @@ def recortar_contexto(agente: Agente, etapa: Etapa, contexto: dict) -> dict:
         aprobadas = _vistazo_aprobadas(aprobadas)
         contexto.pop("supuestos", None)  # los supuestos no son origen de una prueba
     contexto["etapas_aprobadas"] = aprobadas
+    if agente == Agente.CONSTRUCTOR and etapa in ETAPAS_DEL_CONSTRUCTOR and proyecto is not None:
+        # T108: lo que el cliente dijo antes, palabra por palabra (ver orquestador/traspaso.py).
+        from ideator.orquestador.traspaso import decisiones_del_cliente
+
+        contexto["decisiones_del_cliente"] = decisiones_del_cliente(proyecto, etapa)
     return contexto

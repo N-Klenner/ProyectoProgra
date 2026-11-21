@@ -159,8 +159,9 @@ def test_respuesta_invalida_de_la_ia_no_guarda_nada(app, ana, proyecto, ia):
     malo = {"mensaje": "x", "cambios": [{"campo": "campo_inventado", "respaldo": "Hola", "valor": 1}]}
     ia.agregar(malo, malo, malo)
     r = ana.post(url(proyecto, "/etapas/producto/mensajes"), json={"contenido": "Hola"})
-    assert r.status_code == 502
+    assert r.status_code == 422  # T109: antes 502, que el túnel puede reemplazar
     assert r.json()["error"]["codigo"] == "IA_RESPUESTA_INVALIDA"
+    assert "volvió al cuadro" in r.json()["error"]["mensaje"]
     assert r.json()["error"]["detalles"]
     assert ana.get(url(proyecto, "/etapas/producto/mensajes")).json() == []
     # el bloqueo quedó libre: el siguiente turno funciona

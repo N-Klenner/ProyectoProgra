@@ -106,6 +106,8 @@ export interface ResumenIdeator {
   ocupado: { por: string; desde: string } | null;
   /** Proyecto recién creado: la interfaz pide a la IA la primera pregunta (POST /ideator/iniciar). */
   necesita_inicio?: boolean;
+  /** T108: la etapa actual está recién abierta: la interfaz pide sola su propuesta (POST …/proponer?automatica=true). */
+  necesita_propuesta?: boolean;
   /** Una sola pregunta a la vez (T74): la que se muestra en la etapa actual y cuántas esperan detrás. */
   pregunta_en_pantalla?: string | null;
   preguntas_en_espera?: number;

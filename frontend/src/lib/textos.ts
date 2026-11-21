@@ -14,8 +14,9 @@ export const NOMBRE_AGENTE: Record<Agente, string> = {
 };
 
 export const DESCRIPCION_AGENTE: Record<Agente, string> = {
-  entrevistador: "Conversa con el equipo y registra lo que decide",
-  constructor: "Propone el diseño técnico a partir de lo aprobado y revisa la especificación antes de generar",
+  entrevistador: "Conversa con el equipo en Producto y en la Revisión, y registra lo que decide",
+  // T108: el Constructor atiende todo en Datos, API, Frontend y Arquitectura.
+  constructor: "Propone y conversa el diseño técnico a partir de lo que decidió el equipo, y revisa la especificación antes de generar",
   pruebas: "Arma las pruebas a partir de lo aprobado y verifica de dónde sale cada una",
 };
 

@@ -25,7 +25,11 @@ def _equipo() -> dict[Agente, ProveedorFalso]:
 
 def test_quien_atiende_cada_cosa():
     assert agente_de_turno(Etapa.PRODUCTO) == Agente.ENTREVISTADOR
-    assert agente_de_turno(Etapa.API) == Agente.ENTREVISTADOR
+    # T108: las etapas técnicas las atiende el Constructor, también en la conversación.
+    assert agente_de_turno(Etapa.DATOS) == Agente.CONSTRUCTOR
+    assert agente_de_turno(Etapa.API) == Agente.CONSTRUCTOR
+    assert agente_de_turno(Etapa.FRONTEND) == Agente.CONSTRUCTOR
+    assert agente_de_turno(Etapa.ARQUITECTURA) == Agente.CONSTRUCTOR
     assert agente_de_turno(Etapa.REVISION) == Agente.ENTREVISTADOR
     assert agente_de_turno(Etapa.PRUEBAS) == Agente.PRUEBAS
     assert agente_de_propuesta(Etapa.DATOS) == Agente.CONSTRUCTOR

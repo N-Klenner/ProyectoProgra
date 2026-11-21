@@ -13,7 +13,7 @@ from ideator.esquemas.proyecto import Proyecto as ProyectoIA
 from ideator.orquestador import cola
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.consistencia import verificar_etapa
-from ideator.orquestador.orquestador import necesita_inicio
+from ideator.orquestador.orquestador import necesita_inicio, necesita_propuesta
 from ideator.orquestador.origen import cobertura, resumen_origen
 from ideator.preparacion import auditoria_hecha, problemas_para_generar
 from sqlalchemy import select
@@ -119,6 +119,7 @@ def resumen(db: Session, ia: ProyectoIA, estado: EstadoIdeator, bloqueo_segundos
         problemas_para_generar=problemas,
         ocupado=ocupado,
         necesita_inicio=necesita_inicio(ia),
+        necesita_propuesta=necesita_propuesta(ia),
         pregunta_en_pantalla=fila[0].id if fila else None,
         preguntas_en_espera=max(0, len(fila) - 1),
     )
