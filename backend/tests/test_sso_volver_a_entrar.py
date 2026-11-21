@@ -225,3 +225,44 @@ def test_revisar_reloj_detecta_reloj_atrasado():
 def test_revisar_reloj_sin_red_solo_avisa():
     caido = httpx.Client(transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("sin red"))))
     assert revisar_reloj(caido).nivel == "aviso"
+
+
+# --- T123: conexión con Google cortada (uno sí, uno no) -----------------------------------------
+
+
+def test_conexion_cortada_con_google_se_reintenta_y_el_login_funciona(nuevo_cliente, google_real, app):
+    """Caso de Nico con T121: un intento rechazado y el siguiente aceptado, alternando. La conexión a
+    Google que quedaba abierta entre logins llegaba muerta (Docker en Windows + túnel)."""
+    llamadas = {"n": 0}
+    real = google_real._token
+
+    def corta_la_primera(request):
+        llamadas["n"] += 1
+        if llamadas["n"] % 2 == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return real(request)
+
+    proveedor = app.state.proveedor_google
+    proveedor.cliente_http = httpx.Client(transport=httpx.MockTransport(corta_la_primera))
+    cliente = nuevo_cliente()
+    for vuelta in range(3):
+        assert _entrar_con_google(cliente, google_real, f"c-{vuelta}").headers["location"] == FRONT
+        assert cliente.post("/auth/logout").status_code == 204
+    assert llamadas["n"] == 6  # cada login: un corte y un reintento que funciona
+
+
+def test_google_inalcanzable_falla_con_el_motivo_en_el_log(nuevo_cliente, google_real, app, caplog):
+    def sin_red(request):
+        raise httpx.ConnectError("sin red")
+
+    app.state.proveedor_google.cliente_http = httpx.Client(transport=httpx.MockTransport(sin_red))
+    with caplog.at_level(logging.WARNING, logger="ideator.sso"):
+        r = _entrar_con_google(nuevo_cliente(), google_real, "c-1")
+    assert r.headers["location"].endswith("error=sso_fallido")
+    assert "No se pudo contactar a Google (ConnectError" in caplog.text
+
+
+def test_el_cliente_http_por_defecto_no_guarda_conexiones():
+    proveedor = ProveedorGoogle("id", "s", "http://api.test/auth/google/callback")
+    pool = proveedor.cliente_http._transport._pool
+    assert pool._max_keepalive_connections == 0

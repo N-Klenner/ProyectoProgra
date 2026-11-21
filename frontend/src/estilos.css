@@ -429,7 +429,10 @@ code,
   font-size: clamp(1.05rem, 1.55vw, 1.45rem);
   line-height: 1.65;
   text-align: justify;
-  hyphens: auto;
+  /* T122: sin cortar palabras con guion («cons-truya»). text-wrap: pretty reparte mejor las líneas para
+     que el justificado no deje huecos grandes. */
+  hyphens: manual;
+  text-wrap: pretty;
 }
 /* T103: las siete etapas como una línea de pasos que ocupa todo el recuadro, todas iguales. */
 .recorrido {

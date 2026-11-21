@@ -30,6 +30,9 @@ EMISORES = ("https://accounts.google.com", "accounts.google.com")
 # suspender el notebook: el reloj de la máquina virtual queda atrás. 5 minutos es el margen habitual.
 MARGEN_RELOJ_S = 300
 
+# T123: intentos para el canje del código si la conexión con Google se corta.
+INTENTOS_RED = 2
+
 
 class ErrorSSO(Exception):
     """El proveedor rechazó el código o el id_token no es válido."""
@@ -62,7 +65,13 @@ class ProveedorGoogle:
         self.client_id = client_id
         self.client_secret = client_secret
         self.redirect_uri = redirect_uri
-        self.cliente_http = cliente_http or httpx.Client(timeout=10)
+        # T123: sin conexiones guardadas entre un login y el siguiente. Con Docker Desktop en Windows y el
+        # túnel, una conexión a Google que quedó abierta durante minutos suele estar muerta: el siguiente
+        # canje del código fallaba («Server disconnected») y el posterior funcionaba, uno sí y uno no.
+        self.cliente_http = cliente_http or httpx.Client(
+            timeout=10,
+            transport=httpx.HTTPTransport(retries=2, limits=httpx.Limits(max_keepalive_connections=0)),
+        )
         self.cliente_jwks = cliente_jwks or jwt.PyJWKClient(URL_JWKS)
 
     def url_autorizacion(self, state: str, nonce: str, code_challenge: str) -> str:
@@ -80,20 +89,24 @@ class ProveedorGoogle:
         return f"{URL_AUTORIZACION}?{urlencode(parametros)}"
 
     def intercambiar_codigo(self, code: str, code_verifier: str, nonce: str) -> DatosGoogle:
-        try:
-            respuesta = self.cliente_http.post(
-                URL_TOKEN,
-                data={
-                    "code": code,
-                    "client_id": self.client_id,
-                    "client_secret": self.client_secret,
-                    "redirect_uri": self.redirect_uri,
-                    "grant_type": "authorization_code",
-                    "code_verifier": code_verifier,
-                },
-            )
-        except httpx.HTTPError as error:
-            raise ErrorSSO(f"No se pudo contactar a Google: {error}") from error
+        datos = {
+            "code": code,
+            "client_id": self.client_id,
+            "client_secret": self.client_secret,
+            "redirect_uri": self.redirect_uri,
+            "grant_type": "authorization_code",
+            "code_verifier": code_verifier,
+        }
+        respuesta = None
+        for intento in range(INTENTOS_RED):
+            try:
+                respuesta = self.cliente_http.post(URL_TOKEN, data=datos)
+                break
+            except httpx.HTTPError as error:
+                # T123: una conexión cortada se reintenta una vez con una conexión nueva. Si Google alcanzó
+                # a usar el código, el reintento responde invalid_grant: el resultado no empeora.
+                if not isinstance(error, httpx.TransportError) or intento == INTENTOS_RED - 1:
+                    raise ErrorSSO(f"No se pudo contactar a Google ({error.__class__.__name__}: {error}).") from error
         try:
             cuerpo = respuesta.json()
         except ValueError:
