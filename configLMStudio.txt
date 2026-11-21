@@ -1,0 +1,20 @@
+CONFIGURACIÓN DE LM STUDIO PARA THINKIT
+
+Modelo: Qwen3.5 9B, cuantización Q4
+Context Length: 24576
+GPU Offload: 32 capas (bajar a 28 si la VRAM se llena)
+Max Concurrent Predictions: 1 (dejar así, no aumentar)
+
+Servidor local:
+- Developer > Local Server en "Running"
+- Puerto: 1234
+- "Serve on Local Network": activado
+
+Conexión desde ThinkIT:
+- La API usa la dirección http://localhost:1234 (o la IP del PC si la API corre en otro equipo)
+- El modelo se carga antes de usar ThinkIT, o no responde
+
+Notas:
+- Con LM Studio local, cada respuesta tarda desde segundos hasta varios minutos, a unos 17 tokens por segundo.
+- Para la feria del 3 de diciembre se planea usar la API de Claude en la nube, porque LM Studio atiende una petición a la vez.
+- La clave de Claude va en backend/.env, nunca en GitHub.
