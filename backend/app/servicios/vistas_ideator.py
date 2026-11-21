@@ -38,7 +38,7 @@ from app.esquemas.ideator import (
 )
 from app.modelos import Usuario, ahora, como_utc
 from app.modelos_ideator import EstadoIdeator, Etapa, EtapaVersion, Exportacion, Pregunta
-from app.servicios import requisitos
+from app.servicios import progreso, requisitos
 
 
 def etapa_desde_ruta(tipo: str) -> EtapaIA:
@@ -110,7 +110,10 @@ def resumen(db: Session, ia: ProyectoIA, estado: EstadoIdeator, bloqueo_segundos
     ocupado = None
     if estado.ocupado_desde and como_utc(estado.ocupado_desde) > ahora() - timedelta(seconds=bloqueo_segundos):
         quien = db.get(Usuario, estado.ocupado_por) if estado.ocupado_por else None
-        ocupado = Ocupado(por=quien.nombre if quien else "Otro integrante", desde=estado.ocupado_desde)
+        ocupado = Ocupado(
+            por=quien.nombre if quien else "Otro integrante", desde=estado.ocupado_desde,
+            **progreso.estado(estado.proyecto_id),  # T115
+        )
     fila = cola.fila(ia, ia.etapa_actual)
     return ResumenIdeator(
         etapa_actual=ia.etapa_actual.value,

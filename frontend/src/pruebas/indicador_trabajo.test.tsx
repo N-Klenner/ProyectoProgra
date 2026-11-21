@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
 import type { EtapaDetalle, Mensaje, ResumenIdeator, TipoEtapa, Turno } from "../api/tipos";
-import { IndicadorTrabajo, inicioDesdeApi } from "../espacio/IndicadorTrabajo";
+import { IndicadorTrabajo, inicioDesdeApi, notaDeTiempo } from "../espacio/IndicadorTrabajo";
 import { EspacioProyecto } from "../paginas/EspacioProyecto";
 import { renderConApp, simularApi, USUARIO } from "./utilidades";
 
@@ -92,7 +92,7 @@ describe("IndicadorTrabajo", () => {
     expect(estado).toHaveTextContent("5 s");
     act(() => vi.advanceTimersByTime(60_000));
     expect(estado).toHaveTextContent("1 min 5 s");
-    expect(estado).toHaveTextContent("puede tardar un par de minutos");
+    expect(estado).toHaveTextContent("puede tardar varios minutos; aún no hay mediciones");
   });
 
   it("la copia del panel no se anuncia dos veces", () => {
@@ -187,5 +187,43 @@ describe("indicador en el espacio de trabajo", () => {
   it("en una etapa sin preguntas pendientes dice que se puede aprobar", async () => {
     montar("datos");
     expect(await screen.findByTestId("siguiente-paso")).toHaveTextContent("Puedes seguir conversando, pedir una propuesta completa o aprobar la etapa.");
+  });
+});
+
+describe("T115: tiempo esperado honesto", () => {
+  const ahora = Date.now();
+
+  it("sin mediciones no inventa un número", () => {
+    expect(notaDeTiempo({ texto: "x", desde: ahora }, 30)).toBe("");
+    expect(notaDeTiempo({ texto: "x", desde: ahora }, 90)).toContain("aún no hay mediciones");
+  });
+
+  it("con mediciones dice cuánto suele tardar y si esta vez va más lento", () => {
+    const actividad = { texto: "x", desde: ahora, estimado: 118, muestras: 3 };
+    expect(notaDeTiempo(actividad, 40)).toBe("suele tardar ~2 min 0 s (últimos 3 pedidos iguales)");
+    expect(notaDeTiempo(actividad, 300)).toContain("esta vez va más lento");
+    expect(notaDeTiempo({ ...actividad, muestras: 1 }, 10)).toContain("(último pedido igual)");
+  });
+
+  it("dice cuando la IA está rehaciendo su respuesta", () => {
+    expect(notaDeTiempo({ texto: "x", desde: ahora, intento: 2, intentos: 3 }, 10)).toBe(
+      "la IA está rehaciendo su respuesta (intento 2 de 3)",
+    );
+    expect(notaDeTiempo({ texto: "x", desde: ahora, intento: 1, intentos: 3 }, 10)).toBe("");
+  });
+
+  it("el indicador lo toma de resumen.ocupado", async () => {
+    const desde = new Date(Date.now() - 20_000).toISOString();
+    montar("arquitectura", {
+      "GET /proyectos/p-1/ideator": {
+        cuerpo: resumen("arquitectura", {
+          ocupado: { por: USUARIO.nombre, desde, tipo: "conversacion", intento: 2, intentos: 3, estimado_segundos: 95, muestras: 4 },
+        }),
+      },
+    });
+    await screen.findAllByTestId("indicador-trabajo");
+    const indicador = screen.getAllByTestId("indicador-trabajo").find((e) => !e.classList.contains("pensando-compacto"))!;
+    expect(indicador).toHaveTextContent("intento 2 de 3");
+    expect(indicador).toHaveTextContent("suele tardar ~1 min 35 s (últimos 4 pedidos iguales)");
   });
 });

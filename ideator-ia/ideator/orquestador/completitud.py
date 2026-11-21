@@ -1,0 +1,61 @@
+"""La IA no anuncia que una etapa está completa si al programa le falta algo (T113).
+
+En la prueba de Nico (21-11, Qwen 3.5 9B, Producto) el Entrevistador respondió «He registrado el nombre
+provisional… La etapa Producto ahora está completa con todos los campos requeridos», y justo debajo
+ThinkIT mostraba «A esta etapa le falta 1 punto» («Falta al menos un requisito funcional»). Quien dice si
+una etapa está completa es el checklist del programa (`compuertas.pendientes`), no la IA.
+
+Si a la etapa le falta algo, se quitan del mensaje las oraciones que la dan por completa o lista para
+aprobar. El resto del mensaje (lo que se registró) queda igual. Si no falta nada, el mensaje no se toca.
+Las frases son genéricas (de cualquier etapa y cualquier proyecto).
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+MENSAJE_SI_NO_QUEDA_NADA = "Listo, lo registré."
+
+_SUJETO = r"(la etapa|esta etapa|etapa|la especificacion|la definicion|el producto|todo|ya todo|el diseno|la propuesta)"
+_COMPLETA = r"(complet[ao]s?|list[ao]s?|terminad[ao]s?|cerrad[ao]s?|finalizad[ao]s?)"
+
+_PATRONES = [
+    # «La etapa Producto ahora está completa», «todo quedó listo», «la especificación está terminada».
+    re.compile(rf"\b{_SUJETO}\b[^.!?]{{0,40}}\b(esta|estan|queda|quedo|quedaron|quedan|ha quedado|se encuentra)\b"
+               rf"( ahora| ya| practicamente| totalmente)? {_COMPLETA}\b"),
+    # «con todos los campos requeridos», «todos los puntos están definidos».
+    re.compile(r"\btodos los (campos|puntos|datos|elementos) (requeridos|necesarios|obligatorios|minimos)\b"),
+    re.compile(r"\btodos los (campos|puntos|elementos)\b[^.!?]{0,30}\b(estan|quedaron|quedan|ya estan) "
+               r"(complet|definid|cubiert|list)"),
+    # «lista para aprobar», «puedes aprobar la etapa», «podemos pasar a la siguiente etapa».
+    re.compile(r"\blist[ao]s? para (aprobar|aprobarse|ser aprobad|avanzar|pasar|la siguiente|el siguiente)"),
+    re.compile(r"\b(ya )?(puedes|podemos|se puede) (aprobar|avanzar|pasar a la siguiente)"),
+    # «ya no falta nada», «no quedan puntos pendientes».
+    re.compile(r"\b(ya )?no (falta|faltan|queda|quedan) (nada|ningun|ninguna|puntos|campos|preguntas|pendientes)"),
+]
+
+_ORACION = re.compile(r"[^.!?]+[.!?]*\s*")
+
+
+def _simple(texto: str) -> str:
+    sin_tildes = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return " ".join(sin_tildes.lower().split())
+
+
+def afirma_completa(oracion: str) -> bool:
+    texto = _simple(oracion)
+    return any(p.search(texto) for p in _PATRONES)
+
+
+def quitar_falsa_completitud(mensaje: str, faltas: list[str]) -> tuple[str, list[str]]:
+    """Devuelve (mensaje corregido, oraciones quitadas). Sin faltas no cambia nada."""
+    if not faltas or not (mensaje or "").strip():
+        return mensaje, []
+    quedan, quitadas = [], []
+    for oracion in _ORACION.findall(mensaje):
+        (quitadas if afirma_completa(oracion) else quedan).append(oracion)
+    if not quitadas:
+        return mensaje, []
+    limpio = "".join(quedan).strip()
+    return (limpio or MENSAJE_SI_NO_QUEDA_NADA), [o.strip() for o in quitadas]

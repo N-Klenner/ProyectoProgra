@@ -336,12 +336,18 @@ export function EspacioProyecto() {
   // proyecto se recarga lo que la IA haya cambiado.
   const ocupado = resumen.data?.ocupado ?? null;
   const ocupadoPorMi = Boolean(ocupado && usuario && ocupado.por === usuario.nombre);
+  // T115: el intento en curso y el tiempo esperado vienen de resumen.ocupado (se consulta cada 4 s, también
+  // mientras espera el pedido propio).
+  const medicion = ocupado
+    ? { intento: ocupado.intento, intentos: ocupado.intentos, estimado: ocupado.estimado_segundos, muestras: ocupado.muestras }
+    : {};
   const actividad: Actividad | null = enCurso
-    ? { texto: enCurso[1], desde: enCurso[0].submittedAt || Date.now() }
+    ? { texto: enCurso[1], desde: enCurso[0].submittedAt || Date.now(), ...medicion }
     : ocupado
       ? {
           texto: ocupadoPorMi ? "ThinkIT sigue trabajando en tu último pedido" : `ThinkIT está trabajando en un pedido de ${ocupado.por}`,
           desde: inicioDesdeApi(ocupado.desde),
+          ...medicion,
         }
       : null;
   const habiaOcupado = useRef(false);

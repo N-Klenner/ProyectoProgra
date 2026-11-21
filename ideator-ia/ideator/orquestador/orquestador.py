@@ -11,6 +11,7 @@ Un turno:
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,7 +35,12 @@ from ideator.esquemas.comunes import (
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import Cambio, RespuestaTurno, crear_modelo_propuesta
 from ideator.orquestador import agentes, cobertura, cola, completitud, contradicciones, entendimiento, origen
-from ideator.orquestador.aplicar import aplicar_cambios, describir_error_validacion, extraer_json
+from ideator.orquestador.aplicar import (
+    aplicar_uno_por_uno,
+    campo_base,
+    describir_error_validacion,
+    extraer_json,
+)
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
 from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
@@ -152,6 +158,7 @@ class Orquestador:
         proveedor: ProveedorLLM | Mapping[Agente, ProveedorLLM],
         max_reintentos: int = 2,
         historial_turnos: int = 8,
+        max_tokens_turno: int | None = None,
     ) -> None:
         """`proveedor` es uno solo para los tres agentes o, desde T95, uno por agente (ver
         `proveedores.crear_equipo`): así el Entrevistador puede usar un modelo rápido y el Constructor y el
@@ -167,6 +174,11 @@ class Orquestador:
         self.historial_turnos = historial_turnos
         # Pregunta que el usuario está respondiendo en este turno: la IA no la puede retirar (T72).
         self._respondiendo: str | None = None
+        # T115: tope de salida de una respuesta en la conversación (None = el del proveedor), lo medido de cada
+        # llamada a la IA (para el registro de la API y el tiempo esperado) y un aviso al empezar cada intento.
+        self.max_tokens_turno = max_tokens_turno
+        self.llamadas: list[dict] = []
+        self.al_intentar: Callable[[int, int, str], None] | None = None
 
     @property
     def etapa(self) -> Etapa:
@@ -187,13 +199,22 @@ class Orquestador:
         nombre_esquema: str,
         validar: Callable[[Any], tuple[list[str], Any]],
         agente: Agente = Agente.ENTREVISTADOR,
+        limite: int | None = None,
     ) -> tuple[Any, Any, int]:
+        """Llama a la IA, valida y reintenta. `limite` (T115) es el tope de tokens de salida del primer intento
+        de una respuesta en la conversación; si la respuesta se corta por ese tope, se pide de nuevo más corta
+        y sin tope (no se reenvía el texto cortado, que no sirve y alarga la entrada)."""
         esquema = esquema_para_llm(modelo_respuesta)
         conversacion = list(mensajes)
         errores: list[str] = []
         proveedor = self.proveedor_de(agente)
-        for intento in range(self.max_reintentos + 1):
-            texto = proveedor.generar_json(sistema, conversacion, esquema, nombre_esquema)
+        total = self.max_reintentos + 1
+        for intento in range(total):
+            if self.al_intentar is not None:
+                self.al_intentar(intento + 1, total, nombre_esquema)
+            texto = self._generar(proveedor, sistema, conversacion, esquema, nombre_esquema, limite if intento == 0 else None)
+            metricas = self.llamadas[-1]
+            metricas.update(agente=agente.value, esquema=nombre_esquema, intento=intento + 1)
             try:
                 respuesta = modelo_respuesta.model_validate(extraer_json(texto))
                 errores, extra = validar(respuesta)
@@ -203,6 +224,21 @@ class Orquestador:
                 errores = [f"JSON inválido: {error}"]
             if not errores:
                 return respuesta, extra, intento
+            metricas["errores"] = errores[:5]
+            if metricas.get("fin") == "length":
+                conversacion = [
+                    *mensajes,
+                    {
+                        "role": "user",
+                        "content": (
+                            "Tu respuesta anterior se cortó porque fue demasiado larga. Responde de nuevo, más corto: "
+                            "en \"cambios\" solo lo que cambia con este mensaje (para agregar a una lista usa el campo "
+                            "con \"+\" y solo los elementos nuevos), sin repetir el artefacto, y un \"mensaje\" de una o "
+                            "dos frases."
+                        ),
+                    },
+                ]
+                continue
             conversacion = [
                 *conversacion,
                 {"role": "assistant", "content": texto[:6000]},
@@ -221,6 +257,22 @@ class Orquestador:
             "IA_RESPUESTA_INVALIDA",
             errores,
         )
+
+    def _generar(self, proveedor, sistema, conversacion, esquema, nombre_esquema, limite) -> str:
+        """Una llamada a la IA, medida (T115): queda en `self.llamadas` con lo que informe el proveedor."""
+        inicio = time.monotonic()
+        limitado = getattr(proveedor, "generar_json_limitado", None)
+        if limite and limitado is not None:
+            texto = limitado(sistema, conversacion, esquema, nombre_esquema, limite)
+        else:
+            texto = proveedor.generar_json(sistema, conversacion, esquema, nombre_esquema)
+        medido = proveedor.ultima_llamada() if hasattr(proveedor, "ultima_llamada") else {}
+        self.llamadas.append({
+            "segundos": round(time.monotonic() - inicio, 1),
+            "caracteres_salida": len(texto or ""),
+            **medido,
+        })
+        return texto
 
     # ------------------------------------------------------------------
     # Turnos
@@ -248,31 +300,33 @@ class Orquestador:
         resto de los cambios se aplica. Devuelve (errores, (plan, descartados)).
         """
         grupos: dict[Etapa, list[Cambio]] = {}
+        # T115: nada de esto provoca un reintento. Un cambio que no se puede aplicar (otra etapa, un campo que
+        # no existe, un valor con forma imposible) se descarta solo, con su motivo, y el resto del turno se
+        # guarda. Antes un solo cambio malo hacía repetir el turno completo: con Qwen 9B, minutos por intento.
+        # Lo descartado se ve en el chat («no se registró», T67) y lo que dijo el usuario sigue en la conversación
+        # y en sus respuestas, así que el agente lo puede retomar en el turno siguiente.
         errores: list[str] = []
+        descartados: list[str] = []
         for cambio in cambios:
             if etapa == Etapa.REVISION:
                 nombre = (cambio.etapa or "revision").strip().lower()
                 try:
                     destino = Etapa(nombre)
                 except ValueError:
-                    errores.append(f"La etapa '{cambio.etapa}' no existe. Usa: {', '.join(e.value for e in ORDEN_ETAPAS)}.")
+                    descartados.append(f"{cambio.campo}: la etapa '{cambio.etapa}' no existe")
                     continue
             else:
                 if cambio.etapa and cambio.etapa.strip().lower() != etapa.value:
-                    errores.append(
-                        f"Solo puedes modificar la etapa actual ({etapa.value}); el cambio de '{cambio.campo}' "
-                        f"apunta a '{cambio.etapa}'. Si una etapa aprobada está mal, repórtalo como contradicción."
-                    )
+                    descartados.append(f"{cambio.etapa}.{cambio.campo}: solo se modifica la etapa actual")
                     continue
                 destino = etapa
             if not agentes.puede_escribir(agente, etapa, destino):  # T95: cada agente escribe solo lo suyo
-                errores.append(f"El {NOMBRES_AGENTE[agente]} no puede modificar la etapa {NOMBRES_ETAPA[destino]}.")
+                descartados.append(f"{destino.value}.{cambio.campo}: el {NOMBRES_AGENTE[agente]} no puede modificar {NOMBRES_ETAPA[destino]}")
                 continue
             grupos.setdefault(destino, []).append(cambio)
 
         textos = textos_del_usuario(self.proyecto, mensaje_usuario)
         plan: dict[Etapa, tuple[dict, list[str]]] = {}
-        descartados: list[str] = []
         for destino, lista in grupos.items():
             lista, fuera = filtrar_cambios(destino, lista, textos, campos_permitidos)
             for cambio, motivo in fuera:
@@ -285,10 +339,11 @@ class Orquestador:
                 )
             if not lista:
                 continue
-            nuevo, errs, campos = aplicar_cambios(self.proyecto.etapas[destino].artefacto, lista, ARTEFACTOS[destino])
-            if errs:
-                errores.extend(f"[{destino.value}] {e}" for e in errs)
-            else:
+            nuevo, fuera, campos = aplicar_uno_por_uno(self.proyecto.etapas[destino].artefacto, lista, ARTEFACTOS[destino])
+            for cambio, motivo in fuera:
+                nombre = cambio.campo if destino == etapa else f"{destino.value}.{cambio.campo}"
+                descartados.append(f"{nombre}: no se pudo aplicar ({motivo})")
+            if campos:
                 plan[destino] = (nuevo, campos)
         return errores, (plan, descartados)
 
@@ -304,9 +359,10 @@ class Orquestador:
         catalogo = origen.fuentes(self.proyecto)
         salida = []
         for cambio in cambios:
-            if cambio.campo.strip() != "casos":
+            if campo_base(cambio.campo) != "casos":
                 salida.append(cambio)
                 continue
+            cambio = cambio.model_copy(update={"campo": "casos"})  # «casos+» (T115): combinar_casos ya agrega
             valor, fuera = origen.filtrar_casos(cambio.valor, catalogo, textos)
             descartados.extend(f"{prefijo}casos.{motivo}" for motivo in fuera)
             actuales = self.proyecto.etapas[Etapa.PRUEBAS].artefacto.get("casos") or []
@@ -342,6 +398,7 @@ class Orquestador:
             # Si no entendió, no se validan los cambios: se descartan todos.
             lambda r: ([], None) if no_entendido(r) else self._preparar_cambios(etapa, r.cambios, mensaje_usuario, agente=agente),
             agente,
+            limite=self.max_tokens_turno,
         )
         if no_entendido(respuesta):
             return self._no_entendido(etapa, mensaje_usuario, agente, reintentos, "ia")
@@ -392,7 +449,9 @@ class Orquestador:
                 )
             return errores, plan
 
-        respuesta, plan, reintentos = self._llamar(RespuestaTurno, sistema, mensajes, "respuesta_turno", validar, Agente.ENTREVISTADOR)
+        respuesta, plan, reintentos = self._llamar(
+            RespuestaTurno, sistema, mensajes, "respuesta_turno", validar, Agente.ENTREVISTADOR, limite=self.max_tokens_turno,
+        )
         # Pocas preguntas cortas para empezar (T69); en el primer turno no hay nada que resolver ni contradecir.
         respuesta = respuesta.model_copy(
             update={

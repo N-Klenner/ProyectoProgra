@@ -95,6 +95,18 @@ export interface EtapaResumen {
   pendientes: number;
 }
 
+/** Quién tiene ocupado el proyecto y desde cuándo. T115: en qué intento va la IA y cuánto tardaron los
+ *  últimos pedidos iguales medidos en este equipo (vacío si todavía no hay mediciones). */
+export interface Ocupado {
+  por: string;
+  desde: string;
+  tipo?: string | null;
+  intento?: number | null;
+  intentos?: number | null;
+  estimado_segundos?: number | null;
+  muestras?: number;
+}
+
 export interface ResumenIdeator {
   etapa_actual: TipoEtapa;
   etapas: EtapaResumen[];
@@ -103,7 +115,7 @@ export interface ResumenIdeator {
   supuestos: number;
   listo_para_generar: boolean;
   problemas_para_generar: string[];
-  ocupado: { por: string; desde: string } | null;
+  ocupado: Ocupado | null;
   /** Proyecto recién creado: la interfaz pide a la IA la primera pregunta (POST /ideator/iniciar). */
   necesita_inicio?: boolean;
   /** T108: la etapa actual está recién abierta: la interfaz pide sola su propuesta (POST …/proponer?automatica=true). */

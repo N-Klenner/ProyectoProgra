@@ -26,6 +26,35 @@ class EtapaResumen(BaseModel):
 class Ocupado(BaseModel):
     por: str
     desde: datetime
+    # T115: en qué intento va la IA y cuánto tardaron los últimos pedidos iguales en este equipo. Vacíos si el
+    # pedido no llama a la IA o si todavía no hay mediciones (no se inventa un número).
+    tipo: str | None = Field(default=None, description="conversacion, propuesta, auditoria.")
+    intento: int | None = None
+    intentos: int | None = None
+    estimado_segundos: int | None = Field(default=None, description="Mediana de los últimos pedidos iguales.")
+    muestras: int = 0
+
+
+class PuntoRevision(BaseModel):
+    texto: str
+    tipo: Literal["etapa", "bloqueante", "pendiente", "vacio"]
+    etapa: str | None = Field(None, description="Etapa donde se resuelve (para el botón «Ir a la etapa»).")
+    pregunta: str | None = Field(None, description="Código de la pregunta bloqueante, si el punto es una.")
+
+
+class EstadoRevisionSalida(BaseModel):
+    """T116: un solo estado de la Revisión final para el panel y el chat."""
+
+    estado: Literal["bloqueada", "sin_auditar", "faltan", "preguntas", "lista", "generados"] = Field(
+        description=(
+            "bloqueada: todavía no se llega a la Revisión. sin_auditar: falta la auditoría final (corre sola). "
+            "faltan: hay algo que impide generar (ver puntos). preguntas: se puede generar, pero quedan preguntas "
+            "sin responder, que al generar se anotan como supuestos. lista: nada pendiente. generados: los "
+            "últimos documentos generados ya corresponden a la versión actual del proyecto."
+        )
+    )
+    puntos: list[PuntoRevision] = []
+    preguntas_sin_responder: list[str] = Field([], description="Códigos de las preguntas abiertas que no bloquean, en el orden del chat.")
 
 
 class PuntoRevision(BaseModel):
