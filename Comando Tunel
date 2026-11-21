@@ -1,0 +1,1 @@
+powershell -ExecutionPolicy Bypass -File .\publicar\iniciar_tunel.ps1
