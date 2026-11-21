@@ -87,11 +87,10 @@ def test_el_gestor_no_puede_escribir_otra_etapa():
     proyecto = completar_hasta(Proyecto.nuevo("Farmacias", "x"), Etapa.FRONTEND)
     equipo[Agente.PRUEBAS].agregar(
         {"mensaje": "x", "cambios": [{"campo": "requisitos_funcionales", "etapa": "producto", "valor": []}]},
-        {"mensaje": "Corregido.", "cambios": []},
     )
-    Orquestador(proyecto, equipo).turno("Borra los requisitos")
-    reintento = equipo[Agente.PRUEBAS].llamadas[1]["mensajes"][-1]["content"]
-    assert "Solo puedes modificar la etapa actual (pruebas)" in reintento
+    resultado = Orquestador(proyecto, equipo).turno("Borra los requisitos")
+    assert len(equipo[Agente.PRUEBAS].llamadas) == 1  # T115: se descarta sin repetir el turno
+    assert resultado.campos_descartados == ["producto.requisitos_funcionales: solo se modifica la etapa actual"]
     assert proyecto.etapas[Etapa.PRODUCTO].artefacto["requisitos_funcionales"]
 
 

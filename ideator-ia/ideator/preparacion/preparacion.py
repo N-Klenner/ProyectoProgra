@@ -7,10 +7,11 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, EstadoPregunta, Etapa, Pregunta
+from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, EstadoPregunta, Etapa, Mensaje, Pregunta
 from ideator.esquemas.proyecto import Proyecto, Supuesto
 from ideator.esquemas.respuestas import RespuestaPreparacion
 from ideator.orquestador.agentes import AGENTE_AUDITORIA
+from ideator.orquestador.cola import fila
 from ideator.orquestador.compuertas import CAMPOS_DOCUMENTOS, pendientes, valor_campo
 from ideator.orquestador.lenguaje import (
     MAX_PREGUNTAS_AUDITORIA,
@@ -115,10 +116,15 @@ def preguntas_de_la_revision(proyecto: Proyecto) -> list[Pregunta]:
 
 
 def cerrar_con_supuestos(proyecto: Proyecto) -> list[Supuesto]:
-    """Al generar, las preguntas de la Revisión que quedaron sin responder (y no bloquean) se cierran con
-    un supuesto declarado: la orientación o la primera opción, que queda visible en los documentos (T87)."""
+    """Al generar, las preguntas que quedaron sin responder (y no bloquean) se cierran con un supuesto
+    declarado: la orientación o la primera opción, que queda visible en los documentos (T87).
+
+    T116: antes solo se cerraban las de la Revisión, pero en la Revisión el chat muestra las abiertas de
+    todas las etapas y el panel dice «lo que quede sin responder se anota como supuesto»: ahora es cierto
+    para todas. Las bloqueantes nunca llegan aquí, porque impiden generar.
+    """
     nuevos: list[Supuesto] = []
-    for pregunta in preguntas_de_la_revision(proyecto):
+    for pregunta in proyecto.preguntas:
         if pregunta.estado != EstadoPregunta.ABIERTA or pregunta.bloqueante:
             continue
         texto = supuesto_de_vacio(pregunta.motivo or pregunta.texto, pregunta.sugerencia, pregunta.opciones)
@@ -129,6 +135,51 @@ def cerrar_con_supuestos(proyecto: Proyecto) -> list[Supuesto]:
     return nuevos
 
 
+@dataclass
+class Punto:
+    """Algo que impide generar, con lo necesario para que la interfaz ofrezca el paso siguiente (T116)."""
+
+    texto: str
+    tipo: str  # "etapa" | "bloqueante" | "pendiente" | "vacio" | "auditoria"
+    etapa: Etapa | None = None
+    pregunta: str | None = None  # código de la pregunta bloqueante, si el punto es una
+
+
+def puntos_para_generar(proyecto: Proyecto, forzar: bool = False, aceptados: Collection[str] = ()) -> list[Punto]:
+    """Lo que impide generar los documentos, punto por punto (ver `problemas_para_generar`)."""
+    puntos: list[Punto] = []
+    for etapa in ORDEN_ETAPAS[:-1]:
+        if proyecto.estado(etapa) != EstadoEtapa.APROBADA:
+            puntos.append(Punto(
+                f"La etapa {NOMBRES_ETAPA[etapa]} no está aprobada ({proyecto.estado(etapa).value}).", "etapa", etapa,
+            ))
+    for pregunta in proyecto.preguntas_abiertas(solo_bloqueantes=True):
+        puntos.append(Punto(
+            f"Pregunta bloqueante abierta {pregunta.id}: {pregunta.texto}", "bloqueante", pregunta.etapa, pregunta.id,
+        ))
+    aceptados = set(aceptados)
+    for etapa in ORDEN_ETAPAS[:-1]:
+        # Los datos que piden los documentos (CAMPOS_DOCUMENTOS) también son pendientes, pero nunca se
+        # aceptan a mano: sin ellos los documentos saldrían incompletos (T56).
+        obligatorios = set(CAMPOS_DOCUMENTOS.get(etapa, {}).values())
+        puntos.extend(
+            Punto(f"Pendiente de {NOMBRES_ETAPA[etapa]}: {texto}", "pendiente", etapa)
+            for texto in pendientes(proyecto, etapa)
+            if texto in obligatorios or texto not in aceptados
+        )
+    # Vacíos de la API (parámetros y cuerpos sin documentar). Los campos obligatorios ya salieron arriba.
+    puntos.extend(
+        Punto(v.descripcion, "vacio", v.etapa) for v in vacios_estructurales(proyecto)
+        if v.requerido and v.campo is None
+    )
+    # T87: basta con que la auditoría final se haya hecho una vez desde la última reapertura. Responder sus
+    # preguntas cambia el proyecto, pero no la invalida: si la invalidara, cada respuesta obligaría a auditar
+    # de nuevo y cada auditoría traería preguntas nuevas (el loop de la prueba real, P-031 a P-034).
+    if not forzar and not auditoria_hecha(proyecto):
+        puntos.append(Punto("Ejecuta /preparar: falta la auditoría final.", "auditoria", Etapa.REVISION))
+    return puntos
+
+
 def problemas_para_generar(proyecto: Proyecto, forzar: bool = False, aceptados: Collection[str] = ()) -> list[str]:
     """Lo que impide generar los documentos.
 
@@ -136,33 +187,88 @@ def problemas_para_generar(proyecto: Proyecto, forzar: bool = False, aceptados: 
     son textos de pendientes que el equipo dio por resueltos a mano: solo pueden filtrar pendientes,
     nunca etapas sin aprobar, preguntas bloqueantes, vacíos estructurales ni la auditoría.
     """
-    problemas: list[str] = []
-    for etapa in ORDEN_ETAPAS[:-1]:
-        if proyecto.estado(etapa) != EstadoEtapa.APROBADA:
-            problemas.append(f"La etapa {NOMBRES_ETAPA[etapa]} no está aprobada ({proyecto.estado(etapa).value}).")
-    for pregunta in proyecto.preguntas_abiertas(solo_bloqueantes=True):
-        problemas.append(f"Pregunta bloqueante abierta {pregunta.id}: {pregunta.texto}")
-    aceptados = set(aceptados)
-    for etapa in ORDEN_ETAPAS[:-1]:
-        # Los datos que piden los documentos (CAMPOS_DOCUMENTOS) también son pendientes, pero nunca se
-        # aceptan a mano: sin ellos los documentos saldrían incompletos (T56).
-        obligatorios = set(CAMPOS_DOCUMENTOS.get(etapa, {}).values())
-        problemas.extend(
-            f"Pendiente de {NOMBRES_ETAPA[etapa]}: {texto}"
-            for texto in pendientes(proyecto, etapa)
-            if texto in obligatorios or texto not in aceptados
-        )
-    # Vacíos de la API (parámetros y cuerpos sin documentar). Los campos obligatorios ya salieron arriba.
-    problemas.extend(
-        v.descripcion for v in vacios_estructurales(proyecto)
-        if v.requerido and v.campo is None
+    return [p.texto for p in puntos_para_generar(proyecto, forzar, aceptados)]
+
+
+# Estados de la Revisión final (T116). Una sola fuente de verdad para el panel y el chat: antes el panel
+# decía «Todo listo» con una pregunta abierta en pantalla y el chat seguía invitando a auditar.
+REVISION_BLOQUEADA = "bloqueada"      # todavía no se llega a la Revisión
+REVISION_SIN_AUDITAR = "sin_auditar"  # la auditoría no ha corrido desde que se entró (o se reabrió una etapa)
+REVISION_FALTAN = "faltan"            # hay algo que impide generar (bloqueantes, pendientes, datos)
+REVISION_PREGUNTAS = "preguntas"      # se puede generar, pero quedan preguntas sin responder
+REVISION_LISTA = "lista"              # nada pendiente: generar
+
+
+@dataclass
+class EstadoRevision:
+    estado: str
+    puntos: list[Punto] = field(default_factory=list)  # lo que falta, sin el aviso de la auditoría
+    preguntas_sin_responder: list[Pregunta] = field(default_factory=list)  # abiertas que no bloquean
+
+
+def estado_revision(proyecto: Proyecto, aceptados: Collection[str] = ()) -> EstadoRevision:
+    """En qué punto está la Revisión final y qué falta, para mostrar un solo estado y un solo botón."""
+    if proyecto.etapa_actual != Etapa.REVISION:
+        return EstadoRevision(REVISION_BLOQUEADA)
+    puntos = [p for p in puntos_para_generar(proyecto, aceptados=aceptados) if p.tipo != "auditoria"]
+    sin_responder = [p for p in fila(proyecto, Etapa.REVISION) if not p.bloqueante]
+    if not auditoria_hecha(proyecto):
+        estado = REVISION_SIN_AUDITAR
+    elif puntos:
+        estado = REVISION_FALTAN
+    elif sin_responder:
+        estado = REVISION_PREGUNTAS
+    else:
+        estado = REVISION_LISTA
+    return EstadoRevision(estado, puntos, sin_responder)
+
+
+def necesita_auditoria(proyecto: Proyecto) -> bool:
+    """True si se acaba de llegar a la Revisión (o se volvió a ella tras reabrir una etapa) y la auditoría
+    todavía no corre. T116: entonces la interfaz la ejecuta sola, como la propuesta automática de T108."""
+    return (
+        proyecto.etapa_actual == Etapa.REVISION
+        and proyecto.estado(Etapa.REVISION) == EstadoEtapa.EN_CURSO
+        and not auditoria_hecha(proyecto)
+        and all(proyecto.estado(e) == EstadoEtapa.APROBADA for e in ORDEN_ETAPAS[:-1])
     )
-    # T87: basta con que la auditoría final se haya hecho una vez desde la última reapertura. Responder sus
-    # preguntas cambia el proyecto, pero no la invalida: si la invalidara, cada respuesta obligaría a auditar
-    # de nuevo y cada auditoría traería preguntas nuevas (el loop de la prueba real, P-031 a P-034).
-    if not forzar and not auditoria_hecha(proyecto):
-        problemas.append("Ejecuta /preparar: falta la auditoría final.")
-    return problemas
+
+
+# Lo que queda como mensaje del usuario en el chat de la Revisión cuando corre la auditoría (T116).
+MENSAJE_AUDITORIA_AUTOMATICA = "[Auditoría final automática al entrar a la Revisión]"
+MENSAJE_AUDITORIA_PEDIDA = "[Pedí revisar de nuevo el proyecto]"
+
+
+def _cantidad(n: int, singular: str, plural: str) -> str:
+    return f"{'una' if n == 1 else n} {singular if n == 1 else plural}"
+
+
+def _anotar_en_el_chat(proyecto: Proyecto, automatica: bool, resultado: "ResultadoPreparacion") -> None:
+    """Deja el resultado de la auditoría en el chat de la Revisión, como un mensaje de ThinkIT (T116).
+    Antes solo aparecía en un recuadro del panel, que desaparecía al recargar la página."""
+    partes = [resultado.mensaje.strip()] if resultado.mensaje.strip() else []
+    if resultado.preguntas_cerradas:
+        partes.append(f"Cerré {_cantidad(len(resultado.preguntas_cerradas), 'pregunta que ya estaba resuelta', 'preguntas que ya estaban resueltas')}.")
+    if resultado.supuestos_nuevos:
+        partes.append(
+            f"Anoté {_cantidad(len(resultado.supuestos_nuevos), 'detalle técnico como supuesto', 'detalles técnicos como supuestos')}: "
+            "quedan escritos en los documentos y no hace falta que los respondas."
+        )
+    estado = estado_revision(proyecto)
+    if estado.estado == REVISION_FALTAN:
+        partes.append("Antes de generar falta resolver lo que aparece en el panel Documentos.")
+    elif estado.preguntas_sin_responder:
+        n = len(estado.preguntas_sin_responder)
+        partes.append(
+            f"Me queda{'' if n == 1 else 'n'} {_cantidad(n, 'pregunta', 'preguntas')} para ti, de a una aquí abajo. "
+            "Si prefieres no responder, puedes generar igual: lo que quede sin responder se anota como supuesto."
+        )
+    else:
+        partes.append("No me queda nada que preguntarte: ya puedes generar los documentos.")
+    proyecto.mensajes.append(Mensaje(
+        rol="usuario", etapa=Etapa.REVISION, contenido=MENSAJE_AUDITORIA_AUTOMATICA if automatica else MENSAJE_AUDITORIA_PEDIDA,
+    ))
+    proyecto.mensajes.append(Mensaje(rol="asistente", etapa=Etapa.REVISION, contenido="\n\n".join(partes), agente=AGENTE_AUDITORIA))
 
 
 # Textos de las preguntas que crea la auditoría a partir de vacíos estructurales (sin IA). Se reconocen
@@ -199,18 +305,26 @@ def _mismo(a: str, b: str) -> bool:
     return re.sub(r"\W+", " ", a.lower()).strip() == re.sub(r"\W+", " ", b.lower()).strip()
 
 
-def revisar_con_ia(orquestador: "Orquestador") -> ResultadoPreparacion:
-    """Convierte los vacíos estructurales y los que detecta la IA en preguntas de la Revisión."""
+def revisar_con_ia(orquestador: "Orquestador", automatica: bool = False) -> ResultadoPreparacion:
+    """Convierte los vacíos estructurales y los que detecta la IA en preguntas de la Revisión.
+
+    `automatica` (T116): la pidió la interfaz al entrar a la Revisión. Solo corre si todavía hace falta;
+    si otro integrante ya la hizo, ErrorIdeator YA_INICIADO.
+    """
     from ideator.orquestador.orquestador import ErrorIdeator, acotar_pregunta
 
     proyecto = orquestador.proyecto
     if proyecto.etapa_actual != Etapa.REVISION:
         raise ErrorIdeator("La preparación se ejecuta en la Revisión final, después de aprobar las seis etapas.", "PREPARACION_NO_DISPONIBLE")
+    if automatica and not necesita_auditoria(proyecto):
+        raise ErrorIdeator("La auditoría final ya se hizo.", "YA_INICIADO")
 
     # Antes de buscar vacíos, se cierran las preguntas de una auditoría anterior cuyo dato ya se completó.
     cerradas = orquestador.cerrar_auditoria_cumplida()
     if auditoria_hecha(proyecto):
-        return _reverificar(proyecto, cerradas)
+        resultado = _reverificar(proyecto, cerradas)
+        _anotar_en_el_chat(proyecto, automatica, resultado)
+        return resultado
 
     respuesta, _, _ = orquestador._llamar(
         RespuestaPreparacion,
@@ -289,10 +403,12 @@ def revisar_con_ia(orquestador: "Orquestador") -> ResultadoPreparacion:
 
     proyecto.preparacion_en_version = proyecto.version_global
     proyecto.registrar("preparacion_ejecutada", f"{len(nuevas)} preguntas nuevas", Etapa.REVISION)
-    return ResultadoPreparacion(
+    resultado = ResultadoPreparacion(
         mensaje=respuesta.mensaje, preguntas_nuevas=nuevas, recomendaciones=recomendaciones, preguntas_cerradas=cerradas,
         supuestos_nuevos=supuestos,
     )
+    _anotar_en_el_chat(proyecto, automatica, resultado)
+    return resultado
 
 
 def _reverificar(proyecto: Proyecto, cerradas: list[Pregunta]) -> ResultadoPreparacion:
@@ -314,16 +430,9 @@ def _reverificar(proyecto: Proyecto, cerradas: list[Pregunta]) -> ResultadoPrepa
                 etapa=Etapa.REVISION, texto=vacio.descripcion, origen="preparacion", bloqueante=True,
                 campo_afectado=vacio.campo and f"{vacio.etapa.value}.{vacio.campo}" or vacio.etapa.value,
             ))
-    sin_responder = [
-        p for p in preguntas_de_la_revision(proyecto) if p.estado == EstadoPregunta.ABIERTA and not p.bloqueante
-    ]
-    partes = ["La auditoría final ya se hizo: no busqué preguntas nuevas, solo revisé lo que faltaba."]
+    partes = ["Revisé de nuevo el proyecto sin buscar preguntas nuevas: la auditoría completa ya se hizo."]
     if nuevas:
         partes.append("Falta completar un dato que los documentos necesitan.")
-    elif sin_responder:
-        partes.append("Puedes generar los documentos: lo que quede sin responder se anotará como supuesto.")
-    else:
-        partes.append("Puedes generar los documentos.")
     proyecto.registrar("preparacion_reverificada", f"{len(nuevas)} datos faltantes, {len(cerradas)} cerradas", Etapa.REVISION)
     return ResultadoPreparacion(
         mensaje=" ".join(partes), preguntas_nuevas=nuevas, recomendaciones=recomendaciones, preguntas_cerradas=cerradas,

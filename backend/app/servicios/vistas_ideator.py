@@ -15,12 +15,14 @@ from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.consistencia import verificar_etapa
 from ideator.orquestador.orquestador import necesita_inicio, necesita_propuesta
 from ideator.orquestador.origen import cobertura, resumen_origen
-from ideator.preparacion import auditoria_hecha, problemas_para_generar
+from ideator.preparacion import auditoria_hecha, estado_revision, necesita_auditoria, problemas_para_generar
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errores import ErrorApi
 from app.esquemas.ideator import (
+    EstadoRevisionSalida,
+    PuntoRevision,
     CoberturaSalida,
     CriterioCubierto,
     EtapaDetalle,
@@ -35,7 +37,7 @@ from app.esquemas.ideator import (
     VersionAprobada,
 )
 from app.modelos import Usuario, ahora, como_utc
-from app.modelos_ideator import EstadoIdeator, Etapa, EtapaVersion, Pregunta
+from app.modelos_ideator import EstadoIdeator, Etapa, EtapaVersion, Exportacion, Pregunta
 from app.servicios import requisitos
 
 
@@ -103,7 +105,8 @@ def resumen(db: Session, ia: ProyectoIA, estado: EstadoIdeator, bloqueo_segundos
         for indice, e in enumerate(ORDEN_ETAPAS, start=1)
     ]
     # Los pendientes que el owner marcó a mano como cumplidos no impiden generar.
-    problemas = problemas_para_generar(ia, aceptados=requisitos.aceptados(db, estado.proyecto_id))
+    aceptados = requisitos.aceptados(db, estado.proyecto_id)
+    problemas = problemas_para_generar(ia, aceptados=aceptados)
     ocupado = None
     if estado.ocupado_desde and como_utc(estado.ocupado_desde) > ahora() - timedelta(seconds=bloqueo_segundos):
         quien = db.get(Usuario, estado.ocupado_por) if estado.ocupado_por else None
@@ -122,6 +125,31 @@ def resumen(db: Session, ia: ProyectoIA, estado: EstadoIdeator, bloqueo_segundos
         necesita_propuesta=necesita_propuesta(ia),
         pregunta_en_pantalla=fila[0].id if fila else None,
         preguntas_en_espera=max(0, len(fila) - 1),
+        necesita_auditoria=necesita_auditoria(ia),
+        revision=revision(db, ia, estado.proyecto_id, aceptados),
+    )
+
+
+def revision(db: Session, ia: ProyectoIA, proyecto_id: uuid.UUID, aceptados) -> EstadoRevisionSalida:
+    """T116: el estado de la Revisión final. «generados» si los últimos documentos ya son de esta versión."""
+    actual = estado_revision(ia, aceptados)
+    nombre = actual.estado
+    if nombre == "lista":
+        ultima = db.scalar(
+            select(Exportacion.version_contenido)
+            .where(Exportacion.proyecto_id == proyecto_id)
+            .order_by(Exportacion.creado_en.desc())
+            .limit(1)
+        )
+        if ultima is not None and ultima == ia.version_global:
+            nombre = "generados"
+    return EstadoRevisionSalida(
+        estado=nombre,
+        puntos=[
+            PuntoRevision(texto=p.texto, tipo=p.tipo, etapa=p.etapa.value if p.etapa else None, pregunta=p.pregunta)
+            for p in actual.puntos
+        ],
+        preguntas_sin_responder=[p.id for p in actual.preguntas_sin_responder],
     )
 
 

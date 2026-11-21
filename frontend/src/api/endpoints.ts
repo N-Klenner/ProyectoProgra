@@ -74,7 +74,8 @@ export const api = {
     put<Turno>(`${p(id)}/preguntas/${codigo}/respuesta`, { respuesta, respuesta_anterior: anterior }),
   cambiarPregunta: (id: string, codigo: string, cambio: { bloqueante?: boolean; estado?: "descartada" }) =>
     patch<Pregunta>(`${p(id)}/preguntas/${codigo}`, cambio),
-  preparar: (id: string) => post<Preparacion>(`${p(id)}/preparacion`),
+  /** T116: `automatica` cuando la pide la interfaz sola al entrar a la Revisión (409 YA_INICIADO si ya se hizo). */
+  preparar: (id: string, automatica = false) => post<Preparacion>(`${p(id)}/preparacion`, { automatica }),
   generar: (id: string, forzar = false) => post<Exportacion>(`${p(id)}/exportaciones`, { forzar }),
   exportaciones: (id: string) => get<Exportacion[]>(`${p(id)}/exportaciones`),
   catalogo: () => get<ArquitecturaBase[]>("/arquitecturas-base"),

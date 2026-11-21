@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
+import time
 
 import httpx
 
 from ideator.proveedores.base import ErrorProveedor, ProveedorLLM
+
+log = logging.getLogger("ideator.lmstudio")
 
 
 class ProveedorLMStudio(ProveedorLLM):
@@ -21,12 +26,18 @@ class ProveedorLMStudio(ProveedorLLM):
         timeout_s: float = 600.0,
         usar_json_schema: bool = True,
         cliente: httpx.Client | None = None,
+        razonar: bool = False,
     ) -> None:
         self.url = url.rstrip("/")
         self.modelo = modelo
         self.temperatura = temperatura
         self.max_tokens = max_tokens
         self.usar_json_schema = usar_json_schema
+        # T115: Qwen3.5 «piensa» antes de responder si nadie se lo impide, y esos tokens salen a ~17 por segundo
+        # en una tarjeta de video común: minutos por turno sin mejorar el JSON. Se pide sin razonamiento
+        # (LMSTUDIO_RAZONAR=false). Si el servidor rechaza el parámetro, se deja de enviar (ver _enviar_chat).
+        self.razonar = razonar
+        self._control_razonamiento = not razonar
         self.cliente = cliente or httpx.Client(timeout=timeout_s)
 
     def descripcion(self) -> str:
@@ -53,6 +64,11 @@ class ProveedorLMStudio(ProveedorLLM):
     # -- generación -----------------------------------------------------------
 
     def generar_json(self, sistema: str, mensajes: list[dict], esquema: dict, nombre_esquema: str) -> str:
+        return self.generar_json_limitado(sistema, mensajes, esquema, nombre_esquema, None)
+
+    def generar_json_limitado(
+        self, sistema: str, mensajes: list[dict], esquema: dict, nombre_esquema: str, max_tokens: int | None,
+    ) -> str:
         if not self.usar_json_schema:
             sistema = (
                 f"{sistema}\n\nResponde ÚNICAMENTE con un objeto JSON válido, sin texto adicional ni bloques "
@@ -62,7 +78,7 @@ class ProveedorLMStudio(ProveedorLLM):
             "model": self._modelo_a_usar(),
             "messages": [{"role": "system", "content": sistema}, *mensajes],
             "temperature": self.temperatura,
-            "max_tokens": self.max_tokens,
+            "max_tokens": min(max_tokens, self.max_tokens) if max_tokens else self.max_tokens,
             "stream": False,
         }
         if self.usar_json_schema:
@@ -70,14 +86,56 @@ class ProveedorLMStudio(ProveedorLLM):
                 "type": "json_schema",
                 "json_schema": {"name": nombre_esquema, "strict": True, "schema": esquema},
             }
-        datos = self._enviar("POST", "/chat/completions", cuerpo)
+        inicio = time.monotonic()
+        datos = self._enviar_chat(cuerpo)
         try:
-            contenido = datos["choices"][0]["message"]["content"]
+            eleccion = datos["choices"][0]
+            mensaje = eleccion["message"]
+            contenido = mensaje["content"]
         except (KeyError, IndexError, TypeError) as error:
             raise ErrorProveedor(f"Respuesta inesperada de LM Studio: {str(datos)[:500]}") from error
+        self._medir(datos, eleccion, mensaje, contenido or "", time.monotonic() - inicio, cuerpo["max_tokens"])
         if not contenido:
             raise ErrorProveedor("LM Studio devolvió una respuesta vacía.")
         return contenido
+
+    def _enviar_chat(self, cuerpo: dict) -> dict:
+        if not self._control_razonamiento:
+            return self._enviar("POST", "/chat/completions", cuerpo)
+        con_control = {**cuerpo, "chat_template_kwargs": {"enable_thinking": False}}
+        try:
+            return self._enviar("POST", "/chat/completions", con_control)
+        except ErrorProveedor as error:
+            if " 400" not in str(error) and "422" not in str(error):
+                raise
+            # Puede ser una versión de LM Studio que no acepta el parámetro: se prueba sin él. Solo si así
+            # funciona se deja de enviar (y se avisa una vez); si también falla, el error era otro.
+            datos = self._enviar("POST", "/chat/completions", cuerpo)
+            self._control_razonamiento = False
+            log.warning("LM Studio no aceptó apagar el razonamiento por la API (%s). Apágalo en LM Studio.", str(error)[:200])
+            return datos
+
+    def _medir(self, datos: dict, eleccion: dict, mensaje: dict, contenido: str, segundos: float, tope: int) -> None:
+        uso = datos.get("usage") or {}
+        detalle = uso.get("completion_tokens_details") or {}
+        pensado = mensaje.get("reasoning_content") or mensaje.get("reasoning") or ""
+        pensado_en_texto = "".join(re.findall(r"<think>(.*?)</think>", contenido, flags=re.DOTALL))
+        caracteres_razonamiento = len(pensado if isinstance(pensado, str) else "") + len(pensado_en_texto)
+        metricas = {
+            "segundos": round(segundos, 1),
+            "tokens_entrada": uso.get("prompt_tokens"),
+            "tokens_salida": uso.get("completion_tokens"),
+            "tokens_razonamiento": detalle.get("reasoning_tokens"),
+            "caracteres_razonamiento": caracteres_razonamiento,
+            "fin": eleccion.get("finish_reason"),
+            "tope": tope,
+        }
+        self._anotar(**metricas)
+        if caracteres_razonamiento or (metricas["tokens_razonamiento"] or 0) > 0:
+            log.warning(
+                "El modelo razonó antes de responder (%s caracteres): eso alarga cada turno. Apaga «Thinking» del "
+                "modelo en LM Studio o revisa LMSTUDIO_RAZONAR.", caracteres_razonamiento or metricas["tokens_razonamiento"],
+            )
 
     def _enviar(self, metodo: str, ruta: str, cuerpo: dict | None = None) -> dict:
         try:

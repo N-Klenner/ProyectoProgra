@@ -2136,3 +2136,144 @@ code,
 .indice-espera {
   border-radius: 1.1rem;
 }
+
+/* T113: los IDs cortos de «Lo definido» (U-01, RF-01, RN-01…) no se cortan en dos líneas. Los códigos
+   largos (rutas, variables) siguen partiéndose como en T86. */
+.artefacto-bloque code.sin-corte {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* T116: estado de la Revisión final. Un solo estado, con los pasos Auditoría → Resolver → Generar y un
+   solo botón principal. Reemplaza «Antes de generar», que decía «Todo listo» con preguntas abiertas. */
+.estado-revision {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--linea);
+  border-radius: var(--radio);
+  background: var(--superficie);
+}
+.estado-revision h3 {
+  font-size: var(--t-l);
+  margin: 0 0 0.2rem;
+}
+.estado-revision-trabajando {
+  border-color: var(--ultramar-borde);
+  background: var(--ultramar-suave);
+}
+.estado-revision-falta {
+  border-color: var(--senal-borde);
+  background: var(--senal-suave);
+}
+.estado-revision-falta h3 {
+  color: var(--senal-texto);
+}
+.estado-revision-listo {
+  border-color: var(--aprobado-borde);
+  background: var(--aprobado-suave);
+}
+.estado-revision-listo h3 {
+  color: var(--aprobado-texto);
+}
+.estado-revision-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.pasos-revision {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-s);
+  color: var(--grafito);
+}
+.pasos-revision li {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.pasos-revision li:not(:last-child)::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  margin: 0 0.5rem;
+  background: var(--linea-fuerte);
+  border-radius: 1px;
+}
+.pasos-revision li.hecho::after {
+  background: var(--aprobado);
+}
+.pasos-revision-marca {
+  display: inline-grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--linea-fuerte);
+  background: var(--superficie);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  flex: none;
+}
+.pasos-revision li.hecho .pasos-revision-marca {
+  border-color: var(--aprobado);
+  background: var(--aprobado);
+  color: #fff;
+}
+.pasos-revision li.actual {
+  color: var(--tinta);
+  font-weight: 600;
+}
+.pasos-revision li.actual .pasos-revision-marca {
+  border-color: var(--ultramar);
+  background: var(--ultramar);
+  color: #fff;
+}
+.puntos-revision {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+  font-size: var(--t-s);
+}
+.puntos-revision li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--superficie);
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-chico);
+  overflow-wrap: anywhere;
+}
+.puntos-revision li .boton {
+  flex: none;
+}
+/* Botones de documentos: una etiqueta («Ver:», «Vista previa:») y los tres nombres en el orden de las etapas. */
+.documentos-fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.documentos-fila > span {
+  margin-right: 0.15rem;
+}
+.version-documentos {
+  display: grid;
+  gap: 0.6rem;
+}
+.version-documentos-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}

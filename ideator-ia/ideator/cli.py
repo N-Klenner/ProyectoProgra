@@ -70,6 +70,7 @@ class Sesion:
             equipo,
             max_reintentos=config.max_reintentos,
             historial_turnos=config.historial_turnos,
+            max_tokens_turno=config.max_tokens_turno,
         )
         consola.print(f"[dim]Proveedor: {proveedor.descripcion()} · Proyecto: {ruta}[/]")
 

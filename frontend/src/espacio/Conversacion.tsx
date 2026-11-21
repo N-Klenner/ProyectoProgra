@@ -49,6 +49,9 @@ export const ACCIONES = new Map<string, string>([
   ["[Pedí una propuesta completa de esta etapa]", "pidió una propuesta completa de esta etapa"],
   // T108: al entrar a una etapa vacía, su agente la propone solo.
   ["[Propuesta automática al entrar a la etapa]", "entró a la etapa y ThinkIT preparó una propuesta completa"],
+  // T116: la auditoría final corre sola al entrar a la Revisión y su resultado queda en el chat.
+  ["[Auditoría final automática al entrar a la Revisión]", "entró a la Revisión y ThinkIT auditó el proyecto completo"],
+  ["[Pedí revisar de nuevo el proyecto]", "pidió ejecutar la auditoría final"],
 ]);
 
 const INVITACION: Record<string, string> = {
@@ -58,7 +61,7 @@ const INVITACION: Record<string, string> = {
   frontend: "Pide una propuesta de pantallas o describe cómo debería navegarse.",
   pruebas: "Pide una propuesta de pruebas: cada una saldrá de un requisito, regla o caso borde ya aprobado.",
   arquitectura: "Pide a ThinkIT que recomiende una de las arquitecturas base y la justifique.",
-  revision: "Ejecuta la auditoría final para ver qué falta definir antes de generar los documentos.",
+  revision: "Al entrar a esta etapa, ThinkIT audita solo el proyecto completo. Lo que encuentre aparecerá aquí, de a una pregunta, y el estado queda en el panel Documentos.",
 };
 
 /** Mensajes del usuario que responden una pregunta (los arma el núcleo y PUT /preguntas/{codigo}/respuesta):

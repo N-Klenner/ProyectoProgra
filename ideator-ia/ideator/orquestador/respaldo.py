@@ -18,6 +18,7 @@ import unicodedata
 from ideator.esquemas.comunes import EstadoPregunta, Etapa
 from ideator.esquemas.proyecto import Proyecto
 from ideator.esquemas.respuestas import Cambio
+from ideator.orquestador.aplicar import campo_base
 
 # Etapas donde un cambio necesita respaldo. Las demás son técnicas: la IA las deduce de lo aprobado y
 # deja sus decisiones como supuestos visibles (regla 3 del prompt).
@@ -115,7 +116,7 @@ def filtrar_cambios(
     aceptados: list[Cambio] = []
     descartados: list[tuple[Cambio, str]] = []
     for cambio in cambios:
-        raiz = cambio.campo.strip().split(".")[0]
+        raiz = campo_base(cambio.campo).split(".")[0]  # «seguridad+» (T115) es el campo «seguridad»
         if campos_permitidos is not None and raiz not in campos_permitidos:
             descartados.append((cambio, "la idea inicial no alcanza para definirlo: se pregunta"))
         elif destino in ETAPAS_CON_RESPALDO and not esta_respaldado(cambio.respaldo, textos_normalizados):

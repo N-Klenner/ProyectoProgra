@@ -8,6 +8,8 @@ export const URL_API: string = (import.meta.env.VITE_API_URL ?? "http://localhos
 /** T90: el túnel o Vercel cortan las respuestas que tardan más de ~100 s (504 o 524, sin el formato de la
  *  API). La API sigue trabajando y guarda el resultado; la interfaz lo ve por `resumen.ocupado`. */
 export const RESPUESTA_DEMORADA = "RESPUESTA_DEMORADA";
+export const MENSAJE_DEMORA =
+  "La respuesta está tardando más de lo que permite la conexión pública, pero ThinkIT sigue trabajando. El resultado aparecerá solo cuando termine.";
 const ESTADOS_DEMORA = new Set([504, 524]);
 const ESTADOS_SIN_API = new Set([502, 503, 521, 522, 523, 530]);
 
@@ -70,7 +72,7 @@ export async function pedir<T>(ruta: string, opciones: Opciones = {}): Promise<T
       throw new ErrorApi(
         respuesta.status,
         RESPUESTA_DEMORADA,
-        "La respuesta está tardando más de lo que permite la conexión pública, pero ThinkIT sigue trabajando. El resultado aparecerá solo cuando termine.",
+        MENSAJE_DEMORA,
       );
     }
     if (!error?.codigo && ESTADOS_SIN_API.has(respuesta.status)) {

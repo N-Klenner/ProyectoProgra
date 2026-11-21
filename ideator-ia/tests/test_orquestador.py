@@ -46,23 +46,36 @@ def test_json_invalido_se_reintenta(orquestador, proyecto, falso):
     assert "no se pudo usar" in falso.llamadas[1]["mensajes"][-1]["content"]
 
 
-def test_campo_inexistente_se_reintenta_sin_modificar(orquestador, proyecto, falso):
+def test_campo_inexistente_se_descarta_sin_reintentar(orquestador, proyecto, falso):
+    """T115: un cambio que no se puede aplicar ya no repite el turno entero (con un modelo local, minutos por
+    intento). Se descarta con su motivo y el resto del turno se guarda."""
     falso.agregar(
-        {"mensaje": "x", "cambios": [{"campo": "campo_inventado", "respaldo": "precios dispersos", "valor": 1}]},
-        {"mensaje": "corregido", "cambios": [{"campo": "problema", "respaldo": "precios dispersos", "valor": "Precios dispersos"}]},
+        {"mensaje": "x", "cambios": [
+            {"campo": "campo_inventado", "respaldo": "precios dispersos", "valor": 1},
+            {"campo": "problema", "respaldo": "precios dispersos", "valor": "Precios dispersos"},
+        ]},
     )
     resultado = orquestador.turno("Los precios dispersos")
-    assert resultado.reintentos == 1
+    assert resultado.reintentos == 0 and len(falso.llamadas) == 1
     assert proyecto.artefacto(Etapa.PRODUCTO).problema == "Precios dispersos"
+    assert any(d.startswith("campo_inventado: no se pudo aplicar") for d in resultado.campos_descartados)
 
 
-def test_valor_invalido_agota_reintentos(orquestador, proyecto, falso):
-    malo = {"mensaje": "x", "cambios": [{"campo": "requisitos_funcionales", "respaldo": "Hola", "valor": [{"sin_id": True}]}]}
-    falso.agregar(malo, malo, malo)
-    with pytest.raises(ErrorIdeator):
-        orquestador.turno("Hola")
+def test_valor_invalido_se_descarta_y_el_turno_sigue(orquestador, proyecto, falso):
+    malo = {"mensaje": "Registrado.", "cambios": [{"campo": "requisitos_funcionales", "respaldo": "Hola", "valor": [{"sin_id": True}]}]}
+    falso.agregar(malo)
+    resultado = orquestador.turno("Hola")
+    assert len(falso.llamadas) == 1
     assert proyecto.artefacto(Etapa.PRODUCTO).requisitos_funcionales == []
-    assert proyecto.mensajes == []
+    assert resultado.campos_descartados and resultado.campos_descartados[0].startswith("requisitos_funcionales:")
+    assert [m.contenido for m in proyecto.mensajes] == ["Hola", "Registrado."]
+
+
+def test_json_invalido_si_se_reintenta(orquestador, proyecto, falso):
+    """Lo que no se puede usar en absoluto (no es JSON, falta el mensaje) sí se pide de nuevo."""
+    falso.agregar("esto no es json", {"mensaje": "ok"})
+    resultado = orquestador.turno("Hola")
+    assert resultado.reintentos == 1 and len(falso.llamadas) == 2
 
 
 def test_lista_enviada_como_texto_json_se_decodifica(orquestador, proyecto, falso):
@@ -72,13 +85,11 @@ def test_lista_enviada_como_texto_json_se_decodifica(orquestador, proyecto, fals
 
 
 def test_no_puede_cambiar_otra_etapa(orquestador, proyecto, falso):
-    falso.agregar(
-        {"mensaje": "x", "cambios": [{"campo": "motor", "valor": "MySQL", "etapa": "datos"}]},
-        {"mensaje": "ok"},
-    )
+    falso.agregar({"mensaje": "x", "cambios": [{"campo": "motor", "valor": "MySQL", "etapa": "datos"}]})
     resultado = orquestador.turno("Hola")
-    assert resultado.reintentos == 1
+    assert resultado.reintentos == 0 and len(falso.llamadas) == 1  # T115: se descarta, no se reintenta
     assert proyecto.artefacto(Etapa.DATOS).motor is None
+    assert resultado.campos_descartados == ["datos.motor: solo se modifica la etapa actual"]
 
 
 def test_contradiccion_se_registra_como_bloqueante(orquestador, proyecto, falso):

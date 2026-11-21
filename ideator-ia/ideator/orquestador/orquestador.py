@@ -33,7 +33,7 @@ from ideator.esquemas.comunes import (
 )
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import Cambio, RespuestaTurno, crear_modelo_propuesta
-from ideator.orquestador import agentes, cobertura, cola, contradicciones, entendimiento, origen
+from ideator.orquestador import agentes, cobertura, cola, completitud, contradicciones, entendimiento, origen
 from ideator.orquestador.aplicar import aplicar_cambios, describir_error_validacion, extraer_json
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
@@ -623,10 +623,23 @@ class Orquestador:
             if texto.strip():
                 resultado.supuestos_nuevos.append(p.agregar_supuesto(etapa, texto.strip()))
 
+        # T113: la IA no da por completa una etapa a la que todavía le falta algo (ver completitud.py).
+        texto_ia, quitadas = completitud.quitar_falsa_completitud(respuesta.mensaje, self._faltas(etapa))
+        if quitadas:
+            p.registrar("afirmacion_quitada", f"la etapa no está completa: {' '.join(quitadas)[:200]}", etapa)
+            resultado.mensaje = texto_ia
+
         p.mensajes.append(Mensaje(rol="usuario", etapa=etapa, contenido=mensaje_usuario))
-        p.mensajes.append(Mensaje(rol="asistente", etapa=etapa, contenido=respuesta.mensaje, agente=agente))
+        p.mensajes.append(Mensaje(rol="asistente", etapa=etapa, contenido=texto_ia, agente=agente))
         resultado.preguntas_resueltas.extend(self.cerrar_auditoria_cumplida())
         return resultado
+
+    def _faltas(self, etapa: Etapa) -> list[str]:
+        """Lo que le falta a la etapa según el programa (checklist y errores), sin contar la Revisión."""
+        try:
+            return pendientes(self.proyecto, etapa)
+        except (ValidationError, KeyError):  # un artefacto a medio armar: no se puede afirmar que esté completo
+            return ["La etapa no se pudo revisar."]
 
     def cerrar_auditoria_cumplida(self) -> list[Pregunta]:
         """Cierra las preguntas de la auditoría final cuyo dato ya se completó (T57).
@@ -738,10 +751,10 @@ class Orquestador:
     # Revisión final (módulo 5) y exportación (módulo 1)
     # ------------------------------------------------------------------
 
-    def preparar(self):
+    def preparar(self, automatica: bool = False):
         from ideator.preparacion import revisar_con_ia
 
-        return revisar_con_ia(self)
+        return revisar_con_ia(self, automatica)
 
     def generar(self, carpeta: str, forzar: bool = False):
         """Genera los .md. `forzar` omite solo el requisito de auditoría al día, no las bloqueantes."""

@@ -20,6 +20,7 @@ def crear_proveedor(config: Config) -> ProveedorLLM:
             max_tokens=config.max_tokens,
             timeout_s=config.timeout_s,
             usar_json_schema=config.lmstudio_json_schema,
+            razonar=config.lmstudio_razonar,
         )
     if config.proveedor == "claude":
         from ideator.proveedores.claude import ProveedorClaude

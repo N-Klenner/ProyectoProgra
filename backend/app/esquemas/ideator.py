@@ -28,6 +28,28 @@ class Ocupado(BaseModel):
     desde: datetime
 
 
+class PuntoRevision(BaseModel):
+    texto: str
+    tipo: Literal["etapa", "bloqueante", "pendiente", "vacio"]
+    etapa: str | None = Field(None, description="Etapa donde se resuelve (para el botón «Ir a la etapa»).")
+    pregunta: str | None = Field(None, description="Código de la pregunta bloqueante, si el punto es una.")
+
+
+class EstadoRevisionSalida(BaseModel):
+    """T116: un solo estado de la Revisión final para el panel y el chat."""
+
+    estado: Literal["bloqueada", "sin_auditar", "faltan", "preguntas", "lista", "generados"] = Field(
+        description=(
+            "bloqueada: todavía no se llega a la Revisión. sin_auditar: falta la auditoría final (corre sola). "
+            "faltan: hay algo que impide generar (ver puntos). preguntas: se puede generar, pero quedan preguntas "
+            "sin responder, que al generar se anotan como supuestos. lista: nada pendiente. generados: los "
+            "últimos documentos generados ya corresponden a la versión actual del proyecto."
+        )
+    )
+    puntos: list[PuntoRevision] = []
+    preguntas_sin_responder: list[str] = Field([], description="Códigos de las preguntas abiertas que no bloquean, en el orden del chat.")
+
+
 class ResumenIdeator(BaseModel):
     etapa_actual: str
     etapas: list[EtapaResumen]
@@ -53,6 +75,11 @@ class ResumenIdeator(BaseModel):
         None, description="Código de la única pregunta abierta que se muestra ahora (la primera de la fila).",
     )
     preguntas_en_espera: int = Field(0, description="Preguntas abiertas que esperan su turno detrás de la que se muestra.")
+    necesita_auditoria: bool = Field(
+        False,
+        description="T116: se acaba de llegar a la Revisión: la interfaz debe llamar a POST /ideator/preparacion con automatica=true.",
+    )
+    revision: EstadoRevisionSalida | None = Field(None, description="T116: estado de la Revisión final.")
 
 
 class PreguntaSalida(BaseModel):
@@ -233,6 +260,10 @@ class ReaperturaSalida(BaseModel):
 class Recomendacion(BaseModel):
     etapa: str
     descripcion: str
+
+
+class PreparacionEntrada(BaseModel):
+    automatica: bool = Field(False, description="T116: la pide la interfaz al entrar a la Revisión; 409 YA_INICIADO si ya se hizo.")
 
 
 class PreparacionSalida(BaseModel):

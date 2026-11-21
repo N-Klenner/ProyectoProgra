@@ -42,6 +42,7 @@ from app.esquemas.ideator import (
     MensajeSalida,
     PreguntaCambio,
     PreguntaSalida,
+    PreparacionEntrada,
     PreparacionSalida,
     ReaperturaSalida,
     Recomendacion,
@@ -453,11 +454,14 @@ def reabrir(
 
 @router.post("/preparacion", response_model=PreparacionSalida, summary="Auditoría final antes de generar los documentos")
 def preparar(
+    datos: PreparacionEntrada | None = None,
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
 ):
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.preparar())
+    # T116: la interfaz la pide sola al entrar a la Revisión (automatica=true); el botón «Revisar de nuevo» no.
+    automatica = bool(datos and datos.automatica)
+    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.preparar(automatica))
     return PreparacionSalida(
         mensaje=resultado.mensaje,
         preguntas_nuevas=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.preguntas_nuevas],

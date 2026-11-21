@@ -111,6 +111,25 @@ export interface ResumenIdeator {
   /** Una sola pregunta a la vez (T74): la que se muestra en la etapa actual y cuántas esperan detrás. */
   pregunta_en_pantalla?: string | null;
   preguntas_en_espera?: number;
+  /** T116: se acaba de llegar a la Revisión: la interfaz pide sola la auditoría final (POST …/preparacion, automatica). */
+  necesita_auditoria?: boolean;
+  /** T116: un solo estado de la Revisión final para el panel y el chat. */
+  revision?: EstadoRevision | null;
+}
+
+export type NombreEstadoRevision = "bloqueada" | "sin_auditar" | "faltan" | "preguntas" | "lista" | "generados";
+
+export interface PuntoRevision {
+  texto: string;
+  tipo: "etapa" | "bloqueante" | "pendiente" | "vacio";
+  etapa: TipoEtapa | null;
+  pregunta: string | null;
+}
+
+export interface EstadoRevision {
+  estado: NombreEstadoRevision;
+  puntos: PuntoRevision[];
+  preguntas_sin_responder: string[];
 }
 
 export interface Pregunta {

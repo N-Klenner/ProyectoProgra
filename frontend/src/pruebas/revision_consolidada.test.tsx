@@ -53,7 +53,6 @@ function montar(alIrAEtapa = vi.fn()) {
       proyectoId="p1"
       resumen={resumen}
       exportaciones={[]}
-      ultimaPreparacion={null}
       puedeEditar
       enRevision
       trabajando={false}

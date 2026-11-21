@@ -51,6 +51,7 @@ def crear_contexto_ia(config_ia: ConfigIA) -> ContextoIA:
         max_reintentos=config_ia.max_reintentos,
         historial_turnos=config_ia.historial_turnos,
         bloqueo_segundos=peor_caso,
+        max_tokens_turno=config_ia.max_tokens_turno,
     )
 
 

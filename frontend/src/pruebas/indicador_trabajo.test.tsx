@@ -158,7 +158,7 @@ describe("indicador en el espacio de trabajo", () => {
       "POST /proyectos/p-1/preparacion": { cuerpo: { mensaje: "Sin vacíos.", preguntas_nuevas: [], recomendaciones: [], resumen: resumen("revision") } },
     });
     const soltar = retener("/proyectos/p-1/preparacion");
-    await userEvent.click(await screen.findByRole("button", { name: "Ejecutar auditoría final" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Ejecutar auditoría" }));
     const indicadores = await screen.findAllByTestId("indicador-trabajo");
     expect(indicadores).toHaveLength(2);
     expect(indicadores[1]).toHaveTextContent("ThinkIT está ejecutando la auditoría final del proyecto completo…");
@@ -180,7 +180,7 @@ describe("indicador en el espacio de trabajo", () => {
 
   it("sin turno en curso y sin pregunta en pantalla, la Revisión final dice que sigue la auditoría", async () => {
     montar("revision");
-    expect(await screen.findByTestId("siguiente-paso")).toHaveTextContent("El siguiente paso es «Ejecutar auditoría final»");
+    expect(await screen.findByTestId("siguiente-paso")).toHaveTextContent("Falta la auditoría final: usa «Ejecutar auditoría» en el panel Documentos.");
     expect(screen.queryByTestId("indicador-trabajo")).not.toBeInTheDocument();
   });
 

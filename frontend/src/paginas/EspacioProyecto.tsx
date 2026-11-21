@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ErrorApi, esRespuestaDemorada } from "../api/cliente";
+import { ErrorApi, MENSAJE_DEMORA, esRespuestaDemorada } from "../api/cliente";
 import { api } from "../api/endpoints";
-import type { EtapaResumen, Pregunta, Preparacion, TipoEtapa, Turno } from "../api/tipos";
+import type { EtapaResumen, Pregunta, ResumenIdeator, TipoEtapa, Turno } from "../api/tipos";
 import { useAvisos } from "../componentes/avisos";
 import { Barra } from "../componentes/Barra";
 import { Confirmar } from "../componentes/Dialogo";
@@ -13,7 +13,7 @@ import { Conversacion } from "../espacio/Conversacion";
 import { IndicePreguntas } from "../espacio/IndicePreguntas";
 import { EditorArtefacto } from "../espacio/EditorArtefacto";
 import { ListaRequisitos } from "../espacio/ListaRequisitos";
-import { PanelRevision } from "../espacio/PanelRevision";
+import { PanelRevision, estadoDe } from "../espacio/PanelRevision";
 import { RielEtapas, esReabrible, esAccesible } from "../espacio/RielEtapas";
 import { codigoEnPantalla, preguntasDelChat } from "../espacio/fila";
 import { idTarjeta, sinPrefijoDeRespuesta } from "../espacio/TarjetaPregunta";
@@ -58,7 +58,6 @@ export function EspacioProyecto() {
   const todasLasPreguntas = useQuery({ queryKey: ["preguntas", id], queryFn: () => api.preguntas(id), enabled: tipo === "revision" });
 
   const [ultimoTurno, setUltimoTurno] = useState<Turno | null>(null);
-  const [ultimaPreparacion, setUltimaPreparacion] = useState<Preparacion | null>(null);
   const [pestana, setPestana] = useState<Pestana>("preguntas");
   const [editando, setEditando] = useState(false);
   const [porReabrir, setPorReabrir] = useState<EtapaResumen | null>(null);
@@ -94,13 +93,32 @@ export function EspacioProyecto() {
   // pasó: lo escrito volvió al cuadro (T61) y basta con volver a enviarlo.
   const [errorIA, setErrorIA] = useState<string | null>(null);
   useEffect(() => setErrorIA(null), [tipo]);
-  const alFallar = (error: unknown) => {
-    if (error instanceof ErrorApi && ["IA_RESPUESTA_INVALIDA", "IA_NO_DISPONIBLE", "SIN_CONEXION"].includes(error.codigo)) {
-      setErrorIA(
-        error.codigo === "IA_RESPUESTA_INVALIDA"
-          ? error.message
-          : `${error.message} Lo que escribiste volvió al cuadro: envíalo de nuevo cuando se resuelva.`,
-      );
+  // T114: el aviso depende de si el pedido llevaba texto. Una propuesta pedida con el botón no devuelve nada
+  // al cuadro, así que no se dice «lo que escribiste volvió al cuadro».
+  const mensajeErrorIA = (error: ErrorApi, escrito: boolean) => {
+    if (error.codigo === "IA_RESPUESTA_INVALIDA")
+      return escrito ? error.message : "La IA respondió con un formato que ThinkIT no pudo usar, ni siquiera después de reintentar. No se guardó nada: vuelve a pedirlo.";
+    return `${error.message} ${escrito ? "Lo que escribiste volvió al cuadro: envíalo de nuevo cuando se resuelva." : "Vuelve a pedirlo cuando se resuelva."}`;
+  };
+  const fallar = (error: unknown, escrito: boolean) => {
+    // T114: «No se pudo llegar a la API» también aparece cuando el túnel o Vercel cortan la espera (~100 s)
+    // con una página propia (502, 503, 530…) mientras la API sigue trabajando. Antes de mostrar el error se
+    // pregunta el estado: si el proyecto sigue ocupado, es una demora (T90) y el indicador sigue solo.
+    if (error instanceof ErrorApi && error.codigo === "SIN_CONEXION") {
+      cliente
+        .fetchQuery({ queryKey: ["resumen", id], queryFn: () => api.resumen(id), staleTime: 0 })
+        .then((r) => {
+          if (r.ocupado) avisar(MENSAJE_DEMORA, "info");
+          else {
+            refrescar();
+            setErrorIA(mensajeErrorIA(error, escrito));
+          }
+        })
+        .catch(() => setErrorIA(mensajeErrorIA(error, escrito)));
+      return;
+    }
+    if (error instanceof ErrorApi && ["IA_RESPUESTA_INVALIDA", "IA_NO_DISPONIBLE"].includes(error.codigo)) {
+      setErrorIA(mensajeErrorIA(error, escrito));
       return; // el aviso queda en el chat; no se repite arriba
     }
     // T90: el túnel cortó la espera, pero la API sigue con el pedido. No es un error: el indicador sigue
@@ -113,6 +131,8 @@ export function EspacioProyecto() {
     avisarError(error);
     if (error instanceof ErrorApi && ["PROYECTO_OCUPADO", "ETAPA_NO_ACTUAL", "VERSION_DESACTUALIZADA", "PREGUNTA_NO_ABIERTA", "PREGUNTA_EN_ESPERA"].includes(error.codigo)) refrescar();
   };
+  const alFallar = (error: unknown) => fallar(error, true); // pedidos con texto: mensaje, respuesta, cambio
+  const alFallarSinTexto = (error: unknown) => fallar(error, false); // botones: propuesta, auditoría, documentos
   const alTurno = (turno: Turno) => {
     setErrorIA(null);
     setUltimoTurno(turno);
@@ -154,7 +174,7 @@ export function EspacioProyecto() {
   };
 
   const enviar = useMutation({ mutationFn: (contenido: string) => api.enviarMensaje(id, tipo!, contenido), onSuccess: alTurno, onError: alFallar });
-  const proponer = useMutation({ mutationFn: () => api.proponer(id, tipo!), onSuccess: alTurno, onError: alFallar });
+  const proponer = useMutation({ mutationFn: () => api.proponer(id, tipo!), onSuccess: alTurno, onError: alFallarSinTexto });
   // T108: al entrar a una etapa técnica recién abierta, su agente (el Constructor, o el Gestor en Pruebas)
   // la propone solo, igual que el primer turno de Producto. Una vez por etapa y pestaña.
   const propuestasAutomaticas = useRef(new Set<string>());
@@ -167,7 +187,7 @@ export function EspacioProyecto() {
         propuestasAutomaticas.current.delete(`${id}:${etapa}`); // al liberarse, si sigue vacía, se intenta de nuevo
         refrescar();
       } else if (error instanceof ErrorApi && error.codigo === "YA_INICIADO") refrescar();
-      else alFallar(error);
+      else alFallarSinTexto(error);
     },
   });
   const etapaActual = resumen.data?.etapa_actual;
@@ -252,23 +272,47 @@ export function EspacioProyecto() {
       alFallar(e);
     },
   });
+  // T116: el resultado de la auditoría queda como mensaje de ThinkIT en el chat de la Revisión y sus preguntas
+  // salen de a una en el chat; el panel solo muestra el estado. Ya no se cambia de pestaña.
+  const alTerminarAuditoria = (r: { resumen: ResumenIdeator }) => {
+    cliente.setQueryData(["resumen", id], r.resumen);
+    refrescar();
+  };
   const preparar = useMutation({
     mutationFn: () => api.preparar(id),
-    onSuccess: (r) => {
-      setUltimaPreparacion(r);
-      cliente.setQueryData(["resumen", id], r.resumen);
-      refrescar();
-      if (r.preguntas_nuevas.length) setPestana("preguntas");
-    },
-    onError: alFallar,
+    onSuccess: alTerminarAuditoria,
+    onError: alFallarSinTexto,
   });
+  // T116: al llegar a la Revisión, la auditoría final corre sola (como la propuesta automática de T108).
+  // Una vez por pestaña; si falla, queda el botón «Ejecutar auditoría» en el panel Documentos.
+  const auditorias = useRef(new Set<string>());
+  const prepararSola = useMutation({
+    mutationFn: () => api.preparar(id, true),
+    onSuccess: alTerminarAuditoria,
+    onError: (error) => {
+      if (esRespuestaDemorada(error)) cliente.invalidateQueries({ queryKey: ["resumen", id] });
+      else if (error instanceof ErrorApi && error.codigo === "PROYECTO_OCUPADO") {
+        auditorias.current.delete(id); // al liberarse, si todavía falta, se intenta de nuevo
+        refrescar();
+      } else if (error instanceof ErrorApi && error.codigo === "YA_INICIADO") refrescar();
+      else alFallarSinTexto(error);
+    },
+  });
+  const debeAuditar =
+    Boolean(resumen.data?.necesita_auditoria) && !resumen.data?.ocupado && tipo === "revision" &&
+    Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
+  useEffect(() => {
+    if (!debeAuditar || auditorias.current.has(id)) return;
+    auditorias.current.add(id);
+    prepararSola.mutate();
+  }, [debeAuditar, id]);
   const generar = useMutation({
     mutationFn: (forzar: boolean) => api.generar(id, forzar),
     onSuccess: () => {
       cliente.invalidateQueries({ queryKey: ["exportaciones", id] });
       avisar("Documentos generados. Ya puedes verlos y descargarlos.", "ok");
     },
-    onError: alFallar,
+    onError: alFallarSinTexto,
   });
 
   // Lo que ThinkIT está haciendo por un pedido de esta pestaña. T88: se suma generar los documentos y el
@@ -281,6 +325,7 @@ export function EspacioProyecto() {
     [responder, "ThinkIT está registrando tu respuesta y pensando la siguiente pregunta"],
     [modificar, "ThinkIT está registrando el cambio de respuesta"],
     [preparar, "ThinkIT está ejecutando la auditoría final del proyecto completo"],
+    [prepararSola, "ThinkIT está auditando el proyecto completo antes de generar los documentos"],
     [generar, "ThinkIT está generando los documentos"],
   ] as const;
   const enCurso = pedidos.find(([m]) => m.isPending);
@@ -302,6 +347,8 @@ export function EspacioProyecto() {
   const habiaOcupado = useRef(false);
   useEffect(() => {
     const ahora = Boolean(ocupado);
+    // T114: si la API está trabajando (o terminó) un pedido, un aviso de red anterior ya no corresponde.
+    if (ahora !== habiaOcupado.current) setErrorIA(null);
     if (habiaOcupado.current && !ahora) {
       refrescar();
       cliente.invalidateQueries({ queryKey: ["exportaciones", id] });
@@ -380,11 +427,16 @@ export function EspacioProyecto() {
   let siguientePaso: string | null = null;
   if (esActual && !motivoNoEscribir && !actividad && !enPantalla && detalle) {
     if (tipo === "revision") {
-      siguientePaso = resumen.data.listo_para_generar
-        ? "ThinkIT no tiene más preguntas. Ya puedes generar los documentos desde el panel Documentos."
-        : !resumen.data.preparacion_al_dia
-          ? "ThinkIT no tiene más preguntas por ahora. El siguiente paso es «Ejecutar auditoría final» en el panel Documentos: revisa el proyecto completo con tus últimas respuestas."
-          : "ThinkIT no tiene más preguntas. Revisa «Antes de generar» en el panel Documentos para ver qué falta.";
+      // T116: lo mismo que dice el estado del panel Documentos, que sale de la misma fuente (resumen.revision).
+      const estado = estadoDe(resumen.data).estado;
+      siguientePaso =
+        estado === "lista"
+          ? "ThinkIT no tiene más preguntas. Ya puedes generar los documentos desde el panel Documentos."
+          : estado === "generados"
+            ? "Los documentos ya están generados y al día. Descárgalos desde el panel Documentos."
+            : estado === "sin_auditar"
+              ? "Falta la auditoría final: usa «Ejecutar auditoría» en el panel Documentos."
+              : "Antes de generar falta resolver lo que aparece en el panel Documentos.";
     } else {
       // T107: antes decía «no tiene preguntas pendientes… o aprobar la etapa» aunque faltaran campos de la
       // etapa. Ahora cuenta lo que falta (sin lo que el owner dio por cumplido, T50).
@@ -632,11 +684,19 @@ export function EspacioProyecto() {
                 proyectoId={id}
                 resumen={resumen.data}
                 exportaciones={exportaciones.data ?? []}
-                ultimaPreparacion={ultimaPreparacion}
                 puedeEditar={puedeEditar}
                 enRevision={resumen.data.etapa_actual === "revision"}
                 trabajando={ocupadoIA}
+                auditando={
+                  preparar.isPending || prepararSola.isPending ||
+                  (Boolean(resumen.data.ocupado) && estadoDe(resumen.data).estado === "sin_auditar")
+                }
                 alPreparar={() => preparar.mutate()}
+                alResponder={(codigo) => {
+                  elegirObjetivo(codigo);
+                  verEnChat(codigo);
+                  setPedidoDeFoco((n) => n + 1);
+                }}
                 alGenerar={(forzar) => generar.mutate(forzar)}
                 generando={generar.isPending}
                 alIrAEtapa={setSeleccion}

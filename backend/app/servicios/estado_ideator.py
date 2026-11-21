@@ -14,6 +14,7 @@ Si algo falla en cualquier paso, no se guarda nada y el bloqueo se libera.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -33,7 +34,9 @@ from sqlalchemy.orm import Session
 from app.errores import ErrorApi
 from app.modelos import Proyecto, Usuario, ahora
 from app.modelos_ideator import EstadoIdeator, Etapa, EtapaVersion, Mensaje, Pregunta, Supuesto
-from app.servicios import auditoria, proyectos
+from app.servicios import auditoria, progreso, proyectos
+
+log = logging.getLogger("ideator")
 
 T = TypeVar("T")
 
@@ -56,6 +59,8 @@ class ContextoIA:
     max_reintentos: int = 2
     historial_turnos: int = 8
     bloqueo_segundos: int = 1900
+    # T115: tope de salida de una respuesta en la conversación (IDEATOR_MAX_TOKENS_TURNO). None = sin tope propio.
+    max_tokens_turno: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -328,12 +333,41 @@ def traducir(error: ErrorIdeator | ErrorProveedor) -> ErrorApi:
     return ErrorApi(ESTADO_HTTP.get(error.codigo, 409), error.codigo, str(error), error.detalles)
 
 
+def _registrar_llamadas(orquestador: Orquestador | None, etapa: str, segundos: float | None, exito: bool) -> None:
+    """T115: una línea en el registro de la API por pedido a la IA, con lo medido en cada llamada. Así se ve
+    en `docker compose logs api` cuántas llamadas hubo, cuánto tardó cada una y si el modelo razonó antes de
+    responder (lo que más alarga un turno con LM Studio)."""
+    if orquestador is None or not orquestador.llamadas:
+        return
+    partes = []
+    for llamada in orquestador.llamadas:
+        detalle = f"{llamada.get('esquema', '?')} intento {llamada.get('intento', '?')}: {llamada.get('segundos')} s"
+        if llamada.get("tokens_entrada") is not None:
+            detalle += f", entrada {llamada['tokens_entrada']} tokens"
+        detalle += f", salida {llamada.get('tokens_salida') if llamada.get('tokens_salida') is not None else '≈' + str(llamada.get('caracteres_salida', 0) // 3)} tokens"
+        if llamada.get("tokens_razonamiento") or llamada.get("caracteres_razonamiento"):
+            detalle += f", RAZONÓ ({llamada.get('tokens_razonamiento') or str(llamada.get('caracteres_razonamiento')) + ' caracteres'})"
+        if llamada.get("fin") == "length":
+            detalle += f", SE CORTÓ en el tope de {llamada.get('tope')}"
+        if llamada.get("errores"):
+            detalle += f", reintento por: {'; '.join(llamada['errores'])[:200]}"
+        partes.append(detalle)
+    log.info(
+        "IA %s en %s: %s llamada(s), %s s en total. %s",
+        "terminó" if exito else "falló", etapa, len(orquestador.llamadas),
+        round(segundos) if segundos is not None else "?", " | ".join(partes),
+    )
+
+
 def ejecutar(
     db: Session, proyecto: Proyecto, usuario: Usuario, contexto: ContextoIA,
     operacion: Callable[[Orquestador], T],
 ) -> T:
     estado = asegurar(db, proyecto)
     tomar_bloqueo(db, proyecto.id, usuario.id, contexto.bloqueo_segundos)
+    orquestador: Orquestador | None = None
+    etapa = estado.etapa_actual
+    exito = False
     try:
         db.refresh(estado)
         ia = cargar(db, proyecto, estado)
@@ -342,13 +376,18 @@ def ejecutar(
         orquestador = Orquestador(
             ia, contexto.obtener_proveedor(),  # T95: un proveedor por agente (ver main.crear_contexto_ia)
             max_reintentos=contexto.max_reintentos, historial_turnos=contexto.historial_turnos,
+            max_tokens_turno=contexto.max_tokens_turno,
         )
+        # T115: en qué intento va y cuánto suele tardar (lo lee el resumen mientras el proyecto está ocupado).
+        progreso.empezar(proyecto.id, ia.etapa_actual.value)
+        orquestador.al_intentar = lambda numero, total, esquema: progreso.intento(proyecto.id, numero, total, esquema)
         resultado = operacion(orquestador)
         db.refresh(estado)
         guardar(db, proyecto.id, estado, antes, ia, usuario.id)
         estado.ocupado_desde = None
         estado.ocupado_por = None
         db.commit()
+        exito = True
         return resultado
     except (ErrorIdeator, ErrorProveedor) as error:
         db.rollback()
@@ -358,3 +397,6 @@ def ejecutar(
         db.rollback()
         liberar_bloqueo(db, proyecto.id, usuario.id)
         raise
+    finally:
+        segundos = progreso.terminar(proyecto.id, exito)
+        _registrar_llamadas(orquestador, etapa, segundos, exito)

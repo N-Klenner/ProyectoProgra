@@ -4,9 +4,17 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, create_model
+from pydantic import ConfigDict, Field, create_model, field_validator
 
 from ideator.esquemas.comunes import Base
+
+
+def _como_texto(valor) -> str:
+    if isinstance(valor, dict):
+        return "; ".join(f"{k}: {_como_texto(v)}" for k, v in valor.items())
+    if isinstance(valor, list):
+        return "; ".join(_como_texto(v) for v in valor)
+    return "" if valor is None else str(valor)
 
 
 class PreguntaNueva(Base):
@@ -25,10 +33,18 @@ class PreguntaNueva(Base):
     sugerencia: str | None = Field(
         default=None,
         description=(
-            "Solo en preguntas técnicas o de detalle: qué se hace habitualmente en proyectos parecidos y por qué, "
-            "como orientación. Vacío en preguntas sobre qué quiere el usuario, sus usuarios, su negocio o el alcance."
+            "Orientación en una frase: qué se hace habitualmente en proyectos parecidos y por qué, como punto de "
+            "partida. Vacía solo si la respuesta es algo que únicamente el usuario sabe (su problema, sus "
+            "usuarios, su negocio, el nombre)."
         ),
     )
+
+    # T112: un modelo local a veces manda la orientación o el motivo como lista u objeto. Se escriben como
+    # texto en vez de rechazar el turno completo (igual que los campos del artefacto en T109).
+    @field_validator("sugerencia", "motivo", mode="before")
+    @classmethod
+    def _texto_de_lo_que_venga(cls, valor):
+        return _como_texto(valor) if isinstance(valor, (list, dict)) else valor
 
 
 def _respaldo_obligatorio_para_la_ia(esquema: dict) -> None:
@@ -45,7 +61,12 @@ def _respaldo_obligatorio_para_la_ia(esquema: dict) -> None:
 class Cambio(Base):
     model_config = ConfigDict(json_schema_extra=_respaldo_obligatorio_para_la_ia)
 
-    campo: str = Field(description="Nombre exacto del campo del artefacto a reemplazar.")
+    campo: str = Field(
+        description=(
+            "Nombre exacto del campo del artefacto. Con \"+\" al final (ej. \"seguridad+\"), agrega a la lista "
+            "solo los elementos de \"valor\" (T115)."
+        )
+    )
     respaldo: str = Field(
         default="",
         description=(
@@ -55,7 +76,7 @@ class Cambio(Base):
             "de otras etapas."
         ),
     )
-    valor: Any = Field(description="Valor completo del campo.")
+    valor: Any = Field(description="Valor nuevo del campo; con \"campo+\", solo los elementos que se agregan.")
     etapa: str | None = Field(
         default=None, description="Solo en la revisión final: etapa cuyo artefacto se modifica."
     )
@@ -86,7 +107,12 @@ class RespuestaTurno(Base):
             "ortografía, en otro idioma o fuera de tema SÍ se entienden. Ante la duda, true."
         ),
     )
-    mensaje: str = Field(description="Resumen breve para el usuario de lo registrado en este turno.")
+    mensaje: str = Field(
+        description=(
+            "Resumen breve para el usuario de lo registrado en este turno. No digas que la etapa está completa "
+            "o lista para aprobar: eso lo indica ThinkIT según lo que falte."
+        )
+    )
     cambios: list[Cambio] = Field(default_factory=list)
     preguntas_nuevas: list[PreguntaNueva] = Field(default_factory=list)
     preguntas_resueltas: list[str] = Field(default_factory=list, description="IDs de preguntas respondidas.")

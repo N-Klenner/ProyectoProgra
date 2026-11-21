@@ -38,11 +38,12 @@ a alguien que no sabe de software: sin jerga (nada de "B2B", "agregador", "API",
 las preguntas de producto). Las alternativas van en "opciones" (de 2 a 4, de pocas palabras cada una), no \
 dentro del texto de la pregunta. En "motivo" explica en una frase simple por qué la pregunta importa. El \
 sistema guarda solo la primera interrogación de cada pregunta.
-5. "sugerencia" es una orientación, no una respuesta: úsala solo en preguntas técnicas o de detalle que un \
-usuario no experto quizás no sepa responder, y escribe en una frase qué se hace habitualmente en \
-proyectos parecidos y por qué (ej. "En apps sin cuenta lo habitual es no pedir login, porque simplifica \
-el uso."). En preguntas sobre qué quiere el usuario, sus usuarios, su negocio o el alcance, deja \
-"sugerencia" vacía: ahí se pregunta para entender, no se propone. En "sugerencia", "motivo" y "opciones" \
+5. En "sugerencia" escribe, en cada pregunta, una orientación breve: en una frase, qué se hace \
+habitualmente en proyectos parecidos y por qué (ej. "En apps sin cuenta lo habitual es no pedir login, porque \
+simplifica el uso."). Es un punto de partida que el usuario puede copiar y ajustar, no una respuesta que \
+decides tú: escríbela en general, sin dar por hecho nada que el usuario no dijo. Déjala vacía solo cuando la \
+respuesta es algo que únicamente el usuario sabe: qué problema vive, quiénes son sus usuarios, su negocio o \
+el nombre del producto. En "sugerencia", "motivo" y "opciones" \
 NO nombres marcas, empresas, apps ni servicios concretos que el usuario no haya mencionado: habla del tipo \
 de solución ("los sitios web de cada farmacia", "un servicio de mapas"). En la etapa Producto el sistema \
 quita los nombres que el usuario no escribió.
@@ -68,8 +69,11 @@ En cada cambio, en "respaldo", copia tal cual las palabras del usuario que lo ju
 de su idea inicial o de una respuesta anterior). En la etapa Producto el sistema verifica esa cita y \
 DESCARTA el cambio que no la trae o que cita algo que el usuario no escribió. Lo que deduces tú no es un \
 hecho: si es una decisión del usuario, pregúntala; si es un detalle técnico, déjalo en "supuestos_nuevos". \
-Cada cambio REEMPLAZA el campo completo: envía el valor completo del campo (por ejemplo, la lista completa \
-de requisitos, no solo el nuevo).
+Envía SOLO los campos que cambian en este turno; nunca repitas el artefacto. Un cambio con el nombre del \
+campo tal cual REEMPLAZA el campo completo. Para AGREGAR a una lista sin reenviarla, usa el nombre del campo \
+con "+" al final (ej. "requisitos_funcionales+") y envía solo los elementos nuevos; un elemento con el mismo \
+"id" o "nombre" que uno existente lo reemplaza. Para quitar o reordenar elementos, envía la lista completa \
+sin "+".
 10. Usa exactamente los nombres de campo indicados en "campos_del_artefacto". No inventes campos.
 11. Las etapas aprobadas son la referencia obligatoria. Si algo aprobado parece incorrecto, repórtalo como \
 contradicción en vez de cambiarlo (en "antes", lo aprobado; en "ahora", lo de esta etapa que no calza).
@@ -281,7 +285,8 @@ palabras simples; no conviertas cada tecnología en una pregunta.""",
         ),
         "guia": """\
 - En esta etapa cada cambio DEBE indicar "etapa" (producto, datos, api, frontend, pruebas o arquitectura) y el \
-campo de esa etapa que se reemplaza, con su valor completo actual más lo nuevo.
+campo de esa etapa. Para agregar a una lista usa el campo con "+" (ej. "requisitos_funcionales+") y envía \
+solo lo nuevo; sin "+", el campo se reemplaza con el valor completo.
 - Si una respuesta no encaja en ninguna etapa, regístrala en el campo "decisiones_finales" con etapa "revision".
 - No reabras discusiones ya cerradas; solo completa lo que falta.
 - Quien responde aquí no sabe de software. En "mensaje" escribe UNA o DOS frases cortas en lenguaje de \
@@ -347,7 +352,8 @@ variables, archivos, códigos (EP-01, PANT-02) ni palabras como API, JSON, URL, 
 paginación o índice. Una pregunta con jerga no se le muestra al usuario: se convierte en supuesto.
 - "opciones": de 2 a 4, de pocas palabras cada una y en lenguaje de usuario.
 - "descripcion": en una frase simple, por qué importa.
-- "sugerencia": opcional, en una frase, lo que se hace habitualmente y por qué.
+- "sugerencia": en una frase, lo que se hace habitualmente y por qué (vacía solo si la respuesta es algo \
+que únicamente el usuario sabe).
 - bloqueante=true solo si una respuesta equivocada cambiaría qué hace el producto o quién lo usa (como \
 máximo una).
 
@@ -441,8 +447,11 @@ qué chocan, y espera a que el cliente decida. Si solo repite, aclara o completa
 lo anterior, no es contradicción; "antes" y "ahora" son citas, nunca tu análisis.
 9. En "cambios" registra lo que el cliente dijo o confirmó y lo técnico que se deduce de lo decidido; nunca \
 una función, un dato o una regla que nadie pidió. Si el cambio sale de palabras del cliente, copia esas \
-palabras en "respaldo". Si es una decisión técnica tuya, déjala además en "supuestos_nuevos". Cada cambio \
-REEMPLAZA el campo completo: envía el valor completo del campo (la lista entera, no solo lo nuevo).
+palabras en "respaldo". Si es una decisión técnica tuya, déjala además en "supuestos_nuevos". Envía SOLO los campos que cambian en este turno; nunca repitas el artefacto. Un cambio con el nombre del \
+campo tal cual REEMPLAZA el campo completo. Para AGREGAR a una lista sin reenviarla, usa el nombre del campo \
+con "+" al final (ej. "seguridad+") y envía solo los elementos nuevos; un elemento con el mismo \
+"id" o "nombre" que uno existente lo reemplaza. Para quitar o reordenar elementos, envía la lista completa \
+sin "+".
 10. Usa exactamente los nombres de campo indicados en "campos_del_artefacto". No inventes campos.
 11. Las etapas aprobadas son la referencia obligatoria y no las modificas: si algo aprobado parece \
 incorrecto, repórtalo como contradicción (en "antes", lo aprobado; en "ahora", lo de esta etapa).

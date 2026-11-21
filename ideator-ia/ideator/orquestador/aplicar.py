@@ -8,6 +8,7 @@ import re
 
 from pydantic import BaseModel, ValidationError
 
+from ideator.numeracion import sin_numeracion
 from ideator.esquemas.respuestas import Cambio
 
 
@@ -92,6 +93,66 @@ def _ajustar_formas(datos: dict, error: ValidationError) -> list[str]:
     return ajustes
 
 
+# T115: «campo+» agrega a una lista solo lo nuevo, sin reenviar lo que ya estaba. Con un modelo local cada
+# token de salida cuesta (~17 por segundo con Qwen 9B): reescribir una lista de Arquitectura completa para
+# sumarle una línea tomaba minutos. Un elemento con el mismo id, nombre o capa que uno existente lo reemplaza
+# (así se corrige uno solo); un texto que ya está no se repite; lo demás se agrega al final.
+SUFIJO_AGREGAR = "+"
+_CLAVES_ELEMENTO = ("id", "nombre", "capa", "tema", "termino", "ruta")
+
+
+def campo_base(campo: str) -> str:
+    """El nombre del campo sin el «+» de agregar (T115): «seguridad+» → «seguridad»."""
+    return campo.strip().rstrip(SUFIJO_AGREGAR).strip()
+
+
+def _clave(elemento) -> str | None:
+    if isinstance(elemento, dict):
+        for nombre in _CLAVES_ELEMENTO:
+            valor = elemento.get(nombre)
+            if isinstance(valor, str) and valor.strip():
+                return f"{nombre}:{' '.join(valor.lower().split())}"
+        return None
+    if isinstance(elemento, str):
+        return "texto:" + " ".join(elemento.lower().split())
+    return None
+
+
+def agregar_a_lista(actual, nuevos) -> list:
+    """Combina `nuevos` con la lista `actual` (ver SUFIJO_AGREGAR). No quita nada de lo que ya estaba."""
+    lista = list(actual) if isinstance(actual, list) else []
+    if not isinstance(nuevos, list):
+        nuevos = [nuevos]
+    posiciones = {c: i for i, e in enumerate(lista) if (c := _clave(e)) is not None}
+    for elemento in nuevos:
+        clave = _clave(elemento)
+        if clave is not None and clave in posiciones:
+            if not clave.startswith("texto:"):
+                lista[posiciones[clave]] = elemento
+            continue
+        if clave is not None:
+            posiciones[clave] = len(lista)
+        lista.append(elemento)
+    return lista
+
+
+def aplicar_uno_por_uno(
+    artefacto: dict, cambios: list[Cambio], modelo: type[BaseModel]
+) -> tuple[dict, list[tuple[Cambio, str]], list[str]]:
+    """Aplica los cambios de a uno: el que no se puede aplicar se descarta con su motivo y los demás se
+    guardan (T115). Antes un solo cambio con error hacía repetir el turno entero, y con un modelo local cada
+    intento toma minutos. Devuelve (artefacto_nuevo, descartados, campos_cambiados)."""
+    actual, descartados, campos = artefacto, [], []
+    for cambio in cambios:
+        nuevo, errores, cambiados = aplicar_cambios(actual, [cambio], modelo)
+        if errores:
+            descartados.append((cambio, "; ".join(errores)[:300]))
+        else:
+            actual = nuevo
+            campos.extend(c for c in cambiados if c not in campos)
+    return actual, descartados, campos
+
+
 def aplicar_cambios(
     artefacto: dict, cambios: list[Cambio], modelo: type[BaseModel]
 ) -> tuple[dict, list[str], list[str]]:
@@ -102,7 +163,8 @@ def aplicar_cambios(
     campos: list[str] = []
 
     for cambio in cambios:
-        partes = [p for p in cambio.campo.strip().split(".") if p]
+        agregar = cambio.campo.strip().endswith(SUFIJO_AGREGAR)
+        partes = [p for p in campo_base(cambio.campo).split(".") if p]
         if not partes or partes[0] not in validos:
             errores.append(
                 f"El campo '{cambio.campo}' no existe en este artefacto. Campos válidos: {', '.join(sorted(validos))}."
@@ -119,8 +181,15 @@ def aplicar_cambios(
                 break
             destino = destino[parte]
         if ruta_valida:
-            destino[partes[-1]] = _decodificar_si_es_json(cambio.valor)
-            campos.append(cambio.campo)
+            # T113: una lista de pasos que ya trae «1.», «2.»… se guarda sin esos números (ver numeracion.py).
+            valor = sin_numeracion(_decodificar_si_es_json(cambio.valor))
+            existente = destino.get(partes[-1])
+            if agregar and (isinstance(existente, list) or (existente is None and isinstance(valor, list))):
+                valor = agregar_a_lista(existente, valor)  # en un campo que no es lista, «+» reemplaza
+            destino[partes[-1]] = valor
+            nombre = campo_base(cambio.campo)
+            if nombre not in campos:
+                campos.append(nombre)
 
     if errores:
         return artefacto, errores, []

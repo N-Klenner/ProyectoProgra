@@ -156,7 +156,9 @@ def test_descartar_y_reclasificar_pregunta(ana, proyecto, ia):
 
 
 def test_respuesta_invalida_de_la_ia_no_guarda_nada(app, ana, proyecto, ia):
-    malo = {"mensaje": "x", "cambios": [{"campo": "campo_inventado", "respaldo": "Hola", "valor": 1}]}
+    # T115: un cambio que no se puede aplicar ya no hace fallar el turno (se descarta); lo que sí falla es una
+    # respuesta que no sirve en absoluto, como un texto que no es JSON, repetida en los 3 intentos.
+    malo = "no es un JSON"
     ia.agregar(malo, malo, malo)
     r = ana.post(url(proyecto, "/etapas/producto/mensajes"), json={"contenido": "Hola"})
     assert r.status_code == 422  # T109: antes 502, que el túnel puede reemplazar
