@@ -5,7 +5,8 @@ import { api } from "../api/endpoints";
 import type { CambioArtefacto, RegistroAuditoria, TipoEtapa } from "../api/tipos";
 import { Barra } from "../componentes/Barra";
 import { formatoFecha } from "../lib/formato";
-import { describirAccion, NOMBRE_ROL } from "../lib/textos";
+import { camposLegibles, nombreCampo } from "../lib/campos";
+import { ACCIONES_DE_PERSONAS, describirAccion, NOMBRE_ROL } from "../lib/textos";
 
 const ETAPAS: Record<string, string> = {
   producto: "Producto",
@@ -38,16 +39,39 @@ export function detalleLegible(r: RegistroAuditoria): string | null {
     const n = Number(texto.match(/^(\d+)/)?.[1] ?? 0);
     return n === 0 ? "sin preguntas nuevas" : n === 1 ? "1 pregunta nueva" : `${n} preguntas nuevas`;
   }
-  if (texto.startsWith("Campos: ")) return texto.replace("Campos: ", "campos: ");
+  // T134: sin nombres internos («mvp_incluye» → «El MVP incluye»).
+  if (texto.startsWith("Campos: ")) return camposLegibles(texto);
+  if (r.accion === "cambio_descartado" || r.accion === "cambio_conservado") {
+    const [campo, ...resto] = texto.split(":");
+    return `${nombreCampo(campo)}:${resto.join(":").replace(" porque no pediste quitarlo", ", que nadie pidió quitar")}`;
+  }
   return texto;
+}
+
+/** T134: lo que hizo ThinkIT por su cuenta durante una operación con IA. Antes salía como si lo hubiera hecho la
+ *  persona que escribió el mensaje («Seba actualizó la etapa Producto»). Una edición a mano sí es de la persona. */
+export function esDeThinkIT(r: RegistroAuditoria): boolean {
+  if (r.accion === "artefacto_actualizado") return r.detalle.detalle !== "Edición manual";
+  return !(r.accion in ACCIONES_DE_PERSONAS);
+}
+
+/** Lo que ThinkIT hizo y le importa a la persona; lo demás (reintentos, preguntas acotadas…) es técnico. */
+const DE_THINKIT_VISIBLES = new Set([
+  "artefacto_actualizado", "pregunta_retirada", "pregunta_cerrada_sola", "cambio_descartado", "cambio_conservado", "mensaje_no_entendido",
+]);
+
+export function esTecnico(r: RegistroAuditoria): boolean {
+  return esDeThinkIT(r) && !DE_THINKIT_VISIBLES.has(r.accion);
 }
 
 const SIMBOLO: Record<CambioArtefacto["tipo"], string> = { agregado: "+", quitado: "−", modificado: "~" };
 const VISIBLES = 4;
 
 /** T82: lista de cambios de un artefacto («+ Entidades: agregó «reserva»»). */
-export function ListaCambios({ cambios, omitidos = 0 }: { cambios: CambioArtefacto[]; omitidos?: number }) {
-  const item = (c: CambioArtefacto, i: number) => (
+type CambioVisible = Pick<CambioArtefacto, "tipo" | "texto">;
+
+export function ListaCambios({ cambios, omitidos = 0 }: { cambios: CambioVisible[]; omitidos?: number }) {
+  const item = (c: CambioVisible, i: number) => (
     <li key={i} className={`cambio cambio-${c.tipo}`}>
       <span className="cambio-simbolo" aria-label={c.tipo}>{SIMBOLO[c.tipo]}</span> {c.texto}
     </li>
@@ -140,6 +164,8 @@ export function Historial() {
   const { id = "" } = useParams();
   const proyecto = useQuery({ queryKey: ["proyecto", id], queryFn: () => api.proyecto(id) });
   const registros = useQuery({ queryKey: ["auditoria", id], queryFn: () => api.auditoria(id, 200) });
+  const [tecnicos, setTecnicos] = useState(false);
+  const visibles = (registros.data ?? []).filter((r) => tecnicos || !esTecnico(r));
 
   return (
     <>
@@ -155,15 +181,22 @@ export function Historial() {
         </div>
         <CompararVersiones proyectoId={id} />
         <h2>Cambios</h2>
+        <label className="pequeno secundario" style={{ display: "inline-flex", gap: "0.4rem", alignItems: "center" }}>
+          <input type="checkbox" checked={tecnicos} onChange={(e) => setTecnicos(e.target.checked)} />
+          Mostrar también los registros técnicos de ThinkIT
+        </label>
         {registros.isPending && <p className="secundario">Cargando…</p>}
         {registros.isError && <div className="aviso aviso-error">{(registros.error as Error).message}</div>}
         <ol className="historial">
-          {(registros.data ?? []).map((r) => (
+          {visibles.map((r) => (
             <li key={r.id}>
               <time dateTime={r.creado_en}>{formatoFecha(r.creado_en)}</time>
               <p>
-                <strong>{r.usuario_nombre ?? "Alguien"}</strong> {describirAccion(r.accion)} {complemento(r)}
+                <strong>{esDeThinkIT(r) ? "ThinkIT" : (r.usuario_nombre ?? "Alguien")}</strong> {describirAccion(r.accion)} {complemento(r)}
                 {detalleLegible(r) && <span className="pequeno secundario"> ({detalleLegible(r)})</span>}
+                {esDeThinkIT(r) && r.usuario_nombre && (
+                  <span className="pequeno secundario"> · en la conversación con {r.usuario_nombre}</span>
+                )}
               </p>
               {cambiosDe(r).length > 0 && (
                 <ListaCambios cambios={cambiosDe(r)} omitidos={Number(r.detalle.cambios_omitidos ?? 0)} />

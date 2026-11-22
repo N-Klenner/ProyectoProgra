@@ -232,10 +232,35 @@ def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Probl
         if not ep.respuestas:
             problemas.append(Problema("error", e, f"{ep.id} no documenta ninguna respuesta."))
     cubiertos = {rf for ep in a.endpoints for rf in ep.requisitos}
-    for rf in sorted(requisitos - cubiertos):
-        problemas.append(
-            Problema("advertencia", e, f"{rf} no está cubierto por ningún endpoint (correcto solo si es un proceso interno).")
-        )
+    sin_endpoint = sorted(requisitos - cubiertos)
+    # T136: en TaskFlow AI (22-11) la API quedó con 1 endpoint para 16 requisitos y 9 pantallas, y pasó porque
+    # cada requisito sin endpoint era solo una advertencia. Si falta la mayoría, no es un proceso interno:
+    # faltan endpoints y la IA implementadora tendría que inventar la API entera.
+    if len(sin_endpoint) >= 2 and len(sin_endpoint) * 2 > len(requisitos):
+        problemas.append(Problema(
+            "error", e,
+            f"La API cubre solo {len(requisitos) - len(sin_endpoint)} de {len(requisitos)} requisitos: faltan los endpoints de "
+            f"{', '.join(sin_endpoint)}. Pide al Constructor que los agregue, con sus parámetros, cuerpo y respuestas.",
+        ))
+    else:
+        for rf in sin_endpoint:
+            problemas.append(
+                Problema("advertencia", e, f"{rf} no está cubierto por ningún endpoint (correcto solo si es un proceso interno).")
+            )
+    # T136: con endpoints protegidos tiene que existir cómo obtener la sesión o el token, salvo que lo dé un
+    # proveedor externo (Google, SSO…).
+    externo = re.search(
+        r"\b(google|sso|oauth\w*|openid|auth0|firebase|cognito|clerk|supabase|keycloak|saml|azure|microsoft)\b",
+        coherencia._norma(a.convenciones.autenticacion or ""),
+    )
+    if any(ep.requiere_autenticacion for ep in a.endpoints) and not externo and not any(
+        not ep.requiere_autenticacion and ep.metodo == "POST" for ep in a.endpoints
+    ):
+        problemas.append(Problema(
+            "error", e,
+            "Hay endpoints que requieren autenticación, pero ninguno permite iniciar sesión (un POST sin autenticación "
+            "que entregue la sesión o el token). Agrega ese endpoint, o di en las convenciones qué proveedor externo la entrega.",
+        ))
     return problemas
 
 
@@ -327,6 +352,10 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
             + _hallazgos(etapa, coherencia.problemas_servicios(ar))
             + _hallazgos(etapa, coherencia.problemas_stack(ar))
             + _hallazgos(etapa, coherencia.problemas_estructura(ar))
+            + _hallazgos(etapa, coherencia.problemas_rutas(ar))  # T136
+            + _hallazgos(etapa, coherencia.problemas_arranque(
+                ar, proyecto.artefacto(Etapa.PRODUCTO).nombre_producto or proyecto.nombre
+            ))
             + _hallazgos(etapa, _alcance(proyecto)["arquitectura"])
             + _hallazgos(etapa, coherencia.cruces_con_pruebas_y_api(ar, proyecto.artefacto(Etapa.API), casos))
             + _hallazgos(etapa, coherencia.problemas_citas_de_pruebas(ar, casos))

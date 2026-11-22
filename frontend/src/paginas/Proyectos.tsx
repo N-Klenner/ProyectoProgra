@@ -171,8 +171,15 @@ export function Proyectos() {
             <label htmlFor="idea-proyecto">Tu idea, en dos o tres frases</label>
             <textarea
               id="idea-proyecto"
+              className="idea-proyecto"
               value={idea}
-              onChange={(e) => setIdea(e.target.value)}
+              onChange={(e) => {
+                setIdea(e.target.value);
+                // T135: el cuadro crece con el texto (hasta un tope) en vez de cortarlo.
+                e.currentTarget.style.height = "auto";
+                e.currentTarget.style.height = `${e.currentTarget.scrollHeight + 2}px`;
+              }}
+              rows={6}
               required
               maxLength={5000}
               placeholder="Qué quieres construir y qué problema resuelve."

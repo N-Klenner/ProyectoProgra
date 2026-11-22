@@ -10,6 +10,7 @@ Un turno:
 
 from __future__ import annotations
 
+import copy
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -32,9 +33,10 @@ from ideator.esquemas.comunes import (
     Supuesto,
     ahora,
 )
+from ideator.diferencias import resumen_etapa
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_propuesta
-from ideator.orquestador import agentes, cobertura, cola, completitud, contradicciones, entendimiento, origen
+from ideator.orquestador import agentes, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen
 from ideator.orquestador.aplicar import (
     aplicar_uno_por_uno,
     campo_base,
@@ -44,12 +46,14 @@ from ideator.orquestador.aplicar import (
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
 from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
-from ideator.orquestador.respaldo import CAMPOS_INICIO, filtrar_cambios, sin_prefijo_de_respuesta, textos_del_usuario
+from ideator.orquestador.respaldo import CAMPOS_INICIO, ETAPAS_CON_RESPALDO, filtrar_cambios, sin_prefijo_de_respuesta, textos_del_usuario
 from ideator.prompts.constructor import construir_consulta_cobertura, construir_inicio, construir_mensajes, construir_sistema
 from ideator.prompts.textos import INSTRUCCION_PROPONER
 from ideator.proveedores.base import ProveedorLLM, esquema_para_llm
 
 ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.PRUEBAS, Etapa.ARQUITECTURA}
+# T136: etapas técnicas donde un endpoint, pantalla, entidad o servicio no reenviado se mantiene.
+ETAPAS_CONSERVADAS = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.ARQUITECTURA}
 
 # Una bloqueante es una decisión vital que solo el usuario puede tomar. Para que la IA no trabe el
 # avance, se acepta como máximo esta cantidad de bloqueantes nuevas por turno (las demás quedan
@@ -104,6 +108,14 @@ class ResultadoTurno:
     # T105: False si el mensaje no se entendió (teclas al azar). Entonces no se registró nada y `mensaje` es
     # entendimiento.MENSAJE_NO_ENTENDI.
     entendido: bool = True
+    # T131: lo que quedó guardado de verdad en este turno, en palabras de la persona y con su valor
+    # ({"tipo": "agregado" | "quitado" | "modificado", "texto": "Plataformas: agregó «web»"}), para mostrarlo
+    # bajo la respuesta. Lo calcula el programa comparando el antes y el después, no lo dice la IA.
+    cambios: list[dict] = field(default_factory=list)
+    cambios_omitidos: int = 0
+
+
+MAX_CAMBIOS_TURNO = 12
 
 
 def necesita_inicio(proyecto: Proyecto) -> bool:
@@ -344,6 +356,14 @@ class Orquestador:
             for cambio, motivo in fuera:
                 nombre = cambio.campo if destino == etapa else f"{destino.value}.{cambio.campo}"
                 descartados.append(f"{nombre}: {motivo}")
+            if destino in ETAPAS_CON_RESPALDO or destino in ETAPAS_CONSERVADAS:
+                # T133: lo que el usuario ya definió no se borra si no pidió quitarlo (ver conservar.py).
+                # T136: en las etapas técnicas, lo mismo con los elementos que tienen id o nombre.
+                lista, mantenidos = conservar.mantener_lo_definido(
+                    self.proyecto.etapas[destino].artefacto, lista, mensaje_usuario,
+                    solo_con_clave=destino not in ETAPAS_CON_RESPALDO,
+                )
+                descartados.extend(mantenidos)
             if destino == Etapa.PRUEBAS:
                 lista = self._filtrar_pruebas(
                     lista, textos, prefijo="" if destino == etapa else "pruebas.", descartados=descartados,
@@ -382,6 +402,25 @@ class Orquestador:
             salida.append(cambio.model_copy(update={"valor": valor}))
         return salida
 
+    def _foto(self) -> dict[Etapa, dict]:
+        return {etapa: copy.deepcopy(estado.artefacto) for etapa, estado in self.proyecto.etapas.items()}
+
+    def _anotar_cambios(self, antes: dict[Etapa, dict], resultado: ResultadoTurno, etapa: Etapa) -> None:
+        """T131: lo que cambió en cada etapa desde `antes` (ver ResultadoTurno.cambios)."""
+        resultado.cambios, resultado.cambios_omitidos = [], 0
+        for destino in ORDEN_ETAPAS:
+            ahora = self.proyecto.etapas[destino].artefacto
+            if antes.get(destino) == ahora:
+                continue
+            resumen = resumen_etapa(destino, antes.get(destino), ahora, maximo=MAX_CAMBIOS_TURNO)
+            for cambio in resumen["cambios"]:
+                texto = cambio["texto"] if destino == etapa else f"{NOMBRES_ETAPA[destino]} › {cambio['texto']}"
+                resultado.cambios.append({"tipo": cambio["tipo"], "texto": texto})
+            resultado.cambios_omitidos += resumen["cambios_omitidos"]
+        if len(resultado.cambios) > MAX_CAMBIOS_TURNO:
+            resultado.cambios_omitidos += len(resultado.cambios) - MAX_CAMBIOS_TURNO
+            resultado.cambios = resultado.cambios[:MAX_CAMBIOS_TURNO]
+
     def turno(self, mensaje_usuario: str, texto_propio: str | None = None, opciones: list[str] | None = None) -> ResultadoTurno:
         """Mensaje libre (o respuesta a una pregunta). Lo atiende el agente de la etapa (T95): el Gestor de
         pruebas en Pruebas y el Entrevistador en las demás.
@@ -393,6 +432,7 @@ class Orquestador:
         etapa = self.etapa
         self._verificar_editable(etapa)
         self._sin_orientacion = []
+        antes = self._foto()
         agente = agentes.agente_de_turno(etapa)
         propio = mensaje_usuario if texto_propio is None else texto_propio
         if entendimiento.parece_garabato(propio):
@@ -418,7 +458,22 @@ class Orquestador:
         resultado = self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
         if self._respondiendo is None:  # al responder una pregunta, se completa después de cerrarla
             self._completar_fila(etapa, resultado)
+            self._sin_registro_falso(etapa, resultado)
+            self._anotar_cambios(antes, resultado, etapa)
         return resultado
+
+    def _sin_registro_falso(self, etapa: Etapa, resultado: ResultadoTurno) -> None:
+        """T132: si el turno no guardó nada, el mensaje no dice «Registré…» (ver completitud.quitar_registro_no_hecho).
+        Se corrige también el mensaje que quedó en la conversación."""
+        texto, quitadas = completitud.quitar_registro_no_hecho(resultado.mensaje, bool(resultado.campos_cambiados))
+        if not quitadas:
+            return
+        self.proyecto.registrar("afirmacion_quitada", f"no se registró nada: {' '.join(quitadas)[:200]}", etapa)
+        for mensaje in reversed(self.proyecto.mensajes):
+            if mensaje.rol == "asistente" and mensaje.contenido == resultado.mensaje:
+                mensaje.contenido = texto
+                break
+        resultado.mensaje = texto
 
     def _completar_fila(self, etapa: Etapa, resultado: ResultadoTurno, recien: str | None = None) -> None:
         """T107/T129: si la fila de Producto quedó vacía y al checklist le falta algo, se agrega una pregunta para
@@ -496,12 +551,23 @@ class Orquestador:
         if not texto:
             nueva = cobertura.agregar_pregunta(p, falta)
             p.registrar("pregunta_de_respaldo", f"{nueva.id}: la IA no formuló la pregunta de {falta.campo}", Etapa.PRODUCTO)
-            return nueva
+            return self._con_nombre_del_proyecto(nueva, falta)
         sugerencia, marcas = limpiar_orientacion((formulada.sugerencia or "").strip() or None, textos_del_usuario(p, None))
         nueva = cobertura.agregar_pregunta(p, falta, texto, formulada.opciones, formulada.motivo, sugerencia)
         if marcas:
             p.registrar("orientacion_descartada", f"{nueva.id}: nombraba {', '.join(marcas)}, que el usuario no mencionó", Etapa.PRODUCTO)
-        return nueva
+        return self._con_nombre_del_proyecto(nueva, falta)
+
+    def _con_nombre_del_proyecto(self, pregunta: Pregunta, falta) -> Pregunta:
+        """T132: la pregunta por el nombre del producto ofrece como primera opción el nombre que el equipo le puso
+        al proyecto, para contestarla con un clic. No se guarda sola: «Caso prueba 01» es un buen nombre de
+        proyecto y un mal nombre de producto, y eso lo decide el usuario."""
+        nombre = " ".join((self.proyecto.nombre or "").split())[:80]
+        if falta is None or falta.campo != "nombre_producto" or not nombre:
+            return pregunta
+        if all(_normalizar(o) != _normalizar(nombre) for o in pregunta.opciones):
+            pregunta.opciones = [nombre, *pregunta.opciones][:4]
+        return pregunta
 
     def _aplicar_orientaciones(self, preguntas: list[Pregunta], orientaciones) -> None:
         """T129: la orientación que la IA escribió en la consulta de cobertura para las preguntas que dejó sin ella."""
@@ -538,6 +604,7 @@ class Orquestador:
             raise ErrorIdeator("La conversación de este proyecto ya comenzó.", "YA_INICIADO")
         etapa = Etapa.PRODUCTO
         self._sin_orientacion = []
+        antes = self._foto()
         # T125: prompt propio y corto (ver construir_inicio y SISTEMA_INICIO): ~1500 tokens en vez de ~4100.
         sistema, mensajes = construir_inicio(self.proyecto, CAMPOS_INICIO, cola.cupo(self.proyecto, etapa))
 
@@ -568,6 +635,8 @@ class Orquestador:
         idea = (self.proyecto.idea_inicial or "").strip()
         resultado = self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos, Agente.ENTREVISTADOR)
         self._completar_fila(etapa, resultado)
+        self._sin_registro_falso(etapa, resultado)
+        self._anotar_cambios(antes, resultado, etapa)
         return resultado
 
     def proponer(self, automatica: bool = False) -> ResultadoTurno:
@@ -619,6 +688,7 @@ class Orquestador:
         if pregunta is None or pregunta.estado != EstadoPregunta.ABIERTA:
             raise ErrorIdeator(f"No hay una pregunta abierta con ID {id_pregunta}.", "PREGUNTA_NO_ABIERTA")
         mensaje = f"Respuesta a {pregunta.id} («{pregunta.texto}»): {texto}"
+        antes = self._foto()
         self._respondiendo = pregunta.id.upper()
         try:
             resultado = self.turno(mensaje, texto_propio=texto, opciones=pregunta.opciones)
@@ -647,6 +717,8 @@ class Orquestador:
                     if guardado not in {d.split(":", 1)[0].rstrip("+").strip(), cobertura.campo_de_producto(d.split(":", 1)[0])}
                 ]
         self._completar_fila(self.etapa, resultado, recien=pregunta.id)  # la etapa en la que se conversa
+        self._sin_registro_falso(self.etapa, resultado)
+        self._anotar_cambios(antes, resultado, self.etapa)
         return resultado
 
     def _registrar(
@@ -664,7 +736,8 @@ class Orquestador:
         plan, descartados = plan_y_descartes
         resultado = ResultadoTurno(mensaje=respuesta.mensaje, reintentos=reintentos, campos_descartados=descartados, agente=agente)
         for detalle in descartados:
-            p.registrar("cambio_descartado", detalle, etapa)
+            # T133: lo que la IA quiso borrar y se mantuvo no es un dato descartado.
+            p.registrar("cambio_conservado" if ": se mantuvo «" in detalle else "cambio_descartado", detalle, etapa)
 
         for destino, (artefacto, campos) in plan.items():
             if artefacto != p.etapas[destino].artefacto:

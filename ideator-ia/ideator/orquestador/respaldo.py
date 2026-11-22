@@ -85,7 +85,10 @@ def texto_propio(mensaje: str) -> str:
 def textos_del_usuario(proyecto: Proyecto, mensaje_actual: str | None) -> list[str]:
     """Todo lo que el equipo escribió en el proyecto: la idea, sus mensajes, sus respuestas y el mensaje
     de este turno. Lo que el usuario dijo en una etapa anterior también respalda un cambio."""
-    textos = [proyecto.idea_inicial or ""]
+    # T132: el nombre del proyecto también lo escribió el equipo. Antes no contaba: la IA citaba «EventoTruck»
+    # (el nombre del proyecto) para nombre_producto, el cambio se descartaba y «Para aprobar» seguía pidiendo
+    # el nombre del producto.
+    textos = [proyecto.idea_inicial or "", proyecto.nombre or ""]
     textos += [texto_propio(m.contenido) for m in proyecto.mensajes if m.rol == "usuario"]
     textos += [
         p.respuesta for p in proyecto.preguntas

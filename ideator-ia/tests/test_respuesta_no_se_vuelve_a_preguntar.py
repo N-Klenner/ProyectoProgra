@@ -66,7 +66,11 @@ def test_caso_de_nico_no_se_vuelve_a_preguntar_donde_se_usa(orquestador, proyect
     assert all(q.texto != "¿Dónde se va a usar el producto?" for q in resultado.preguntas_nuevas)
     # La IA no mandó preguntas: el mensaje ya no las anuncia.
     assert "Agregué preguntas" not in resultado.mensaje
-    assert resultado.mensaje.startswith("Registré que la app se usará solo en celular.")
+    # T132: «Registré…» queda solo si algo se guardó de verdad en este turno.
+    if resultado.campos_cambiados:
+        assert resultado.mensaje.startswith("Registré que la app se usará solo en celular.")
+    else:
+        assert "Registré" not in resultado.mensaje
 
 
 @pytest.mark.parametrize("campo_afectado", ["plataformas", "plataforma", "producto.plataformas", None])

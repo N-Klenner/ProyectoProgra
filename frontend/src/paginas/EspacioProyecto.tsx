@@ -512,10 +512,12 @@ export function EspacioProyecto() {
     }
   }
 
+  // T135: el mismo número que el riel («8 por completar»), para que se vea de dónde sale.
+  const faltanEtapa = resumenEtapa && resumenEtapa.estado !== "bloqueada" ? resumenEtapa.bloqueantes_abiertas + resumenEtapa.pendientes : 0;
   const pestanas: [Pestana, string][] =
     tipo === "revision"
       ? [["revision", "Documentos"], ["preguntas", `Preguntas (${abiertas})`], ["artefacto", "Lo definido"]]
-      : [["preguntas", `Preguntas (${abiertas})`], ["artefacto", "Lo definido"], ["aprobar", "Para aprobar"]];
+      : [["preguntas", `Preguntas (${abiertas})`], ["artefacto", "Lo definido"], ["aprobar", faltanEtapa ? `Para aprobar (${faltanEtapa})` : "Para aprobar"]];
 
   return (
     <>

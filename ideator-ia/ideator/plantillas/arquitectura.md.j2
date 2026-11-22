@@ -7,7 +7,8 @@
 
 - Las tecnologías, la estructura y la configuración descritas aquí son obligatorias. No las reemplaces por alternativas.
 - Los identificadores RF, RN, EP y PANT se refieren a `especificacion-producto.md`.
-- Las versiones indicadas como "estable más reciente" se fijan al implementar y quedan registradas en los archivos de dependencias.
+- Las versiones indicadas como "estable más reciente" se fijan al implementar en una versión concreta, que queda registrada en los archivos de dependencias.
+- **El trabajo está terminado cuando se cumple la sección 14 («Puesta en marcha y prueba mínima») desde un clon limpio del repositorio.** Primero deja arrancando el esqueleto (todos los servicios sanos y una pantalla que llama a la API) y después agrega lo demás, endpoint por endpoint y pantalla por pantalla, con sus pruebas.
 
 ## 1. Arquitectura elegida y justificación
 
@@ -91,7 +92,7 @@ No se fijaron decisiones internas adicionales: sigue las convenciones del stack 
 | {{ s.nombre | celda }} | {{ s.imagen | celda }} | {{ s.puertos | puertos_publicados | celda }} | {{ s.volumenes | celda }} | {{ s.depende_de | celda }} | {{ s.comando | celda }} | {{ s.health_check | celda }} |
 {% endfor %}
 
-`docker-compose.yml` derivado de la tabla. ThinkIT comprobó que cada servicio tiene una imagen o un `build` válido, volúmenes con su ruta, puertos y variables obligatorias. Es el punto de partida: agrega lo que la implementación necesite (por ejemplo, las variables de la sección 8 en `.env`) y, si algo no arranca, corrígelo y regístralo en el README:
+`docker-compose.yml` derivado de la tabla. ThinkIT comprobó que cada servicio tiene una imagen o un `build` válido, nombres válidos, puertos sin choques, volúmenes con su ruta y variables obligatorias. Cada servicio trae las variables de la sección 8 con su valor de desarrollo (`${VARIABLE:-valor}`), así que arranca sin crear `.env`; un `.env` en la raíz cambia esos valores. Es el punto de partida: agrega lo que la implementación necesite y, si algo no arranca, corrígelo y regístralo en el README:
 
 ```yaml
 {{ compose }}
@@ -143,9 +144,61 @@ No se definió un despliegue a producción: el alcance es el ambiente de desarro
 - No se identificaron riesgos técnicos.
 {% endfor %}
 
+## 14. Puesta en marcha y prueba mínima
+
+Esto es lo mínimo para que el programa funcione sin arreglos. Hazlo en este orden y no des el trabajo por terminado hasta que cada punto se cumpla en un clon limpio, sin crear archivos a mano.
+
+**Lo que tiene que traer el repositorio**
+
+- `docker-compose.yml` de la sección 7, un `Dockerfile` por cada servicio con `build` y `.env.example` con la tabla de la sección 8.
+- Los archivos de bloqueo de dependencias que genere la instalación (por ejemplo `package-lock.json`). Ningún `Dockerfile` puede depender de un archivo que no esté en el repositorio: si no hay archivo de bloqueo, usa un comando de instalación que no lo exija.
+- Un `README.md` con los comandos de esta sección y la lista de «Supuestos de implementación».
+{% if arranque.hay_bd %}
+- Al arrancar, el servicio que usa la base crea o actualiza las tablas (migraciones) **antes** de atender solicitudes y, si la base está vacía, carga los datos de demo de la sección 4 de `pruebas.md`. Reiniciar no duplica los datos.
+{% endif %}
+{% if arranque.proxy %}
+- La web llama a la API con rutas relativas que empiezan con `{{ arranque.proxy.ruta_base }}` (nunca con `localhost`, que dentro de un contenedor es el mismo contenedor). El servicio `{{ arranque.proxy.web }}` reenvía `{{ arranque.proxy.ruta_base }}/` a `http://{{ arranque.proxy.api }}:{{ arranque.proxy.puerto }}` sin quitar el prefijo, y sirve `index.html` para cualquier otra ruta de la web.
+{% endif %}
+{% for c in arranque.credenciales %}
+- En `{{ c.conjunto }}` (tabla `{{ c.entidad }}`), {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: al cargar esos datos guarda la contraseña `{{ arranque.clave_demo }}` procesada como lo exige la sección 6. Así se puede entrar a la demo y las pruebas pueden iniciar sesión.
+{% endfor %}
+
+**Prueba mínima**
+
+1. `docker compose up --build -d` termina sin errores y `docker compose ps` muestra cada servicio en marcha (y «healthy» los que tienen health check).
+{% if arranque.salud_url %}
+2. `{{ arranque.salud_url }}` responde 200.
+{% else %}
+2. El health check de cada servicio de la sección 7 responde bien.
+{% endif %}
+{% if arranque.publicados %}
+3. Se abre {% for p in arranque.publicados %}{{ p.url }} ({{ p.servicio }}){{ ", " if not loop.last }}{% endfor %} sin errores en la consola del navegador.
+{% else %}
+3. La aplicación cliente abre y se conecta a la API.
+{% endif %}
+{% set entrar = arranque.credenciales | selectattr("valores") | list %}
+{% if entrar %}
+4. Se puede entrar con {% for c in entrar %}{% for v in c.valores %}`{{ v }}`{{ ", " if not loop.last }}{% endfor %}{{ "; " if not loop.last }}{% endfor %} y la contraseña `{{ arranque.clave_demo }}`.
+{% else %}
+4. Se puede usar la aplicación con los datos de demo de la sección 4 de `pruebas.md`.
+{% endif %}
+{% set recorrido = producto.recorrido_principal | sin_numeracion %}
+{% if recorrido %}
+5. Con esos datos se completa el recorrido principal de `especificacion-producto.md`, de punta a punta y desde la interfaz:
+{% for paso in recorrido %}
+   {{ loop.index }}. {{ paso }}
+{% endfor %}
+{% else %}
+5. Con esos datos se completa el recorrido principal de `especificacion-producto.md` desde la interfaz.
+{% endif %}
+6. Las pruebas de `pruebas.md` corren con los comandos de la sección 11 y pasan.
+7. `docker compose down` y otra vez `docker compose up -d`: los datos siguen ahí y no se duplicaron.
+
+Si no puedes ejecutar comandos, entrega igual todo lo de esta sección y escribe en el README qué no pudiste comprobar.
+
 {% set supuestos_arq = supuestos | selectattr("etapa", "equalto", Etapa.ARQUITECTURA) | list %}
 {% if supuestos_arq %}
-## 14. Supuestos técnicos
+## 15. Supuestos técnicos
 
 {% for s in supuestos_arq %}
 - {{ s.texto }}

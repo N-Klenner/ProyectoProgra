@@ -16,6 +16,8 @@ interface Props {
   ocupado: boolean;
   /** Es la pregunta que está respondiendo el cuadro de mensajes de abajo. */
   respondiendo?: boolean;
+  /** T135: la respuesta se ve justo debajo, como mensaje de quien respondió; la tarjeta no la repite. */
+  ocultarRespuesta?: boolean;
   /** Elegir esta pregunta como destino del cuadro de abajo. */
   alElegir?: () => void;
   /** Copiar la orientación al cuadro de abajo, con esta pregunta como destino. */
@@ -51,6 +53,7 @@ export function TarjetaPregunta({
   puedeEditar,
   ocupado,
   respondiendo = false,
+  ocultarRespuesta = false,
   alElegir,
   alUsarOrientacion,
   alResponder,
@@ -113,7 +116,7 @@ export function TarjetaPregunta({
         <p className="pequeno secundario">Esta pregunta es de otra etapa: reábrela para responderla, o descártala desde el índice.</p>
       )}
 
-      {pregunta.estado === "respondida" && pregunta.respuesta && (
+      {pregunta.estado === "respondida" && pregunta.respuesta && !ocultarRespuesta && (
         <p className="pregunta-respuesta">
           {`${pregunta.respondida_por ?? "Respuesta"}: ${sinPrefijoDeRespuesta(pregunta.respuesta)}`}
         </p>

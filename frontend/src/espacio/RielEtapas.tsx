@@ -54,19 +54,22 @@ export function RielEtapas({ resumen, seleccionada, alSeleccionar, puedeEditar, 
                 <span>{etapa.nombre}</span>
                 <span className="etapa-riel-estado">
                   {etapa.tipo === resumen.etapa_actual && etapa.estado !== "aprobada" ? "Etapa actual" : NOMBRE_ESTADO[etapa.estado]}
+                  {/* T135: lo que falta se escribe con palabras junto al estado. Antes era un número suelto a la
+                      derecha que, con el riel horizontal, quedaba pegado al círculo de la etapa siguiente
+                      («8 2») y se leía como parte de su número. */}
+                  {etapa.bloqueantes_abiertas === 0 && etapa.pendientes > 0 && etapa.estado !== "bloqueada" && (
+                    <span className="etapa-riel-faltan">{etapa.pendientes} por completar</span>
+                  )}
                 </span>
                 {!accesible && <span className="oculto-visual">. {MOTIVO_NO_ACCESIBLE}</span>}
               </span>
               {etapa.bloqueantes_abiertas > 0 && (
-                <span className="marca-bloqueantes" title={`${etapa.bloqueantes_abiertas} preguntas bloqueantes abiertas`}>
+                <span
+                  className="marca-bloqueantes"
+                  title={etapa.bloqueantes_abiertas === 1 ? "1 pregunta bloqueante abierta" : `${etapa.bloqueantes_abiertas} preguntas bloqueantes abiertas`}
+                >
                   {etapa.bloqueantes_abiertas}
-                  <span className="oculto-visual"> bloqueantes</span>
-                </span>
-              )}
-              {etapa.bloqueantes_abiertas === 0 && etapa.pendientes > 0 && (
-                <span className="marca-pendientes" title={`${etapa.pendientes} pendientes (se exigen antes de generar)`}>
-                  {etapa.pendientes}
-                  <span className="oculto-visual"> pendientes</span>
+                  <span className="oculto-visual">{etapa.bloqueantes_abiertas === 1 ? " pregunta bloqueante" : " preguntas bloqueantes"}</span>
                 </span>
               )}
             </button>

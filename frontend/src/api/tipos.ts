@@ -243,6 +243,9 @@ export interface Mensaje {
 export interface Turno {
   mensaje: string;
   campos_cambiados: string[];
+  /** T131: lo que quedó guardado de verdad, con su valor («Plataformas: agregó «web»»). */
+  cambios?: Pick<CambioArtefacto, "tipo" | "texto">[];
+  cambios_omitidos?: number;
   /** Lo que la IA quiso registrar sin respaldo en lo que escribió el equipo: "campo: motivo" (T66). */
   campos_descartados?: string[];
   preguntas_nuevas: Pregunta[];

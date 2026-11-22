@@ -57,6 +57,8 @@ describe("historial", () => {
     expect(detalleLegible(registro("preparacion_ejecutada", "1 preguntas nuevas"))).toBe("1 pregunta nueva");
     expect(detalleLegible(registro("preparacion_ejecutada", "0 preguntas nuevas"))).toBe("sin preguntas nuevas");
     expect(detalleLegible(registro("documentos_generados", "Exportación abc (versión 7)"))).toBeNull();
-    expect(detalleLegible(registro("artefacto_actualizado", "Campos: problema"))).toBe("campos: problema");
+    // T134: sin nombres internos.
+    expect(detalleLegible(registro("artefacto_actualizado", "Campos: problema"))).toBe("Problema");
+    expect(detalleLegible(registro("artefacto_actualizado", "Campos: mvp_incluye, nombre_producto (respuesta a P-003)"))).toBe("El MVP incluye, Nombre del producto");
   });
 });

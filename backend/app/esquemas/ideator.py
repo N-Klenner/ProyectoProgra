@@ -243,9 +243,19 @@ class MensajeSalida(BaseModel):
     creado_en: datetime
 
 
+class CambioTurno(BaseModel):
+    """T131: un cambio que quedó guardado en el turno, en palabras de la persona («Plataformas: agregó «web»»)."""
+
+    tipo: str
+    texto: str
+
+
 class TurnoSalida(BaseModel):
     mensaje: str
     campos_cambiados: list[str]
+    # T131: lo que quedó guardado de verdad, con su valor. Lo calcula el programa, no lo dice la IA.
+    cambios: list[CambioTurno] = []
+    cambios_omitidos: int = 0
     # Lo que la IA quiso registrar sin respaldo en lo que escribió el equipo, y por eso no se registró
     # (T65/T66). Cada elemento es "campo: motivo".
     campos_descartados: list[str] = []

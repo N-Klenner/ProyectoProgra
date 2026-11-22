@@ -68,6 +68,21 @@ const ACCIONES: Record<string, string> = {
   documentos_generados: "generó los documentos",
 };
 
+/** T134: lo que hace una persona (las demás acciones del registro las hace ThinkIT durante un turno). */
+export const ACCIONES_DE_PERSONAS: Record<string, true> = Object.fromEntries(
+  Object.keys(ACCIONES).filter((a) => a !== "artefacto_actualizado").map((a) => [a, true] as const),
+);
+
+const ACCIONES_DE_THINKIT: Record<string, string> = {
+  pregunta_retirada: "retiró una pregunta que ya no aplicaba",
+  pregunta_cerrada_sola: "dio por respondida una pregunta",
+  cambio_descartado: "no guardó un dato en",
+  cambio_conservado: "mantuvo lo ya definido en",
+  mensaje_no_entendido: "no entendió un mensaje",
+  afirmacion_quitada: "corrigió su mensaje",
+  pregunta_de_cobertura: "agregó una pregunta de lo que faltaba",
+};
+
 export function describirAccion(accion: string): string {
-  return ACCIONES[accion] ?? accion.replaceAll("_", " ");
+  return ACCIONES[accion] ?? ACCIONES_DE_THINKIT[accion] ?? accion.replaceAll("_", " ");
 }

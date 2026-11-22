@@ -26,7 +26,7 @@ import uuid
 from ideator.esquemas.comunes import EstadoEtapa
 from ideator.esquemas.comunes import Etapa as EtapaIA
 from ideator.esquemas.proyecto import Proyecto as ProyectoIA
-from ideator.orquestador.compuertas import faltan_para_documentos, pendientes
+from ideator.orquestador.compuertas import no_se_aceptan_a_mano, pendientes
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -74,7 +74,7 @@ def vista(db: Session, proyecto_id: uuid.UUID, ia: ProyectoIA, etapa: EtapaIA) -
         ).all()
     }
     salida: list[RequisitoSalida] = []
-    obligatorios = set(faltan_para_documentos(ia, etapa))
+    obligatorios = no_se_aceptan_a_mano(ia, etapa)  # T136: también los errores de consistencia
     for texto in pendientes(ia, etapa):
         fila, nombre = marcadas.get(texto, (None, None))
         salida.append(RequisitoSalida(
@@ -113,7 +113,7 @@ def cambiar(db: Session, acceso: Acceso, ia: ProyectoIA, etapa: EtapaIA, texto: 
                 422, "REQUISITO_NO_MARCABLE",
                 "Eso no está entre los pendientes de la etapa. Las preguntas bloqueantes se responden o se descartan.",
             )
-        if texto in faltan_para_documentos(ia, etapa):
+        if texto in no_se_aceptan_a_mano(ia, etapa):
             db.rollback()
             raise ErrorApi(
                 422, "REQUISITO_NO_MARCABLE",

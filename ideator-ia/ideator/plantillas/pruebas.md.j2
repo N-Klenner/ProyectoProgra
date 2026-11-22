@@ -62,6 +62,10 @@ No hay pruebas con origen verificado.
 {% endif %}
 ## 4. Datos de prueba
 
+{% for c in arranque.credenciales %}
+> En `{{ c.conjunto }}`, {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: al cargar los datos se guarda la contraseña `{{ arranque.clave_demo }}`, procesada como dice `arquitectura.md`. Las pruebas que inician sesión usan esa contraseña.
+
+{% endfor %}
 {% for d in pruebas.datos_prueba %}
 ### {{ d.nombre }} · tabla `{{ d.entidad }}`
 

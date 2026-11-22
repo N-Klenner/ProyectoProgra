@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { EtapaDetalle, Mensaje, Pregunta, Turno } from "../api/tipos";
+import { nombreCampo } from "../lib/campos";
 import { formatoFecha } from "../lib/formato";
+import { ListaCambios } from "../paginas/Historial";
 import { DESCRIPCION_AGENTE, NOMBRE_AGENTE } from "../lib/textos";
 import { IndicadorTrabajo, type Actividad } from "./IndicadorTrabajo";
 import { TarjetaPregunta, idTarjeta } from "./TarjetaPregunta";
@@ -77,7 +79,8 @@ export function leerRespuesta(contenido: string): { codigo: string; respuesta: s
   return { codigo: partes[1], respuesta: partes[2], anterior: partes[3] ? partes[4] : null };
 }
 
-type Elemento = { tipo: "mensaje"; mensaje: Mensaje } | { tipo: "pregunta"; pregunta: Pregunta };
+/** `respuestaAbajo`: la tarjeta va justo antes del mensaje con la respuesta, así que no la repite (T135). */
+type Elemento = { tipo: "mensaje"; mensaje: Mensaje } | { tipo: "pregunta"; pregunta: Pregunta; respuestaAbajo?: boolean };
 
 /** Dónde va cada tarjeta en el chat. Desde T75 las preguntas se muestran de a una, así que una pregunta
  *  puede aparecer varios turnos después del que la creó:
@@ -105,7 +108,7 @@ export function intercalar(mensajes: Mensaje[], preguntas: Pregunta[]): Elemento
   const elementos: Elemento[] = [];
   let siguiente = 0;
   for (const mensaje of mensajes) {
-    for (const pregunta of antesDe.get(mensaje.id) ?? []) elementos.push({ tipo: "pregunta", pregunta });
+    for (const pregunta of antesDe.get(mensaje.id) ?? []) elementos.push({ tipo: "pregunta", pregunta, respuestaAbajo: true });
     elementos.push({ tipo: "mensaje", mensaje });
     if (mensaje.rol !== "asistente") continue;
     while (siguiente < porTurno.length && tiempo(porTurno[siguiente].creada_en) <= tiempo(mensaje.creado_en)) {
@@ -138,20 +141,29 @@ function CuerpoUsuario({ contenido }: { contenido: string }) {
 
 function NotaTurno({ turno }: { turno: Turno }) {
   const partes: string[] = [];
-  if (turno.campos_cambiados.length) partes.push(`Registró: ${turno.campos_cambiados.join(", ")}`);
+  // T131: lo que quedó guardado de verdad, con su valor («Plataformas: agregó «web»»), calculado por el
+  // programa. Antes solo decía «Registró: plataformas» con el nombre interno, y no se notaba si la IA había
+  // guardado otra cosa o nada. Con una API anterior a T131 (sin «cambios») se muestran los nombres legibles.
+  const cambios = turno.cambios;
+  if (!cambios && turno.campos_cambiados.length) partes.push(`Guardó: ${turno.campos_cambiados.map(nombreCampo).join(", ")}`);
   // T67: lo que la IA dedujo sin que nadie lo dijera no se registra; se avisa para que el equipo lo
   // conteste en la conversación si sí lo quiere.
   // T97: las pruebas sin origen verificable llegan como «casos.PR-03: motivo» (o «pruebas.casos.…» en la Revisión).
   const todos = turno.campos_descartados ?? [];
   const esPrueba = (d: string) => /^(pruebas\.)?casos\./.test(d);
+  // T133: lo que la IA quiso borrar sin que nadie lo pidiera y el programa mantuvo.
+  const esMantenido = (d: string) => d.includes(": se mantuvo «");
   // T127: «porque nadie lo dijo» solo cuando faltó la cita del usuario. Si la IA usó un campo que no existe
   // o un valor con otra forma, el usuario sí lo dijo: decir «nadie lo dijo» contradecía su respuesta.
   const sinCita = (d: string) => /sin respaldo|cita algo que el usuario no escribi|la idea inicial no alcanza/.test(d);
-  const campo = (d: string) => d.split(":")[0].trim();
-  const noDichos = todos.filter((d) => !esPrueba(d) && sinCita(d)).map(campo);
-  const fallidos = todos.filter((d) => !esPrueba(d) && !sinCita(d)).map(campo);
-  if (noDichos.length) partes.push(`No registró, porque nadie lo dijo: ${noDichos.join(", ")}`);
-  if (fallidos.length) partes.push(`No pudo registrar (lo retomará): ${fallidos.join(", ")}`);
+  const campo = (d: string) => nombreCampo(d.split(":")[0].trim());
+  const unicos = (lista: string[]) => [...new Set(lista)];
+  const mantenidos = todos.filter(esMantenido).map((d) => d.slice(d.indexOf("«")).replace(/ porque no pediste quitarlo$/, ""));
+  const noDichos = unicos(todos.filter((d) => !esPrueba(d) && !esMantenido(d) && sinCita(d)).map(campo));
+  const fallidos = unicos(todos.filter((d) => !esPrueba(d) && !esMantenido(d) && !sinCita(d)).map(campo));
+  if (noDichos.length) partes.push(`No guardó, porque no lo encontró en lo que escribieron: ${noDichos.join(", ")}`);
+  if (fallidos.length) partes.push(`No pudo guardar (lo retomará): ${fallidos.join(", ")}`);
+  if (mantenidos.length) partes.push(`Mantuvo lo que ya estaba definido: ${mantenidos.join(", ")}. Si sobra, pídele que lo quite`);
   const pruebas = todos.filter(esPrueba).map((d) => d.replace(/^(pruebas\.)?casos\./, ""));
   if (pruebas.length) partes.push(`No guardó estas pruebas, porque su origen no se pudo verificar: ${pruebas.join("; ")}`);
   // Las preguntas nuevas y las contradicciones ya aparecen como tarjetas en el chat (T70).
@@ -159,9 +171,16 @@ function NotaTurno({ turno }: { turno: Turno }) {
   // T75: la IA revisó la fila y sacó lo que ya no aplicaba (se ve en el índice como «Ya no aplica»).
   if (turno.preguntas_retiradas?.length) partes.push(`Ya no aplican: ${turno.preguntas_retiradas.join(", ")}`);
   if (turno.supuestos_nuevos.length) partes.push(`Supuestos: ${turno.supuestos_nuevos.map((s) => s.texto).join("; ")}`);
-  if (!partes.length) return null;
+  const hayCambios = Boolean(cambios && cambios.length);
+  if (!partes.length && !hayCambios) return null;
   return (
     <div className="nota-turno" role="status">
+      {hayCambios && (
+        <div className="nota-turno-cambios">
+          <span>Quedó guardado en «Lo definido»:</span>
+          <ListaCambios cambios={cambios!} omitidos={turno.cambios_omitidos ?? 0} />
+        </div>
+      )}
       {partes.map((p) => (
         <span key={p}>{p}</span>
       ))}
@@ -230,6 +249,12 @@ export function Conversacion({
     }
   };
 
+  const elementos = intercalar(mensajes, preguntas);
+  // El último mensaje de ThinkIT, si es la respuesta del último turno (mismo texto); si no, la nota va al final.
+  const ultimoAsistente = [...mensajes].reverse().find((m) => m.rol === "asistente");
+  const idNota =
+    ultimoTurno && !trabajando && ultimoAsistente && ultimoAsistente.contenido === ultimoTurno.mensaje ? ultimoAsistente.id : null;
+
   return (
     <>
       <div className="mensajes" aria-live="polite" aria-busy={Boolean(trabajando)}>
@@ -253,7 +278,7 @@ export function Conversacion({
             {errorIA}
           </div>
         )}
-        {intercalar(mensajes, preguntas).map((elemento) => {
+        {elementos.map((elemento) => {
           if (elemento.tipo === "pregunta") {
             const p = elemento.pregunta;
             const respondible = puedeResponder && respondibles.some((r) => r.codigo === p.codigo);
@@ -265,6 +290,7 @@ export function Conversacion({
                 puedeEditar={puedeEscribir}
                 ocupado={Boolean(trabajando)}
                 respondiendo={respondible && p.codigo === destino?.codigo}
+                ocultarRespuesta={elemento.respuestaAbajo}
                 alElegir={() => elegir(p.codigo)}
                 alUsarOrientacion={(sugerencia) => {
                   setTexto(sugerencia);
@@ -292,6 +318,8 @@ export function Conversacion({
               )}
             </span>
             {m.rol === "usuario" ? <CuerpoUsuario contenido={m.contenido} /> : <div className="mensaje-cuerpo">{m.contenido}</div>}
+            {/* T131: lo que quedó guardado va justo debajo de la respuesta de ThinkIT que lo hizo. */}
+            {m.id === idNota && <NotaTurno turno={ultimoTurno!} />}
           </div>
           );
         })}
@@ -301,7 +329,7 @@ export function Conversacion({
             <CuerpoUsuario contenido={textoPendiente} />
           </div>
         )}
-        {ultimoTurno && !trabajando && <NotaTurno turno={ultimoTurno} />}
+        {ultimoTurno && !trabajando && idNota === null && <NotaTurno turno={ultimoTurno} />}
         {siguientePaso && !actividad && !textoPendiente && !cargando && mensajes.length > 0 && (
           <p className="siguiente-paso pequeno" data-testid="siguiente-paso">
             {siguientePaso}

@@ -280,6 +280,24 @@ def _yaml_texto(texto: str) -> str:
     return '"' + texto.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").strip() + '"'
 
 
+def _variable_de(variable, servicio: str, arq: ArtefactoArquitectura) -> bool:
+    """La variable va en el servicio que la tabla nombra; si no nombra ninguno que exista, en todos."""
+    texto = (variable.servicio or "").strip().lower()
+    nombres = {s.nombre.lower() for s in arq.despliegue}
+    partes = {p.strip() for p in re.split(r"[,;/]|\s+y\s+|\s+", texto) if p.strip()}
+    if not partes & nombres:
+        return True
+    return servicio.lower() in partes
+
+
+def _valor_por_defecto(nombre: str, ejemplo: str) -> str:
+    """«${NOMBRE:-ejemplo}»: el valor de `.env` o del sistema si existe; si no, el de desarrollo."""
+    valor = (ejemplo or "").strip().replace("$", "$$")
+    if "}" in valor or "\n" in valor:
+        valor = ""
+    return "${" + nombre + ":-" + valor + "}"
+
+
 def docker_compose(arq: ArtefactoArquitectura) -> str:
     lineas = ["services:"]
     volumenes: set[str] = set()
@@ -324,7 +342,19 @@ def docker_compose(arq: ArtefactoArquitectura) -> str:
             lineas.append("      interval: 10s")
             lineas.append("      timeout: 5s")
             lineas.append("      retries: 5")
-        lineas.append("    env_file: .env")
+        # T136: cada servicio trae sus variables con el valor de desarrollo de la sección 8, así
+        # `docker compose up --build` arranca en un clon limpio. Antes era `env_file: .env` a secas: sin
+        # ese archivo (que no va al repositorio) Compose se detenía con «env file .env not found».
+        # Un `.env` en la carpeta del proyecto sigue cambiando cualquier valor.
+        propias = [v for v in arq.variables_entorno if v.nombre.strip() and _variable_de(v, s.nombre, arq)]
+        if propias:
+            lineas.append("    environment:")
+            for v in propias:
+                nombre = v.nombre.strip()
+                lineas.append(f"      {nombre}: {_yaml_texto(_valor_por_defecto(nombre, v.ejemplo))}")
+        lineas.append("    env_file:")
+        lineas.append("      - path: .env")
+        lineas.append("        required: false")
         lineas.append("    restart: unless-stopped")
     if volumenes:
         lineas.append("volumes:")
@@ -333,6 +363,109 @@ def docker_compose(arq: ArtefactoArquitectura) -> str:
         lineas.append("networks:")
         lineas.extend(f"  {r}: {{}}" for r in sorted(redes))
     return "\n".join(lineas)
+
+
+# ---------------------------------------------------------------------------
+# Puesta en marcha (T136)
+# ---------------------------------------------------------------------------
+# Lo que necesita una IA implementadora para dejar el programa corriendo sin arreglos: cómo arranca en un
+# clon limpio, dónde se abre, cómo se entra con los datos de demo y qué comprobar antes de darlo por
+# terminado. Todo sale de lo ya aprobado (servicios, convenciones de la API, datos de prueba y recorrido).
+
+_CLAVE_SECRETA = re.compile(r"hash|clave|password|passwd|contrasena|contraseña|secret|pin\b", re.IGNORECASE)
+_CLAVE_INGRESO = re.compile(r"usuario|correo|email|e_mail|mail|login|username|user\b|rut|telefono", re.IGNORECASE)
+CLAVE_DEMO = "demo1234"
+
+
+def _puerto_contenedor(servicio) -> str | None:
+    for puerto in servicio.puertos:
+        texto = puerto.split()[0]
+        if re.fullmatch(r"\d{2,5}(:\d{2,5})?", texto):
+            return texto.split(":")[-1]
+    m = re.search(r"--port[ =](\d{2,5})|-p\s*(\d{2,5})\b", servicio.comando or "")
+    return (m.group(1) or m.group(2)) if m else None
+
+
+def _ruta_salud(texto: str | None) -> str | None:
+    m = re.search(r"https?://[^/\s'\"]+(/[^\s'\")]*)", texto or "")
+    return m.group(1) if m else None
+
+
+def credenciales_demo(pruebas) -> list[dict]:
+    """Los conjuntos de datos con contraseñas (o su hash): con qué se entra en la demo y en las pruebas."""
+    salida = []
+    for conjunto in pruebas.datos_prueba:
+        try:
+            filas = json.loads(conjunto.registros)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(filas, list) or not filas or not all(isinstance(f, dict) for f in filas):
+            continue
+        claves = list(filas[0])
+        secretas = [c for c in claves if _CLAVE_SECRETA.search(c)]
+        if not secretas:
+            continue
+        ingreso = next((c for c in claves if _CLAVE_INGRESO.search(c) and c not in secretas), None)
+        ingreso = ingreso or next((c for c in claves if "nombre" in c.lower() and c not in secretas), None)
+        salida.append({
+            "conjunto": conjunto.nombre,
+            "entidad": conjunto.entidad,
+            "campos": secretas,
+            "ingreso": ingreso,
+            "valores": [str(f.get(ingreso)) for f in filas if ingreso and f.get(ingreso) not in (None, "")][:6],
+        })
+    return salida
+
+
+def puesta_en_marcha(arq: ArtefactoArquitectura, api: ArtefactoApi, pruebas) -> dict:
+    bases = {"postgres", "postgis", "mysql", "mariadb", "mongo", "redis"}
+    ruta_base = (api.convenciones.ruta_base or "").strip().rstrip("/")
+    publicados = []
+    for s in arq.despliegue:
+        nombre_imagen = s.imagen.strip().lower().split(":")[0].rsplit("/", 1)[-1]
+        if nombre_imagen in bases:
+            continue
+        for puerto in puertos_publicados(s.puertos):
+            texto = puerto.split()[0]
+            if ":" in texto:
+                publicados.append({"servicio": s.nombre, "url": f"http://localhost:{texto.split(':')[0]}"})
+                break
+    servicio_api = None
+    for s in arq.despliegue:
+        salud = _ruta_salud(s.health_check)
+        if ruta_base and salud and salud.startswith(ruta_base):
+            servicio_api = s
+            break
+    if servicio_api is None:
+        servicio_api = next(
+            (s for s in arq.despliegue if re.search(r"\b(api|backend|back|servidor)\b", s.nombre.lower().replace("-", " ").replace("_", " "))),
+            None,
+        )
+    proxy = None
+    entrada = next((p for p in publicados if not servicio_api or p["servicio"] != servicio_api.nombre), None)
+    if servicio_api and entrada and ruta_base and _puerto_contenedor(servicio_api):
+        proxy = {
+            "web": entrada["servicio"],
+            "api": servicio_api.nombre,
+            "puerto": _puerto_contenedor(servicio_api),
+            "ruta_base": ruta_base,
+        }
+    salud_url = None
+    if servicio_api is not None:
+        ruta = _ruta_salud(servicio_api.health_check)
+        api_publicada = next((p for p in publicados if p["servicio"] == servicio_api.nombre), None)
+        if ruta and api_publicada:
+            salud_url = api_publicada["url"] + ruta
+        elif ruta and proxy and ruta.startswith(ruta_base):
+            salud_url = next(p["url"] for p in publicados if p["servicio"] == proxy["web"]) + ruta
+    return {
+        "publicados": publicados,
+        "proxy": proxy,
+        "salud_url": salud_url,
+        "credenciales": credenciales_demo(pruebas),
+        "clave_demo": CLAVE_DEMO,
+        "hay_bd": any(s.imagen.strip().lower().split(":")[0].rsplit("/", 1)[-1] in bases for s in arq.despliegue),
+    }
 
 
 def trazabilidad(
@@ -461,6 +594,7 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
         "mermaid_nav": mermaid_navegacion(frontend),
         "mermaid_comp": mermaid_componentes(arquitectura),
         "compose": docker_compose(arquitectura),
+        "arranque": puesta_en_marcha(arquitectura, api, pruebas),  # T136
         "trazabilidad": trazabilidad(producto, api, frontend, verificadas),
         "pruebas": pruebas,
         "pruebas_verificadas": verificadas,

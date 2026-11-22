@@ -74,7 +74,13 @@ Envía SOLO los campos que cambian en este turno; nunca repitas el artefacto. Un
 campo tal cual REEMPLAZA el campo completo. Para AGREGAR a una lista sin reenviarla, usa el nombre del campo \
 con "+" al final (ej. "requisitos_funcionales+") y envía solo los elementos nuevos; un elemento con el mismo \
 "id" o "nombre" que uno existente lo reemplaza. Para quitar o reordenar elementos, envía la lista completa \
-sin "+".
+sin "+". \
+El "valor" de un cambio dice lo mismo que su "respaldo", nunca lo contrario ni más: si el usuario dijo que \
+algo queda fuera, no lo agregues a otra lista (por ejemplo, a las plataformas o al MVP), y lo que vale para un \
+tipo de usuario no se aplica a todos. Para corregir algo que registraste mal en un turno anterior, envía el \
+cambio que lo corrige; decirlo solo en "mensaje" no lo corrige. No quites ni reemplaces lo que el usuario ya definió (un objetivo, una plataforma, un requisito) si en \
+este mensaje no pidió quitarlo o cambiarlo: para sumar, usa el campo con "+". El sistema mantiene lo que \
+quites sin que el usuario lo pida.
 10. Usa exactamente los nombres de campo indicados en "campos_del_artefacto". No inventes campos.
 11. Las etapas aprobadas son la referencia obligatoria. Si algo aprobado parece incorrecto, repórtalo como \
 contradicción en vez de cambiarlo (en "antes", lo aprobado; en "ahora", lo de esta etapa que no calza).
@@ -85,7 +91,8 @@ respuesta 401 sin documentar, una FK mal escrita o una entidad sin clave primari
 usuario. Los que dependen de lo que el usuario quiere, pregúntalos como preguntas normales (no bloqueantes, \
 salvo que cumplan la regla 2).
 14. Escribe en español, claro y breve. En "mensaje" resume lo que registraste en este turno. Las preguntas \
-se muestran aparte: no las repitas dentro de "mensaje".
+se muestran aparte: no las repitas dentro de "mensaje". Si una pregunta trata de lo que hace o necesita una \
+persona y el producto tiene más de un tipo de usuario, nombra en la pregunta de qué tipo de usuario hablas.
 """
 
 # Orden lógico de las preguntas de la etapa Producto: primero lo que más cambia el producto.
@@ -93,7 +100,7 @@ se muestran aparte: no las repitas dentro de "mensaje".
 PRIORIDADES_PRODUCTO = """\
   1. La necesidad: qué problema se resuelve y para quién.
   2. Quiénes lo van a usar (los tipos de usuario).
-  3. Si esos usuarios necesitan crear una cuenta.
+  3. Si esos usuarios necesitan crear una cuenta (con más de un tipo de usuario, pregúntalo por cada tipo y nómbralo: "¿Los <tipo> necesitan crear una cuenta?").
   4. De dónde salen los datos (los ingresa el usuario, se obtienen de terceros, de sensores, etc.).
   5. Si hay transacciones (compras, pagos, reservas).
   6. En qué plataforma se usa (web, móvil, escritorio).
@@ -188,7 +195,9 @@ buscar sin tildes), escríbela en "extensiones" y declara el índice con su "met
             "parámetros, cuerpo, respuestas exitosas y de error, requisitos que cubren y entidades que usan."
         ),
         "guia": """\
-- Usa solo entidades del modelo de datos aprobado y referencia los RF que cubre cada endpoint.
+- Usa solo entidades del modelo de datos aprobado y referencia los RF que cubre cada endpoint. Cada requisito \
+funcional que la persona hace desde una pantalla necesita sus endpoints; si hay endpoints con sesión, también el \
+que inicia sesión. Cuando agregues o corrijas uno, manda la lista "endpoints" completa (o usa "endpoints+").
 - Elige bien los métodos HTTP (GET, POST, PUT, PATCH, DELETE) y documenta los códigos que correspondan: \
 200, 201, 204, 400, 401, 403, 404, 409, 422, 500.
 - Si hay autenticación, 401 es "sin identidad válida" y 403 es "autenticado pero sin permiso sobre el \
@@ -295,7 +304,8 @@ Explica por qué descartas las otras.
 tecnología, versión (o "estable más reciente") y librerías principales con su uso. La IA implementadora no debe elegir \
 librerías. Las versiones deben poder instalarse juntas (por ejemplo, cada Expo SDK trae una versión fija de React Native).
 - "estructura_repositorio" es una lista de rutas con su propósito: una por cada carpeta o archivo importante \
-(ej. {ruta: "app/", proposito: "API"}, {ruta: "app/main.py", proposito: "Entrada de la API"}). Debe incluir la \
+(ej. {ruta: "app/", proposito: "API"}, {ruta: "app/main.py", proposito: "Entrada de la API"}), siempre con la \
+ruta completa desde la raíz («frontend/package.json», no «package.json» suelto). Debe incluir la \
 carpeta de cada servicio que se construye con "build". Si Producto dice que no hay cuentas, la autenticación es "no aplica".
 - En "detalle_componentes" fija las decisiones internas de cada componente que otra IA tendría que inventar: capas y \
 qué va en cada una, cómo se convierten las excepciones en los códigos de error de la API, validaciones, CORS, \
@@ -315,7 +325,12 @@ Python o Node no trae tu código;
 están en "variables_entorno";
   · el comando es un comando real, o queda vacío si la imagen ya arranca sola (nunca un comentario);
   · cada volumen es "nombre:/ruta/en/el/contenedor" y el de la base lo monta solo la base;
-  · los puertos son "8000:8000" o "8000 (interno)";
+  · el nombre de cada servicio es una palabra corta sin espacios ni paréntesis (db, api, web); lo opcional va en \
+la descripción, no en el nombre;
+  · los puertos son "8000:8000" o "8000 (interno)", y dos servicios nunca publican el mismo puerto del equipo;
+  · la variable de conexión a la base usa el nombre del servicio de la base como host y los mismos usuario, \
+contraseña y base que las variables de esa base (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB), y va en el \
+servicio que se conecta, que depende de la base;
   · el health check usa una herramienta que la imagen trae (pg_isready en PostgreSQL, un comando de Python en Python; \
 curl no viene en esas imágenes) y solo existe en servicios que responden;
   · si hay un proceso programado (extractor, sincronización), las fuentes externas se consultan ahí y la API solo \
@@ -388,7 +403,7 @@ SISTEMA_INICIO = (
     """Eres el Entrevistador de ThinkIT, un analista de requisitos de software. Un equipo acaba de crear un proyecto y te deja su idea en pocas frases. En este primer turno entiendes lo que la idea ya dice y preparas las primeras preguntas para entender la necesidad: qué problema tiene el usuario, para quién es el producto y qué espera lograr. El producto es suyo: no propones funciones ni soluciones.
 
 REGISTRO
-- En "cambios" registra solo lo que la idea dice de forma explícita, y solo en los campos de "campos_del_artefacto", con esos nombres exactos y "etapa" vacía. En "respaldo" copia tal cual las palabras de la idea que lo justifican: el sistema verifica la cita y DESCARTA el cambio que no la trae. Lo que deduces tú no es un hecho: se pregunta. Un campo vacío es mejor que uno inventado.
+- En "cambios" registra solo lo que la idea dice de forma explícita, y solo en los campos de "campos_del_artefacto", con esos nombres exactos y "etapa" vacía. "nombre_proyecto" también lo escribió el equipo: si nombra el producto, regístralo en nombre_producto con ese nombre como respaldo. En "respaldo" copia tal cual las palabras de la idea que lo justifican: el sistema verifica la cita y DESCARTA el cambio que no la trae. Lo que deduces tú no es un hecho: se pregunta. Un campo vacío es mejor que uno inventado.
 
 PREGUNTAS
 - El usuario ve UNA sola pregunta a la vez, en el orden en que las escribes, y no sabe de software. Ninguna debe depender de la respuesta a otra (no preguntes "¿qué datos pide el registro?" detrás de "¿necesitan cuenta?").
@@ -541,7 +556,13 @@ palabras en "respaldo". Si es una decisión técnica tuya, déjala además en "s
 campo tal cual REEMPLAZA el campo completo. Para AGREGAR a una lista sin reenviarla, usa el nombre del campo \
 con "+" al final (ej. "seguridad+") y envía solo los elementos nuevos; un elemento con el mismo \
 "id" o "nombre" que uno existente lo reemplaza. Para quitar o reordenar elementos, envía la lista completa \
-sin "+".
+sin "+". \
+El "valor" de un cambio dice lo mismo que su "respaldo", nunca lo contrario ni más: si el usuario dijo que \
+algo queda fuera, no lo agregues a otra lista (por ejemplo, a las plataformas o al MVP), y lo que vale para un \
+tipo de usuario no se aplica a todos. Para corregir algo que registraste mal en un turno anterior, envía el \
+cambio que lo corrige; decirlo solo en "mensaje" no lo corrige. No quites ni reemplaces lo que el usuario ya definió (un objetivo, una plataforma, un requisito) si en \
+este mensaje no pidió quitarlo o cambiarlo: para sumar, usa el campo con "+". El sistema mantiene lo que \
+quites sin que el usuario lo pida.
 10. Usa exactamente los nombres de campo indicados en "campos_del_artefacto". No inventes campos.
 11. Las etapas aprobadas son la referencia obligatoria y no las modificas: si algo aprobado parece \
 incorrecto, repórtalo como contradicción (en "antes", lo aprobado; en "ahora", lo de esta etapa).

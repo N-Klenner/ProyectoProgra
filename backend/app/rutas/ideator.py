@@ -51,6 +51,7 @@ from app.esquemas.ideator import (
     RespuestaEntrada,
     ResumenIdeator,
     TurnoSalida,
+    CambioTurno,
 )
 from app.modelos import Usuario
 from app.modelos_ideator import Mensaje
@@ -117,6 +118,8 @@ def _turno(db: Session, acceso: Acceso, contexto: ContextoIA, resultado) -> Turn
     return TurnoSalida(
         mensaje=resultado.mensaje,
         campos_cambiados=resultado.campos_cambiados,
+        cambios=[CambioTurno(**c) for c in getattr(resultado, "cambios", [])],
+        cambios_omitidos=getattr(resultado, "cambios_omitidos", 0),
         campos_descartados=resultado.campos_descartados,
         preguntas_nuevas=[vistas_ideator.pregunta_desde_ia(p) for p in resultado.preguntas_nuevas],
         preguntas_resueltas=[p.id for p in resultado.preguntas_resueltas],

@@ -12,7 +12,7 @@ import pytest
 from ideator.esquemas.comunes import EstadoPregunta, Etapa
 from ideator.numeracion import sin_numeracion
 from ideator.orquestador import cobertura
-from ideator.orquestador.completitud import MENSAJE_SI_NO_QUEDA_NADA, afirma_completa, quitar_falsa_completitud
+from ideator.orquestador.completitud import MENSAJE_SIN_REGISTRO, MENSAJE_SI_NO_QUEDA_NADA, afirma_completa, quitar_falsa_completitud
 from ideator.orquestador.compuertas import pendientes
 
 # Tal cual la captura de Nico.
@@ -51,7 +51,8 @@ def test_caso_de_nico_se_quita_la_afirmacion_y_queda_lo_registrado(orquestador, 
     assert pendientes(proyecto, Etapa.PRODUCTO) == ["Falta al menos un requisito funcional."]
     falso.agregar({"mensaje": MENSAJE_QWEN})
     resultado = orquestador.turno("Ponle «Comparador» por ahora.")
-    esperado = "He registrado el nombre provisional del producto como 'Comparador de Farmacias RM'."
+    # T132: la IA no mandó ningún cambio, así que tampoco queda «He registrado el nombre…».
+    esperado = MENSAJE_SIN_REGISTRO
     assert resultado.mensaje == esperado
     assert proyecto.mensajes[-1].contenido == esperado
     assert any(e.accion == "afirmacion_quitada" for e in proyecto.auditoria)

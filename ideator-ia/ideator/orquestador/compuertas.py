@@ -154,6 +154,23 @@ def checklist(proyecto: Proyecto, etapa: Etapa) -> list[str]:
     return faltas
 
 
+# Etapas cuyos errores de consistencia no se dan por cumplidos a mano (T136). Caso real (TaskFlow AI, 22-11):
+# las pantallas usaban EP-02 y EP-03, que no existían, y el compose tenía imágenes inexistentes; el equipo
+# los marcó como cumplidos y la IA implementadora recibió una API con 1 endpoint para 9 pantallas. Un error
+# de consistencia es algo que impide construir el programa: se corrige pidiéndoselo al Constructor.
+# (Pruebas queda fuera: sus errores son de citas y cobertura, y ya tienen su propia regla.)
+ETAPAS_ERRORES_OBLIGATORIOS = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.ARQUITECTURA}
+
+
+def no_se_aceptan_a_mano(proyecto: Proyecto, etapa: Etapa) -> set[str]:
+    """Pendientes de la etapa que nunca se dan por cumplidos a mano."""
+    textos = set(faltan_para_documentos(proyecto, etapa))
+    textos.update(t for t in checklist(proyecto, etapa) if es_obligatorio(t))
+    if etapa in ETAPAS_ERRORES_OBLIGATORIOS:
+        textos.update(p.descripcion for p in verificar_etapa(proyecto, etapa) if p.severidad == "error")
+    return textos
+
+
 def pendientes(proyecto: Proyecto, etapa: Etapa) -> list[str]:
     """Lo que falta completar en la etapa: no impide aprobarla, pero sí generar los documentos."""
     if etapa == Etapa.REVISION:

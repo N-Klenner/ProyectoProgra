@@ -96,6 +96,6 @@ describe("agentes en el chat", () => {
   it("las pruebas descartadas por origen se avisan aparte de los campos", () => {
     conversacion([], { campos_cambiados: ["casos"], campos_descartados: ["casos.PR-04: RF-09 no existe", "enfoque: sin respaldo"] });
     expect(screen.getByText("No guardó estas pruebas, porque su origen no se pudo verificar: PR-04: RF-09 no existe")).toBeInTheDocument();
-    expect(screen.getByText("No registró, porque nadie lo dijo: enfoque")).toBeInTheDocument();
+    expect(screen.getByText("No guardó, porque no lo encontró en lo que escribieron: Enfoque")).toBeInTheDocument();
   });
 });

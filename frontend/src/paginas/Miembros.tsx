@@ -25,6 +25,10 @@ export function Miembros() {
   const [email, setEmail] = useState("");
   const [rol, setRol] = useState<Rol>("editor");
   const [porQuitar, setPorQuitar] = useState<Miembro | null>(null);
+  // T135: el proyecto siempre tiene un owner. La API ya lo impide (409 SIN_OWNER); aquí no se ofrece.
+  const owners = (miembros.data ?? []).filter((m) => m.rol === "owner").length;
+  const unicoOwner = (m: Miembro) => m.rol === "owner" && owners <= 1;
+  const MOTIVO_UNICO_OWNER = "Es el único owner: asigna otro owner antes de cambiar su rol o salir del proyecto.";
 
   const recargar = () => {
     cliente.invalidateQueries({ queryKey: ["miembros", id] });
@@ -141,7 +145,8 @@ export function Miembros() {
                           aria-label={`Rol de ${m.nombre}`}
                           value={m.rol}
                           onChange={(e) => cambiarRol.mutate({ usuarioId: m.usuario_id, nuevo: e.target.value as Rol })}
-                          disabled={cambiarRol.isPending}
+                          disabled={cambiarRol.isPending || unicoOwner(m)}
+                          title={unicoOwner(m) ? MOTIVO_UNICO_OWNER : undefined}
                         >
                           {ROLES.map((r) => (
                             <option key={r} value={r}>
@@ -156,7 +161,13 @@ export function Miembros() {
                     <td>{formatoDia(m.desde)}</td>
                     <td>
                       {(esOwner || m.usuario_id === usuario?.id) && (
-                        <button type="button" className="boton boton-peligro boton-chico" onClick={() => setPorQuitar(m)}>
+                        <button
+                          type="button"
+                          className="boton boton-peligro boton-chico"
+                          onClick={() => setPorQuitar(m)}
+                          disabled={unicoOwner(m)}
+                          title={unicoOwner(m) ? MOTIVO_UNICO_OWNER : undefined}
+                        >
                           {m.usuario_id === usuario?.id ? "Salir del proyecto" : "Quitar"}
                         </button>
                       )}
@@ -166,6 +177,11 @@ export function Miembros() {
               </tbody>
             </table>
           </div>
+          {owners === 1 && (miembros.data ?? []).some((m) => m.rol === "owner" && m.usuario_id === usuario?.id) && (
+            <p className="pequeno secundario">
+              Eres el único owner: para cambiar tu rol o salir del proyecto, primero haz owner a otro miembro.
+            </p>
+          )}
         </section>
 
         {esOwner && (invitaciones.data?.length ?? 0) > 0 && (

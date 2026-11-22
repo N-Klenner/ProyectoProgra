@@ -710,3 +710,170 @@ def problemas_datos_prueba(datos: ArtefactoDatos, conjuntos: list) -> list[Halla
                             f"Los datos «{conjunto.nombre}»: «{atributo.nombre}» apunta a «{huerfanos[0]}», que no existe en los datos de «{destino}».",
                         ))
     return salida
+
+
+# ---------------------------------------------------------------------------
+# Que el docker-compose arranque desde un clon limpio (T136)
+# ---------------------------------------------------------------------------
+# Caso real (22-11, TaskFlow AI con Qwen): el compose usaba «taskflow-api:latest» y «taskflow-frontend:latest»
+# (imágenes que no existen en ningún registro), un servicio llamado «web-service (opcional para servir
+# frontend)», dos servicios publicando el puerto 80 y un DATABASE_URL que apuntaba a «postgres» con otro
+# usuario y otra clave que los de la base. Todo pasaba como advertencia o sin aviso, y la IA implementadora
+# heredaba un compose que no arranca.
+
+# Imágenes oficiales de Docker Hub que se usan sin «usuario/». Una imagen sin «/» que no está aquí casi
+# siempre es el código propio del proyecto escrito como si fuera una imagen publicada.
+IMAGENES_OFICIALES = {
+    "postgres", "mysql", "mariadb", "mongo", "redis", "valkey", "memcached", "nginx", "httpd", "caddy", "traefik",
+    "haproxy", "node", "python", "pypy", "ruby", "golang", "php", "openjdk", "eclipse-temurin", "amazoncorretto",
+    "rust", "gradle", "maven", "elixir", "erlang", "perl", "rabbitmq", "eclipse-mosquitto", "elasticsearch",
+    "kibana", "logstash", "busybox", "alpine", "ubuntu", "debian", "fedora", "adminer", "mongo-express", "nats",
+    "influxdb", "telegraf", "grafana", "registry", "sonarqube", "wordpress", "ghost", "neo4j", "cassandra",
+    "couchdb", "solr", "zookeeper", "tomcat", "jetty", "mcr", "bash", "docker", "swift", "dart", "julia",
+    "r-base", "clojure", "groovy", "haskell", "mono", "matomo", "nextcloud", "odoo", "redmine", "drupal",
+    "joomla", "mediawiki", "keycloak", "vault", "consul", "postgis", "timescaledb", "clickhouse", "minio",
+    "selenium", "mailhog", "rethinkdb", "arangodb", "percona", "phpmyadmin", "varnish", "squid",
+}
+NOMBRE_SERVICIO = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
+_URL_BASE = re.compile(
+    r"^(?P<esquema>[a-z][a-z0-9+]*)://(?:(?P<usuario>[^:@/\s]+)(?::(?P<clave>[^@/\s]*))?@)?"
+    r"(?P<host>[^:/\s?]+)(?::(?P<puerto>\d+))?(?:/(?P<base>[^?\s]*))?",
+    re.IGNORECASE,
+)
+_ESQUEMAS_BD = ("postgres", "postgresql", "mysql", "mariadb", "mongodb")
+
+
+def _palabras_nombre(texto: str) -> set[str]:
+    return {p for p in re.split(r"[^a-z0-9]+", _norma(texto)) if len(p) >= 3}
+
+
+def _valor_variable(ar: ArtefactoArquitectura, nombre: str) -> str | None:
+    for v in ar.variables_entorno:
+        if v.nombre.strip().upper() == nombre:
+            return (v.ejemplo or "").strip()
+    return None
+
+
+def _usa_servicio(variable_servicio: str, nombre: str) -> bool:
+    texto = _norma(variable_servicio)
+    if not texto or texto in ("todos", "todas", "all", "*"):
+        return True
+    return _norma(nombre) in {p.strip() for p in re.split(r"[,;/]|\s+y\s+|\s+", texto) if p.strip()}
+
+
+def problemas_arranque(ar: ArtefactoArquitectura, nombre_producto: str | None = None) -> list[Hallazgo]:
+    """Lo que hace que `docker compose up --build` falle en un clon limpio (T136)."""
+    salida: list[Hallazgo] = []
+    servicios = {s.nombre: s for s in ar.despliegue}
+    del_producto = _palabras_nombre(nombre_producto or "")
+    publicados: dict[str, list[str]] = {}
+    for s in ar.despliegue:
+        if not NOMBRE_SERVICIO.match(s.nombre.strip()):
+            salida.append((
+                "error",
+                f"El servicio «{s.nombre}» no tiene un nombre válido para Docker Compose: usa solo letras, números, "
+                "guiones o guiones bajos, sin espacios ni paréntesis (por ejemplo, «web»). Lo opcional va en la descripción.",
+            ))
+        imagen = s.imagen.strip()
+        if imagen and not imagen.lower().startswith("build") and "/" not in imagen.split(":")[0]:
+            nombre, _ = _imagen_base(imagen)
+            if nombre not in IMAGENES_OFICIALES and nombre not in _NO_SON_IMAGENES and nombre not in _LENGUAJES:
+                propio = bool(del_producto & _palabras_nombre(nombre)) or bool(_palabras_nombre(s.nombre) & _palabras_nombre(nombre))
+                salida.append((
+                    "error" if propio else "advertencia",
+                    f"El servicio «{s.nombre}» usa la imagen «{imagen}», que no es una imagen publicada conocida: "
+                    "si es el código del proyecto, escribe «build <carpeta>» para que se construya con su Dockerfile; "
+                    "si es una imagen publicada, escribe su nombre completo (por ejemplo, «bitnami/redis:7.2»).",
+                ))
+        for puerto in puertos_publicados(s.puertos):
+            primero = puerto.split()[0]
+            if ":" in primero:
+                publicados.setdefault(primero.split(":")[0], []).append(s.nombre)
+    for puerto, nombres in publicados.items():
+        if len(nombres) > 1:
+            salida.append((
+                "error",
+                f"Los servicios {', '.join(f'«{n}»' for n in nombres)} publican el mismo puerto {puerto} del equipo: "
+                "Docker Compose no puede arrancar los dos. Deja uno solo o usa otro puerto para el otro.",
+            ))
+    # La conexión a la base: el host es el nombre del servicio y las credenciales son las de la base.
+    for v in ar.variables_entorno:
+        coincidencia = _URL_BASE.match((v.ejemplo or "").strip())
+        if not coincidencia or not coincidencia.group("esquema").lower().split("+")[0].startswith(_ESQUEMAS_BD):
+            continue
+        host = coincidencia.group("host")
+        if not re.search(r"[a-z0-9]", host, re.IGNORECASE):
+            continue  # un ejemplo de relleno («postgresql://...»): no se puede comprobar
+        destino = servicios.get(host)
+        if destino is None:
+            salida.append((
+                "error",
+                f"La variable {v.nombre} se conecta a «{host}», pero no hay un servicio con ese nombre"
+                + (" (dentro de un contenedor, «localhost» es el mismo contenedor)" if host in ("localhost", "127.0.0.1") else "")
+                + f". Usa el nombre del servicio de la base: {', '.join(n for n, s in servicios.items() if _imagen_base(s.imagen)[0] in _BASES_DE_DATOS) or 'el de la base'}.",
+            ))
+            continue
+        base_imagen = _imagen_base(destino.imagen)[0]
+        if base_imagen in ("postgres", "postgis"):
+            usuario_bd = _valor_variable(ar, "POSTGRES_USER") or "postgres"
+            clave_bd = _valor_variable(ar, "POSTGRES_PASSWORD")
+            nombre_bd = _valor_variable(ar, "POSTGRES_DB") or usuario_bd
+            distintos = []
+            if coincidencia.group("usuario") and coincidencia.group("usuario") != usuario_bd:
+                distintos.append(f"el usuario «{coincidencia.group('usuario')}» (la base crea «{usuario_bd}»)")
+            if clave_bd is not None and coincidencia.group("clave") is not None and coincidencia.group("clave") != clave_bd:
+                distintos.append("la contraseña (no es la de POSTGRES_PASSWORD)")
+            if coincidencia.group("base") and coincidencia.group("base") != nombre_bd:
+                distintos.append(f"la base «{coincidencia.group('base')}» (se crea «{nombre_bd}»; fíjala con POSTGRES_DB)")
+            if distintos:
+                salida.append((
+                    "error",
+                    f"La variable {v.nombre} no calza con la base «{host}»: " + "; ".join(distintos)
+                    + ". Usa los mismos valores en las dos, o la API no podrá conectarse.",
+                ))
+        if _usa_servicio(v.servicio, host) and not any(_usa_servicio(v.servicio, n) for n in servicios if n != host):
+            salida.append((
+                "error",
+                f"La variable {v.nombre} está asignada al servicio «{host}», que es la propia base: asígnala al servicio "
+                "que se conecta a ella (por ejemplo, la API).",
+            ))
+        for nombre, s in servicios.items():
+            if nombre != host and _usa_servicio(v.servicio, nombre) and v.servicio.strip() and host not in s.depende_de:
+                salida.append((
+                    "advertencia",
+                    f"El servicio «{nombre}» usa {v.nombre} pero no depende de «{host}»: agrega «{host}» en «Depende de» "
+                    "para que no arranque antes que la base.",
+                ))
+    return salida
+
+
+# Archivos que sí suelen ir en la raíz del repositorio.
+_ARCHIVOS_DE_RAIZ = {
+    "readme.md", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", ".env.example",
+    ".env", ".gitignore", ".dockerignore", "makefile", "license", "license.md", ".editorconfig", "contributing.md",
+}
+
+
+def problemas_rutas(ar: ArtefactoArquitectura) -> list[Hallazgo]:
+    """Estructura del repositorio escrita sin la carpeta de cada archivo (T136). Caso real: «frontend/»,
+    «package.json», «src/», «backend/», «main.py»… cada uno suelto, y el árbol salía todo en la raíz."""
+    carpetas_vacias = []
+    sueltos = []
+    rutas = [_ruta(r.ruta) for r in ar.estructura_repositorio]
+    for r in ar.estructura_repositorio:
+        ruta = _ruta(r.ruta)
+        if not ruta or "/" in ruta:
+            continue
+        if r.ruta.strip().endswith("/"):
+            if not any(o.startswith(ruta + "/") for o in rutas):
+                carpetas_vacias.append(ruta)
+        elif ruta.lower() not in _ARCHIVOS_DE_RAIZ:
+            sueltos.append(ruta)
+    if len(carpetas_vacias) >= 2 and len(sueltos) >= 3:
+        return [(
+            "error",
+            "La estructura del repositorio tiene archivos sin su carpeta ("
+            + ", ".join(sueltos[:5]) + "): escribe la ruta completa de cada uno, por ejemplo «"
+            + f"{carpetas_vacias[0]}/{sueltos[0]}», para que el árbol muestre dónde va cada archivo.",
+        )]
+    return []

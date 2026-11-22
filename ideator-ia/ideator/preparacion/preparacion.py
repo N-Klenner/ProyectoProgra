@@ -12,7 +12,7 @@ from ideator.esquemas.proyecto import Proyecto, Supuesto
 from ideator.esquemas.respuestas import RespuestaPreparacion
 from ideator.orquestador.agentes import AGENTE_AUDITORIA
 from ideator.orquestador.cola import fila
-from ideator.orquestador.compuertas import CAMPOS_DOCUMENTOS, es_obligatorio, pendientes, valor_campo
+from ideator.orquestador.compuertas import CAMPOS_DOCUMENTOS, es_obligatorio, no_se_aceptan_a_mano, pendientes, valor_campo
 from ideator.orquestador.lenguaje import (
     MAX_PREGUNTAS_AUDITORIA,
     MAX_PREGUNTAS_AUDITORIA_TOTAL,
@@ -167,7 +167,7 @@ def puntos_para_generar(proyecto: Proyecto, forzar: bool = False, aceptados: Col
     for etapa in ORDEN_ETAPAS[:-1]:
         # Los datos que piden los documentos (CAMPOS_DOCUMENTOS) también son pendientes, pero nunca se
         # aceptan a mano: sin ellos los documentos saldrían incompletos (T56).
-        obligatorios = set(CAMPOS_DOCUMENTOS.get(etapa, {}).values())
+        obligatorios = set(CAMPOS_DOCUMENTOS.get(etapa, {}).values()) | no_se_aceptan_a_mano(proyecto, etapa)
         puntos.extend(
             Punto(f"Pendiente de {NOMBRES_ETAPA[etapa]}: {texto}", "pendiente", etapa)
             for texto in pendientes(proyecto, etapa)

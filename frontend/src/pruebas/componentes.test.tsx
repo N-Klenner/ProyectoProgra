@@ -115,8 +115,9 @@ describe("RielEtapas", () => {
     render(<RielEtapas resumen={resumen} seleccionada="datos" alSeleccionar={vi.fn()} puedeEditar alReabrir={vi.fn()} />);
     const datos = screen.getByRole("button", { name: /Modelo de datos/ });
     expect(datos).toHaveAttribute("aria-current", "step");
-    expect(datos).toHaveTextContent("2 bloqueantes");
-    expect(screen.getByRole("button", { name: /Producto/ })).toHaveTextContent("2 pendientes");
+    expect(datos).toHaveTextContent("2 preguntas bloqueantes");
+    // T135: los pendientes se dicen con palabras junto al estado, no como un número suelto.
+    expect(screen.getByRole("button", { name: /Producto/ })).toHaveTextContent("2 por completar");
     expect(screen.getByRole("status")).toHaveTextContent("Beto está trabajando con ThinkIT");
     expect(screen.queryByRole("button", { name: /Reabrir/ })).not.toBeInTheDocument();
   });

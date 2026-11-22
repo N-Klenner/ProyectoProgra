@@ -81,3 +81,38 @@ def quitar_preguntas_no_hechas(mensaje: str, preguntas_de_la_ia: int) -> tuple[s
         return mensaje, []
     limpio = "".join(quedan).strip()
     return (limpio or MENSAJE_SI_NO_QUEDA_NADA), [o.strip() for o in quitadas]
+
+
+# T132: «Registré el nombre, el resumen, el problema y el contexto» cuando el programa no guardó nada (informe de
+# un compañero, 21-11, proyecto EventoTruck): los cuatro cambios se descartaron y «Lo definido» seguía «Sin
+# definir». Si en el turno no quedó guardado ningún cambio, se quitan las oraciones en que la IA dice que registró,
+# anotó, guardó o actualizó algo. Lo que sí quedó guardado se muestra aparte, con su valor, bajo el mensaje.
+_AFIRMA_REGISTRO = re.compile(
+    r"\b(registre|he registrado|hemos registrado|registramos|anote|he anotado|guarde|he guardado|"
+    r"actualice|he actualizado|agregue|he agregado|anadi|he anadido|incorpore|tome nota|deje registrad\w*|"
+    r"queda registrad\w*|quedan registrad\w*|quedo registrad\w*|quedaron registrad\w*|"
+    r"queda anotad\w*|quedo anotad\w*|quedaron anotad\w*|ya esta registrad\w*|ya estan registrad\w*)\b"
+)
+
+
+def afirma_registro(oracion: str) -> bool:
+    texto = _simple(oracion)
+    # «Agregué una pregunta…» habla de la fila, no del artefacto (lo revisa quitar_preguntas_no_hechas).
+    return bool(_AFIRMA_REGISTRO.search(texto)) and not re.search(r"\bpreguntas?\b", texto)
+
+
+def quitar_registro_no_hecho(mensaje: str, hubo_cambios: bool) -> tuple[str, list[str]]:
+    """Si el turno no guardó ningún cambio, quita las oraciones que dicen que se registró algo.
+    Devuelve (mensaje corregido, oraciones quitadas). Si se guardó algo, no cambia nada."""
+    if hubo_cambios or not (mensaje or "").strip():
+        return mensaje, []
+    quedan, quitadas = [], []
+    for oracion in _ORACION.findall(mensaje):
+        (quitadas if afirma_registro(oracion) else quedan).append(oracion)
+    if not quitadas:
+        return mensaje, []
+    limpio = "".join(quedan).strip()
+    return (limpio or MENSAJE_SIN_REGISTRO), [o.strip() for o in quitadas]
+
+
+MENSAJE_SIN_REGISTRO = "Gracias. Esto todavía no quedó guardado en «Lo definido»."

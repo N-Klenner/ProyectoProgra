@@ -236,6 +236,12 @@ code,
   resize: vertical;
   min-height: 5rem;
 }
+/* T135: la idea del proyecto nuevo se escribe en un cuadro amplio que crece con el texto. */
+.campo textarea.idea-proyecto {
+  min-height: 9rem;
+  max-height: 60vh;
+  line-height: 1.5;
+}
 .entrada:focus,
 .campo input:focus,
 .campo textarea:focus,
@@ -880,6 +886,10 @@ code,
   font-size: var(--t-xs);
   font-weight: 600;
 }
+.etapa-riel-faltan {
+  display: block;
+  white-space: nowrap;
+}
 .marca-pendientes {
   display: inline-grid;
   place-items: center;
@@ -971,6 +981,18 @@ code,
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 0.75rem;
+}
+/* T131: lo que quedó guardado, con su valor, en una línea propia sobre las demás notas. */
+.nota-turno-cambios {
+  flex-basis: 100%;
+}
+.mensaje-asistente > .nota-turno {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--linea);
+}
+.nota-turno-cambios .lista-cambios {
+  color: var(--tinta);
 }
 /* T88: indicador «ThinkIT está pensando…». Va en una franja fija sobre el cuadro de mensajes y, en
    versión compacta, arriba del panel lateral. */
@@ -1497,8 +1519,20 @@ code,
   }
   .riel ol {
     grid-auto-flow: column;
-    grid-auto-columns: minmax(7rem, 1fr);
+    /* T135: cada etapa ocupa lo que necesita (antes 7rem: «Arquit…» cortado y el número de pendientes encima
+       del círculo de la etapa siguiente). Se desplaza de lado; el borde difuminado avisa que hay más. */
+    grid-auto-columns: max-content;
     overflow-x: auto;
+    scroll-snap-type: x proximity;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+    padding-right: 2.5rem;
+  }
+  .riel ol li {
+    scroll-snap-align: start;
+  }
+  .riel .etapa-riel-texto {
+    white-space: nowrap;
   }
   .historial li {
     grid-template-columns: 1fr;

@@ -6,13 +6,36 @@ interface Props {
   puedeMarcar: boolean;
   ocupado: boolean;
   alCambiar: (texto: string, cumplido: boolean) => void;
+  /** Dentro de un grupo con título (T135): la explicación ya está arriba y no se repite en cada uno. */
+  agrupada?: boolean;
 }
 
 /**
  * Pendientes de la etapa con una casilla por cada uno. Marcar una casilla dice "el owner da esto por
  * cumplido": deja de impedir generar los documentos. Las preguntas bloqueantes no aparecen aquí.
  */
-export function ListaRequisitos({ requisitos, puedeMarcar, ocupado, alCambiar }: Props) {
+export function ListaRequisitos({ requisitos, puedeMarcar, ocupado, alCambiar, agrupada = false }: Props) {
+  // T135: antes salían mezclados, unos con casilla y otros con viñeta, y no se entendía por qué. Ahora van en
+  // dos grupos con su título: lo que hay que completar (no se puede dar por cumplido) y lo que el owner puede marcar.
+  const completar = requisitos.filter((r) => r.marcable === false);
+  const marcables = requisitos.filter((r) => r.marcable !== false);
+  if (completar.length && marcables.length) {
+    return (
+      <div style={{ display: "grid", gap: "0.75rem" }}>
+        <div style={{ display: "grid", gap: "0.35rem" }}>
+          <h4 className="pequeno" style={{ margin: 0 }}>Hay que completarlos ({completar.length})</h4>
+          <p className="pequeno secundario" style={{ margin: 0 }}>
+            Los necesitan los documentos: complétalos con ThinkIT o con «Editar a mano». No se pueden dar por cumplidos.
+          </p>
+          <ListaRequisitos requisitos={completar} puedeMarcar={puedeMarcar} ocupado={ocupado} alCambiar={alCambiar} agrupada />
+        </div>
+        <div style={{ display: "grid", gap: "0.35rem" }}>
+          <h4 className="pequeno" style={{ margin: 0 }}>Se pueden dar por cumplidos ({marcables.length})</h4>
+          <ListaRequisitos requisitos={marcables} puedeMarcar={puedeMarcar} ocupado={ocupado} alCambiar={alCambiar} />
+        </div>
+      </div>
+    );
+  }
   const ayuda = puedeMarcar ? undefined : "Solo el owner puede dar por cumplido un pendiente.";
   return (
     <ul className="requisitos" style={{ margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "0.35rem" }}>
@@ -25,9 +48,11 @@ export function ListaRequisitos({ requisitos, puedeMarcar, ocupado, alCambiar }:
             </span>
             <span>
               {r.texto}
-              <span className="secundario" style={{ display: "block" }}>
-                Lo necesitan los documentos: complétalo con ThinkIT o con «Editar a mano».
-              </span>
+              {!agrupada && (
+                <span className="secundario" style={{ display: "block" }}>
+                  Lo necesitan los documentos: complétalo con ThinkIT o con «Editar a mano».
+                </span>
+              )}
             </span>
           </li>
         ) : (

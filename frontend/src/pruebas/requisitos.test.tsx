@@ -45,6 +45,9 @@ describe("ListaRequisitos", () => {
     render(<ListaRequisitos requisitos={conObligatorio} puedeMarcar ocupado={false} alCambiar={vi.fn()} />);
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     expect(screen.getByText("Falta el resumen del producto (qué es, en 2 a 4 frases).")).toBeInTheDocument();
-    expect(screen.getByText(/Lo necesitan los documentos/)).toBeInTheDocument();
+    expect(screen.getByText(/necesitan los documentos/)).toBeInTheDocument();
+    // T135: separados en dos grupos con título, para que se entienda por qué unos tienen casilla y otros no.
+    expect(screen.getByText("Hay que completarlos (1)")).toBeInTheDocument();
+    expect(screen.getByText("Se pueden dar por cumplidos (2)")).toBeInTheDocument();
   });
 });
