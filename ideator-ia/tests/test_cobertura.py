@@ -312,7 +312,9 @@ def test_solo_agrega_una_y_queda_en_pantalla(orquestador, proyecto, falso):
     assert len(resultado.preguntas_nuevas) == 1
     assert orquestador.en_pantalla() is resultado.preguntas_nuevas[0]
     assert not resultado.preguntas_nuevas[0].bloqueante
-    assert [e.accion for e in proyecto.auditoria[-2:]] == ["pregunta_de_cobertura", "pregunta_de_respaldo"]
+    # T137 (error 13): después se pide la orientación de la de respaldo en otra consulta corta.
+    acciones = [e.accion for e in proyecto.auditoria if e.accion != "orientacion_pedida"]
+    assert acciones[-2:] == ["pregunta_de_cobertura", "pregunta_de_respaldo"]
 
 
 def test_con_producto_completo_no_agrega(orquestador, proyecto, falso):

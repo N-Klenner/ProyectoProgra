@@ -100,3 +100,59 @@ export const borrar = <T = void>(ruta: string) => pedir<T>(ruta, { method: "DELE
 
 /** URL absoluta para enlaces de descarga y para iniciar sesión con Google (navegación completa). */
 export const urlApi = (ruta: string) => `${URL_API}${ruta}`;
+
+// ---------------------------------------------------------------------------
+// T137 (error 6 de la corrida de la lavandería): pedidos a ThinkIT con número propio
+// ---------------------------------------------------------------------------
+// Vercel corta a los 120 s con un 502 (no 504/524): la interfaz lo tomaba como «la API no está», devolvía el texto
+// al cuadro y, si la persona lo reenviaba, el turno se hacía dos veces. Ahora cada pedido lleva un número
+// (X-Pedido-Id). Si la conexión se corta, se pregunta por ese número hasta que la API termina y se usa el mismo
+// resultado, como si la respuesta hubiera llegado: el indicador sigue y el texto no vuelve al cuadro. Solo si la API
+// nunca recibió el pedido (o se reinició) se informa el error y el texto vuelve al cuadro.
+export const ajustesPedido = { intervaloMs: 4000, maximoMs: 30 * 60 * 1000, fallosSeguidos: 8 };
+
+export function nuevoPedido(): string {
+  const azar = globalThis.crypto?.randomUUID?.();
+  return azar ?? `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+type EstadoPedido = { estado: "en_curso" | "listo" | "error" | "desconocido"; resultado?: unknown; error?: { estado: number; codigo: string; mensaje: string; detalles?: unknown } };
+
+const dormir = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
+
+async function esperarPedido<T>(proyecto: string, pedido: string, original: ErrorApi): Promise<T> {
+  const fin = Date.now() + ajustesPedido.maximoMs;
+  let fallos = 0;
+  for (let vuelta = 0; Date.now() < fin; vuelta++) {
+    if (vuelta > 0) await dormir(ajustesPedido.intervaloMs);
+    let estado: EstadoPedido;
+    try {
+      estado = await get<EstadoPedido>(`/proyectos/${proyecto}/pedidos/${pedido}`);
+      fallos = 0;
+    } catch (error) {
+      // Una API anterior a T137 no tiene esta ruta: se sigue como antes (T114, por resumen.ocupado).
+      if (error instanceof ErrorApi && error.estado === 404) throw original;
+      if (++fallos >= ajustesPedido.fallosSeguidos) throw original;
+      continue;
+    }
+    if (estado.estado === "listo") return estado.resultado as T;
+    if (estado.estado === "error" && estado.error) {
+      throw new ErrorApi(estado.error.estado, estado.error.codigo, estado.error.mensaje, estado.error.detalles);
+    }
+    if (estado.estado === "desconocido") throw original;
+  }
+  throw original;
+}
+
+/** Un pedido a ThinkIT que puede tardar más que la conexión pública (mensaje, respuesta, propuesta...). */
+export async function pedirLargo<T>(proyecto: string, ruta: string, metodo: "POST" | "PUT", cuerpo?: unknown): Promise<T> {
+  const pedido = nuevoPedido();
+  try {
+    return await pedir<T>(ruta, { method: metodo, cuerpo: cuerpo ?? {}, headers: { "X-Pedido-Id": pedido } });
+  } catch (error) {
+    if (error instanceof ErrorApi && (error.codigo === "SIN_CONEXION" || error.codigo === RESPUESTA_DEMORADA) && error.estado !== 0) {
+      return esperarPedido<T>(proyecto, pedido, error);
+    }
+    throw error;
+  }
+}

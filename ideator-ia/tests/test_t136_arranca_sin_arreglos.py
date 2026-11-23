@@ -178,8 +178,9 @@ ENDPOINTS = [
 def test_un_endpoint_que_la_ia_no_reenvio_se_mantiene():
     cambios = [Cambio(campo="endpoints", valor=[dict(ENDPOINTS[2], descripcion="Ruta 3 corregida")])]
     salida, avisos = mantener_lo_definido({"endpoints": ENDPOINTS}, cambios, "Ajusta la ruta 3", solo_con_clave=True)
-    assert [e["id"] for e in salida[0].valor] == ["EP-03", "EP-01", "EP-02"]
-    assert salida[0].valor[0]["descripcion"] == "Ruta 3 corregida"
+    # T137: lo que ya estaba conserva su lugar (antes quedaba primero el reenviado).
+    assert [e["id"] for e in salida[0].valor] == ["EP-01", "EP-02", "EP-03"]
+    assert salida[0].valor[2]["descripcion"] == "Ruta 3 corregida"
     assert len(avisos) == 2
 
 

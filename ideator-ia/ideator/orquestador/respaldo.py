@@ -128,20 +128,88 @@ def esta_respaldado(cita: str | None, textos_normalizados: list[str]) -> bool:
     return False
 
 
+# T137 (error 3 de la corrida de la lavandería): «recorrido_principal: cita algo que el usuario no escribió» aunque el
+# usuario lo había pedido con otras palabras, tres veces seguidas. Para corregir una lista, la IA reenvía la lista
+# completa y cita ese valor completo (o lo parafrasea): la cita mezclaba pasos que el usuario dijo en otros mensajes
+# y palabras de la IA («selecciona» por «elige»), y no alcanzaba el 80 % dentro de UN mismo texto. Ahora, si la cita
+# no se encuentra, se revisa lo NUEVO del valor (lo que no estaba ya guardado): si sus palabras con contenido están
+# en lo que escribió el equipo, el cambio se acepta. Lo que ya estaba guardado no necesita otra cita, y un cambio que
+# solo quita o reordena no agrega nada que verificar. Un dato inventado sigue sin pasar: sus palabras no están en
+# ningún texto del equipo.
+COBERTURA_CONTENIDO = 0.75
+
+
+def _raiz(palabra: str) -> str:
+    """Comparación tolerante a plurales y conjugaciones: «notificaciones»/«notificación», «elige»/«elegir» no, pero
+    «pedidos»/«pedido» sí."""
+    return palabra[:5] if len(palabra) > 5 else palabra.rstrip("s")
+
+
+def _textos_de(valor) -> list[str]:
+    if isinstance(valor, str):
+        return [valor]
+    if isinstance(valor, dict):
+        return [t for v in valor.values() for t in _textos_de(v)]
+    if isinstance(valor, list):
+        return [t for v in valor for t in _textos_de(v)]
+    return []
+
+
+def lo_nuevo(anterior, nuevo) -> list[str]:
+    """Los textos de `nuevo` que no estaban en `anterior` (comparando sin tildes ni puntuación)."""
+    ya = {normalizar(t) for t in _textos_de(anterior)}
+    return [t for t in _textos_de(nuevo) if normalizar(t) and normalizar(t) not in ya]
+
+
+def contenido_respaldado(anterior, nuevo, textos_normalizados: list[str]) -> bool:
+    """True si lo nuevo del valor está en las palabras del equipo (ver COBERTURA_CONTENIDO)."""
+    from ideator.orquestador.aplicar import _decodificar_si_es_json
+
+    nuevos = lo_nuevo(anterior, _decodificar_si_es_json(nuevo))
+    ya = {_raiz(p) for t in _textos_de(anterior) for p in _palabras_con_contenido(normalizar(t))}
+    palabras = [p for t in nuevos for p in _palabras_con_contenido(normalizar(t)) if _raiz(p) not in ya]
+    if not nuevos:
+        return True  # quita, reordena o repite lo que ya estaba: no agrega nada que haya que respaldar
+    if not palabras and any(_palabras_con_contenido(normalizar(t)) for t in nuevos):
+        return True  # reordena palabras que ya estaban guardadas («Sistema asigna» → «asigna el sistema»)
+    if not palabras:
+        # Valores cortos sin palabras con contenido («Sí», «8», «Otro»): tienen que estar tal cual.
+        return all(any(f" {normalizar(t)} " in f" {u} " for u in textos_normalizados) for t in nuevos if normalizar(t))
+    del_equipo = {_raiz(p) for t in textos_normalizados for p in t.split()}
+    return sum(_raiz(p) in del_equipo for p in palabras) / len(palabras) >= COBERTURA_CONTENIDO
+
+
+def _valor_actual(actual: dict, campo: str):
+    valor = actual
+    for parte in [p for p in campo_base(campo).split(".") if p]:
+        valor = valor.get(parte) if isinstance(valor, dict) else None
+    return valor
+
+
 def filtrar_cambios(
     destino: Etapa,
     cambios: list[Cambio],
     textos_normalizados: list[str],
     campos_permitidos: set[str] | None = None,
+    actual: dict | None = None,
 ) -> tuple[list[Cambio], list[tuple[Cambio, str]]]:
-    """Separa los cambios que se aplican de los que se descartan, con el motivo de cada descarte."""
+    """Separa los cambios que se aplican de los que se descartan, con el motivo de cada descarte.
+
+    `actual` (T137) es el artefacto antes del turno: con él se revisa lo nuevo del valor si la cita no aparece."""
     aceptados: list[Cambio] = []
     descartados: list[tuple[Cambio, str]] = []
     for cambio in cambios:
         raiz = campo_base(cambio.campo).split(".")[0]  # «seguridad+» (T115) es el campo «seguridad»
         if campos_permitidos is not None and raiz not in campos_permitidos:
             descartados.append((cambio, "la idea inicial no alcanza para definirlo: se pregunta"))
-        elif destino in ETAPAS_CON_RESPALDO and not esta_respaldado(cambio.respaldo, textos_normalizados):
+        elif (
+            destino in ETAPAS_CON_RESPALDO
+            and not esta_respaldado(cambio.respaldo, textos_normalizados)
+            and not (
+                actual is not None and campos_permitidos is None
+                and contenido_respaldado(_valor_actual(actual, cambio.campo), cambio.valor, textos_normalizados)
+            )
+        ):
             motivo = "sin respaldo" if not (cambio.respaldo or "").strip() else "cita algo que el usuario no escribió"
             descartados.append((cambio, motivo))
         else:

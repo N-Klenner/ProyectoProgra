@@ -520,6 +520,13 @@ _CON_COMPARADOR = re.compile(
     rf"(?:m[aá]s de|menos de|al menos|como m[aá]ximo|a lo m[aá]s|m[aá]ximo de|m[ií]nimo de|hasta|dentro de|cada|exactamente|igual a)\s+({_NUM})",
     re.IGNORECASE,
 )
+# T137 (error 11): «Capacidad máxima por franja es de 8 retiros» no tenía unidad conocida ni «máximo de», así que la
+# prueba del borde no se revisaba. Un número cerca de una palabra de límite también es un umbral.
+_CON_LIMITE = re.compile(
+    rf"(?:m[aá]xim[oa]s?|m[ií]nim[oa]s?|l[ií]mite|tope|capacidad|superior(?:es)? a|inferior(?:es)? a|mayor(?:es)? a|menor(?:es)? a)"
+    rf"\b[^.\d]{{0,40}}?({_NUM})(?![\d:-])",
+    re.IGNORECASE,
+)
 _HORA = rf"(?:(\d{{4}}-\d{{2}}-\d{{2}})[ T])?(\d{{1,2}}):(\d{{2}})"
 _RESTA_DE_HORAS = re.compile(rf"{_HORA}\s*[−–-]\s*{_HORA}\s*=\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
 _SUMA_DE_HORAS = re.compile(rf"{_HORA}\s*([+−–-])\s*({_NUM})\s*({_UNIDAD})\s*=\s*{_HORA}", re.IGNORECASE)
@@ -539,7 +546,7 @@ def _numero(texto: str) -> float:
 def umbrales(texto: str) -> list[str]:
     """Los números de una regla que fijan un límite (con unidad o con «más de», «menos de», «hasta»…)."""
     salida: list[str] = []
-    for patron in (_CON_COMPARADOR, _CON_UNIDAD):
+    for patron in (_CON_COMPARADOR, _CON_UNIDAD, _CON_LIMITE):
         for coincidencia in patron.finditer(texto or ""):
             numero = coincidencia.group(1).replace(",", ".")
             if numero not in salida:
@@ -625,7 +632,128 @@ def problemas_calculo(caso, cita: str | None = None) -> list[Hallazgo]:
     falso = calculo_falso(calculo)
     if falso:
         salida.append(("error", f"El cálculo de {caso.id} es falso: «{falso}». Corrige la cuenta o los datos de la prueba."))
+    salida.extend(problemas_calculo_y_caso(caso, cita if cita is not None else caso.cita, limites))
     return salida
+
+
+# ---------------------------------------------------------------------------
+# T137 (error 11): la cuenta tiene que calzar con el «Dado» y con el «Entonces»
+# ---------------------------------------------------------------------------
+# Caso real (Lavandería, 22-11): «máximo 8 retiros por franja»; la prueba decía «7 + 1 = 8; 8 ≤ 8 → se acepta» y
+# esperaba HTTP 409. Otra decía «borde exacto» con 15 días para una regla de 14, y su cuenta usaba fechas que no
+# estaban en el «Dado». T117 solo revisaba que la cuenta fuera aritméticamente cierta.
+
+_RECHAZO = re.compile(
+    r"\b4\d\d\b|rechaz|no se (crea|permite|acepta|guarda|registra|agenda|reserva)|no (permite|acepta|deja)|bloque|deneg"
+    r"|\bllen[oa]\b|excede|sobrepasa|invalid|\berror\b|no puede"
+)
+_ACEPTA = re.compile(
+    r"\b2\d\d\b|\bse (acepta|crea|permite|guarda|registra|agenda|reserva)|\bacepta|permitid|\bvalid|exito|\bok\b|correctamente"
+)
+# Reglas que fijan un máximo que se incluye: «máximo 8», «hasta 14 días», «no más de 5».
+_TECHO = re.compile(r"m[aá]xim[oa]|\bhasta\b|no m[aá]s de|a lo m[aá]s|tope|capacidad|no (puede )?superar", re.IGNORECASE)
+_BORDE_EXACTO = re.compile(r"justo en el (l[ií]mite|borde)|exactamente (en )?el (l[ií]mite|borde)|borde exacto|en el l[ií]mite exacto", re.IGNORECASE)
+_FECHA = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_HORA_SUELTA = re.compile(r"(?<![\d:])\d{1,2}:\d{2}(?![\d:])")
+
+
+def veredicto(texto: str) -> str | None:
+    """«acepta», «rechaza» o None (si no dice o dice las dos cosas)."""
+    t = _norma_frase(texto)
+    rechaza = bool(_RECHAZO.search(t))
+    acepta = bool(_ACEPTA.search(_RECHAZO.sub(" ", t)))
+    if rechaza == acepta:
+        return None
+    return "rechaza" if rechaza else "acepta"
+
+
+def _norma_frase(texto: str) -> str:
+    import unicodedata
+
+    return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower()
+
+
+def _veredicto_del_calculo(calculo: str) -> str | None:
+    partes = re.split(r"→|->|⇒|=>", calculo)
+    return veredicto(partes[-1]) if len(partes) > 1 else None
+
+
+def _esperado_por_el_techo(calculo: str, limites: list[str]) -> tuple[str, str] | None:
+    """Con una regla de máximo incluido, el valor de la última comparación con el límite dice qué debe pasar."""
+    for c in reversed(list(_COMPARACION.finditer(calculo))):
+        izq, _u1, _signo, der, _u2 = c.groups()
+        for valor, limite in ((izq, der), (der, izq)):
+            if limite.replace(",", ".") in limites and valor.replace(",", ".") not in limites:
+                return ("acepta" if _numero(valor) <= _numero(limite) else "rechaza"), f"{valor} con un máximo de {limite}"
+        if izq.replace(",", ".") == der.replace(",", ".") and izq.replace(",", ".") in limites:
+            return "acepta", f"{izq} con un máximo de {der}"
+    return None
+
+
+_PALABRA_VEREDICTO = {"acepta": "que se acepte", "rechaza": "un rechazo"}
+
+
+def problemas_calculo_y_caso(caso, cita: str, limites: list[str]) -> list[Hallazgo]:
+    salida: list[Hallazgo] = []
+    calculo = (caso.calculo or "").strip()
+    entonces = veredicto(caso.entonces)
+    datos = f"{caso.dado} {caso.cuando} {caso.entonces}"
+    if calculo:
+        # La cuenta dice una cosa y el resultado esperado otra.
+        del_calculo = _veredicto_del_calculo(calculo)
+        if del_calculo and entonces and del_calculo != entonces:
+            salida.append((
+                "error",
+                f"El cálculo de {caso.id} termina en que se {'acepta' if del_calculo == 'acepta' else 'rechaza'}, pero su "
+                f"«Entonces» espera {_PALABRA_VEREDICTO[entonces]}. Uno de los dos contradice la regla: corrígelo.",
+            ))
+        # Con un máximo incluido, el valor decide.
+        elif limites and _TECHO.search(cita or "") and entonces:
+            esperado = _esperado_por_el_techo(calculo, limites)
+            if esperado and esperado[0] != entonces:
+                debe = "aceptarse" if esperado[0] == "acepta" else "rechazarse"
+                salida.append((
+                    "error",
+                    f"{caso.id}: con {esperado[1]} (el límite se incluye), la acción tiene que {debe}, pero su "
+                    f"«Entonces» espera {_PALABRA_VEREDICTO[entonces]}. Corrige el resultado esperado o los datos.",
+                ))
+        # Las fechas y horas de la cuenta tienen que salir de los datos de la prueba.
+        sueltas = [f for f in _FECHA.findall(calculo) if f not in datos]
+        sueltas += [h for h in _HORA_SUELTA.findall(_FECHA.sub(" ", calculo)) if h not in datos and f"{int(h.split(':')[0]):02d}:{h.split(':')[1]}" not in datos]
+        if sueltas:
+            salida.append((
+                "error",
+                f"El cálculo de {caso.id} usa {', '.join(dict.fromkeys(sueltas))}, que no está en su «Dado» ni en su "
+                "«Cuando»: la cuenta tiene que hacerse con los datos de la prueba.",
+            ))
+    # «Justo en el límite» con datos que no están en el límite.
+    if limites and _BORDE_EXACTO.search(f"{caso.nombre} {caso.dado} {caso.cuando}"):
+        fuera = _distancia_del_borde(f"{caso.dado} {caso.cuando}", limites)
+        if fuera:
+            salida.append((
+                "error",
+                f"{caso.id} dice que prueba el borde exacto, pero sus datos dan {fuera} y el límite de la regla es "
+                f"{' o '.join(limites)}. Ajusta los datos para que caigan justo en el límite, o no lo llames borde exacto.",
+            ))
+    return salida
+
+
+def _distancia_del_borde(texto: str, limites: list[str]) -> str | None:
+    """Lo que dan los datos cuando no coincide con ningún límite: «15 días» o la diferencia entre dos fechas."""
+    fechas = _FECHA.findall(texto)
+    if len(fechas) >= 2:
+        from datetime import date
+
+        try:
+            dias = abs((date.fromisoformat(fechas[1]) - date.fromisoformat(fechas[0])).days)
+        except ValueError:
+            dias = None
+        if dias is not None:
+            return None if str(dias) in limites else f"{dias} días entre {fechas[0]} y {fechas[1]}"
+    cantidades = [m for m in _CON_UNIDAD.finditer(_FECHA.sub(" ", texto))]
+    if cantidades and not any(m.group(1).replace(",", ".") in limites for m in cantidades):
+        return cantidades[0].group(0)
+    return None
 
 
 def problemas_clase(caso) -> list[Hallazgo]:

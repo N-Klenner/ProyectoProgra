@@ -35,7 +35,11 @@ _PATRONES = [
     re.compile(r"\b(ya )?no (falta|faltan|queda|quedan) (nada|ningun|ninguna|puntos|campos|preguntas|pendientes)"),
 ]
 
-_ORACION = re.compile(r"[^.!?]+[.!?]*\s*")
+# Una oración termina en «.», «!» o «?» seguidos de un espacio o del final, o en un salto de línea. T137 (error 8 de la
+# corrida de la lavandería): antes terminaba en cualquier punto, y al quitar una afirmación falsa el corte cayó en el
+# punto de «docker-compose.prod.yml»; el mensaje quedó empezando con «prod.yml en la estructura…». Un punto pegado a
+# la palabra siguiente (archivos, versiones, «1.5», «p.ej») no corta la oración.
+_ORACION = re.compile(r"(?:[^.!?\n]|[.!?]+(?=[^\s.!?]))+(?:[.!?]+|\n+|$)[ \t]*\n*|[.!?\n]+")
 
 
 def _simple(texto: str) -> str:
@@ -91,11 +95,30 @@ _AFIRMA_REGISTRO = re.compile(
     r"\b(registre|he registrado|hemos registrado|registramos|anote|he anotado|guarde|he guardado|"
     r"actualice|he actualizado|agregue|he agregado|anadi|he anadido|incorpore|tome nota|deje registrad\w*|"
     r"queda registrad\w*|quedan registrad\w*|quedo registrad\w*|quedaron registrad\w*|"
-    r"queda anotad\w*|quedo anotad\w*|quedaron anotad\w*|ya esta registrad\w*|ya estan registrad\w*)\b"
+    r"queda anotad\w*|quedo anotad\w*|quedaron anotad\w*|ya esta registrad\w*|ya estan registrad\w*|"
+    # T137: la corrida de la lavandería (22-11) mostró 8 mensajes «Corregí…», «Cambié…», «Eliminé…»,
+    # «Restauré EP-01 a EP-09», «He reconstruido la API» con el cambio descartado. Ninguno de esos verbos estaba
+    # en la lista de T132, así que el mensaje quedaba intacto.
+    # Las formas «cambié», «eliminé»… sin tilde son iguales al subjuntivo («que el vecino cambie»): esas se buscan
+    # con su tilde en _AFIRMA_CON_TILDE. Aquí solo las que no se confunden.
+    r"corregi|repuse|rehice|reconstrui|reescribi|"
+    r"he (corregido|cambiado|modificado|eliminado|quitado|borrado|sacado|restaurado|repuesto|reemplazado|"
+    r"ajustado|reconstruido|rehecho|completado|incluido|sumado|definido|reescrito|renombrado|reorganizado|"
+    r"unido|separado|movido|creado|incorporado|dejado|puesto)|"
+    r"(queda|quedo|quedan|quedaron|ya esta|ya estan) (corregid|cambiad|actualizad|guardad|definid|incluid|"
+    r"eliminad|restaurad|agregad|anadid)\w*)\b"
+)
+
+
+_AFIRMA_CON_TILDE = re.compile(
+    r"(?<!\w)(cambié|modifiqué|eliminé|quité|borré|saqué|restauré|reemplacé|ajusté|completé|incluí|sumé|definí|"
+    r"renombré|reorganicé|separé|moví|uní|dejé|puse|creé)(?!\w)"
 )
 
 
 def afirma_registro(oracion: str) -> bool:
+    if _AFIRMA_CON_TILDE.search(oracion.lower()) and not re.search(r"\bpreguntas?\b", oracion.lower()):
+        return True
     texto = _simple(oracion)
     # «Agregué una pregunta…» habla de la fila, no del artefacto (lo revisa quitar_preguntas_no_hechas).
     return bool(_AFIRMA_REGISTRO.search(texto)) and not re.search(r"\bpreguntas?\b", texto)
@@ -116,3 +139,18 @@ def quitar_registro_no_hecho(mensaje: str, hubo_cambios: bool) -> tuple[str, lis
 
 
 MENSAJE_SIN_REGISTRO = "Gracias. Esto todavía no quedó guardado en «Lo definido»."
+
+
+def aviso_no_guardado(nombres: list[str]) -> str:
+    """T137: la frase que se agrega al mensaje cuando la IA dice que cambió algo y una parte no quedó guardada.
+    Queda escrita en la conversación (no solo en la nota del turno), así que se ve aunque se recargue la página
+    o la respuesta llegue tarde (corte de Vercel a los 120 s)."""
+    lista = ", ".join(dict.fromkeys(n for n in nombres if n))
+    return (
+        f"Ojo: no todo lo que digo arriba quedó guardado. No se guardó: {lista}. "
+        "Revisa «Lo definido» y, si hace falta, pídemelo de nuevo con tus palabras."
+    )
+
+
+def afirma_cambios(mensaje: str) -> bool:
+    return any(afirma_registro(o) for o in _ORACION.findall(mensaje or ""))

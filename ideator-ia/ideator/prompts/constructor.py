@@ -203,13 +203,102 @@ def _historial(proyecto: Proyecto, etapa: Etapa, max_turnos: int) -> list[dict]:
     return historial
 
 
+# ---------------------------------------------------------------------------
+# T137 (error 5 de la corrida de la lavandería): presupuesto de contexto
+# ---------------------------------------------------------------------------
+# En la Revisión, al responder P-021, LM Studio devolvió «request (26554 tokens) exceeds the available context size
+# (24576)». El contexto de la Revisión lleva las seis etapas aprobadas, todos los supuestos (eran 80), las preguntas
+# cerradas y el historial, y nada lo acotaba: crecía con el proyecto hasta no caber. Ahora cada consulta se arma
+# dentro de un presupuesto: el contexto del modelo (IDEATOR_CONTEXTO_TOKENS, por defecto 24576, el de Qwen en LM
+# Studio) menos la salida reservada (IDEATOR_MAX_TOKENS_TURNO) y un margen. Si no cabe, se acorta por niveles, de lo
+# que menos aporta a lo que más: historial, supuestos repetidos y antiguos, respuestas largas, ejemplos y bocetos,
+# textos largos. Lo que decide la especificación (ids, nombres, reglas) no se quita.
+CARACTERES_POR_TOKEN = 3.0  # estimación conservadora para JSON en español (Qwen cuenta unos 3,5)
+MARGEN_TOKENS = 600
+
+
+def presupuesto_tokens() -> int:
+    import os
+
+    contexto = int(os.getenv("IDEATOR_CONTEXTO_TOKENS") or "24576")
+    salida = int(os.getenv("IDEATOR_MAX_TOKENS_TURNO") or "3000")
+    return max(2000, contexto - salida - MARGEN_TOKENS)
+
+
+def estimar_tokens(*textos: str) -> int:
+    return int(sum(len(t or "") for t in textos) / CARACTERES_POR_TOKEN) + 1
+
+
+_CLAVES_PRESCINDIBLES = {"wireframe", "cuerpo_ejemplo", "ejemplo", "registros", "explicacion", "campos_del_artefacto", "campos_por_etapa"}
+
+
+def _recortar_textos(valor, largo: int):
+    if isinstance(valor, str):
+        return valor if len(valor) <= largo else valor[: largo - 1].rstrip() + "…"
+    if isinstance(valor, dict):
+        return {k: _recortar_textos(v, largo) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_recortar_textos(v, largo) for v in valor]
+    return valor
+
+
+def _sin_claves(valor, claves: set[str]):
+    if isinstance(valor, dict):
+        return {k: _sin_claves(v, claves) for k, v in valor.items() if k not in claves}
+    if isinstance(valor, list):
+        return [_sin_claves(v, claves) for v in valor]
+    return valor
+
+
+def _supuestos_unicos(supuestos: list[str]) -> list[str]:
+    vistos, salida = set(), []
+    for texto in supuestos:
+        clave = re.sub(r"\W+", " ", texto.lower()).strip()
+        if clave and clave not in vistos:
+            vistos.add(clave)
+            salida.append(texto)
+    return salida
+
+
+def acortar_contexto(contexto: dict, nivel: int) -> dict:
+    """El contexto acortado al `nivel` (0 = sin cambios). Cada nivel incluye los anteriores."""
+    if nivel <= 0:
+        return contexto
+    c = dict(contexto)
+    if "supuestos" in c:
+        maximo = {1: 30, 2: 12, 3: 5}.get(nivel, 0)
+        c["supuestos"] = _supuestos_unicos(c["supuestos"])[-maximo:] if maximo else []
+    if "preguntas_cerradas" in c:
+        maximo = 20 if nivel == 1 else 10
+        c["preguntas_cerradas"] = [_recortar_textos(q, 150) for q in c["preguntas_cerradas"][-maximo:]]
+    if "decisiones_del_cliente" in c:
+        c["decisiones_del_cliente"] = _recortar_textos(c["decisiones_del_cliente"][-12:], 300)
+    if nivel >= 2:
+        c = _sin_claves(c, _CLAVES_PRESCINDIBLES)
+    if nivel >= 3:
+        c = _recortar_textos(c, 240 if nivel == 3 else 120)
+    return c
+
+
+NIVELES_DE_RECORTE = 5
+
+
 def construir_mensajes(
     proyecto: Proyecto, etapa: Etapa, mensaje_usuario: str, max_turnos: int = 8, agente: Agente | None = None,
+    presupuesto: int | None = None,
 ) -> list[dict]:
     agente = agente or agentes.agente_de_turno(etapa)
-    contexto = json.dumps(contexto_proyecto(proyecto, etapa, agente), ensure_ascii=False, separators=(",", ":"))
-    final = f"CONTEXTO DEL PROYECTO (JSON):\n{contexto}\n\nMENSAJE DEL USUARIO:\n{mensaje_usuario}"
-    return [*_historial(proyecto, etapa, max_turnos), {"role": "user", "content": final}]
+    completo = contexto_proyecto(proyecto, etapa, agente)
+    presupuesto = presupuesto or presupuesto_tokens()
+    sistema = construir_sistema(etapa, agente)
+    turnos = [max_turnos, min(max_turnos, 4), min(max_turnos, 2), 0, 0, 0]
+    for nivel in range(NIVELES_DE_RECORTE + 1):
+        contexto = json.dumps(acortar_contexto(completo, nivel), ensure_ascii=False, separators=(",", ":"))
+        final = f"CONTEXTO DEL PROYECTO (JSON):\n{contexto}\n\nMENSAJE DEL USUARIO:\n{mensaje_usuario}"
+        mensajes = [*_historial(proyecto, etapa, turnos[nivel]), {"role": "user", "content": final}]
+        if estimar_tokens(sistema, *(m["content"] for m in mensajes)) <= presupuesto:
+            break
+    return mensajes
 
 
 def construir_inicio(proyecto: Proyecto, campos: set[str], cupo: int) -> tuple[str, list[dict]]:
@@ -285,5 +374,14 @@ def construir_mensajes_preparacion(proyecto: Proyecto) -> list[dict]:
             d["mensaje"] for d in decisiones_del_cliente(proyecto, Etapa.REVISION) if "mensaje" in d
         ],
     }
-    texto = json.dumps(datos, ensure_ascii=False, separators=(",", ":"))
+    # T137: la auditoría final lleva toda la especificación; también se ajusta al presupuesto de contexto.
+    presupuesto = presupuesto_tokens()
+    for nivel in range(NIVELES_DE_RECORTE + 1):
+        recortado = acortar_contexto(datos, nivel)
+        if nivel >= 2:
+            recortado["preguntas_ya_respondidas"] = _recortar_textos(recortado["preguntas_ya_respondidas"][-25:], 200)
+            recortado["mensajes_del_cliente"] = _recortar_textos(recortado["mensajes_del_cliente"][-12:], 300)
+        texto = json.dumps(recortado, ensure_ascii=False, separators=(",", ":"))
+        if estimar_tokens(SISTEMA_PREPARACION, texto) <= presupuesto:
+            break
     return [{"role": "user", "content": f"ESPECIFICACIÓN APROBADA (JSON):\n{texto}"}]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { EtapaDetalle, Mensaje, Pregunta, Turno } from "../api/tipos";
+import type { EtapaDetalle, Mensaje, NotaMensaje, Pregunta, Turno } from "../api/tipos";
 import { nombreCampo } from "../lib/campos";
 import { formatoFecha } from "../lib/formato";
 import { ListaCambios } from "../paginas/Historial";
@@ -139,7 +139,25 @@ function CuerpoUsuario({ contenido }: { contenido: string }) {
   );
 }
 
-function NotaTurno({ turno }: { turno: Turno }) {
+/** T137: la nota guardada con el mensaje, con la forma de un turno (sin lo que solo trae la respuesta HTTP). */
+type DatosNota = Pick<
+  Turno,
+  "campos_cambiados" | "cambios" | "cambios_omitidos" | "campos_descartados" | "preguntas_resueltas" | "preguntas_retiradas" | "supuestos_nuevos"
+>;
+
+export function turnoDeNota(nota: NotaMensaje): DatosNota {
+  return {
+    campos_cambiados: [],
+    cambios: nota.cambios ?? [],
+    cambios_omitidos: nota.cambios_omitidos ?? 0,
+    campos_descartados: nota.campos_descartados ?? [],
+    preguntas_resueltas: [],
+    preguntas_retiradas: [],
+    supuestos_nuevos: [],
+  };
+}
+
+function NotaTurno({ turno }: { turno: DatosNota }) {
   const partes: string[] = [];
   // T131: lo que quedó guardado de verdad, con su valor («Plataformas: agregó «web»»), calculado por el
   // programa. Antes solo decía «Registró: plataformas» con el nombre interno, y no se notaba si la IA había
@@ -318,8 +336,9 @@ export function Conversacion({
               )}
             </span>
             {m.rol === "usuario" ? <CuerpoUsuario contenido={m.contenido} /> : <div className="mensaje-cuerpo">{m.contenido}</div>}
-            {/* T131: lo que quedó guardado va justo debajo de la respuesta de ThinkIT que lo hizo. */}
-            {m.id === idNota && <NotaTurno turno={ultimoTurno!} />}
+            {/* T131: lo que quedó guardado va justo debajo de la respuesta de ThinkIT que lo hizo.
+                T137: también en los mensajes anteriores y al recargar, con la nota guardada con cada mensaje. */}
+            {m.id === idNota ? <NotaTurno turno={ultimoTurno!} /> : m.rol === "asistente" && m.nota ? <NotaTurno turno={turnoDeNota(m.nota)} /> : null}
           </div>
           );
         })}

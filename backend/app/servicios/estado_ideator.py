@@ -140,7 +140,7 @@ def cargar(db: Session, proyecto: Proyecto, estado: EstadoIdeator, max_mensajes:
             ],
             "supuestos": [{"id": s.codigo, "etapa": s.etapa, "texto": s.texto, "creado_en": s.creado_en} for s in supuestos],
             "mensajes": [
-                {"rol": m.rol, "etapa": m.etapa, "contenido": m.contenido, "agente": m.agente, "creado_en": m.creado_en}
+                {"rol": m.rol, "etapa": m.etapa, "contenido": m.contenido, "agente": m.agente, "nota": m.nota, "creado_en": m.creado_en}
                 for m in mensajes
             ],
             "auditoria": [],
@@ -226,7 +226,7 @@ def guardar(
         db.add(Mensaje(
             proyecto_id=proyecto_id, etapa=mensaje.etapa.value, rol=mensaje.rol,
             autor_id=actor_id if mensaje.rol == "usuario" else None, contenido=mensaje.contenido,
-            agente=mensaje.agente.value if mensaje.agente else None, creado_en=mensaje.creado_en,
+            agente=mensaje.agente.value if mensaje.agente else None, nota=mensaje.nota, creado_en=mensaje.creado_en,
         ))
 
     # T82: qué cambió en cada artefacto. Se adjunta al último "artefacto_actualizado" de esa etapa en

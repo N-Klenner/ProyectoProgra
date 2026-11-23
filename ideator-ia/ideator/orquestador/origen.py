@@ -95,6 +95,14 @@ def fuentes(proyecto: Proyecto) -> dict[str, Fuente]:
         citables = [ep.descripcion, *(f"{r.codigo} {r.cuando}" for r in ep.respuestas)]
         textos = [*citables, f"{ep.metodo} {ep.ruta}", *(r.cuando for r in ep.respuestas)]
         salida[ep.id.upper()] = Fuente(ep.id, "endpoint", "diseño", f"{ep.metodo} {ep.ruta}", textos, citables)
+    # T137 (error 7 de la corrida de la lavandería): «casos.PR-04-B: su origen PANT-03 no existe en la especificación
+    # aprobada», aunque PANT-03 existía. Las pantallas no estaban en el catálogo (solo los endpoints), y el esquema
+    # le sugiere a la IA «componente: PANT-02», así que la IA las usaba también como origen. Una pantalla aprobada es
+    # parte del diseño, igual que un endpoint: su propósito, sus acciones y sus estados especiales se pueden citar.
+    for pantalla in proyecto.artefacto(Etapa.FRONTEND).pantallas:
+        citables = [t for t in [pantalla.proposito, *pantalla.estados_especiales, *(a.etiqueta for a in pantalla.acciones)] if t]
+        textos = [*citables, pantalla.nombre, *pantalla.componentes]
+        salida[pantalla.id.upper()] = Fuente(pantalla.id, "pantalla", "diseño", pantalla.nombre, textos, citables)
     for pregunta in proyecto.preguntas:
         respuesta = (pregunta.respuesta or "").strip()
         if pregunta.estado == EstadoPregunta.RESPONDIDA and respuesta and not respuesta.startswith(_RESPUESTAS_AUTOMATICAS):

@@ -20,13 +20,15 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, Query, Request
+from collections.abc import Callable
+
+from fastapi import APIRouter, Depends, Header, Query, Request
 from ideator.esquemas.artefactos import ARTEFACTOS
 from ideator.esquemas.comunes import NOMBRES_ETAPA
 from ideator.esquemas.comunes import EstadoPregunta, Pregunta as PreguntaIA
 from ideator.esquemas.comunes import Etapa as EtapaIA
 from ideator.orquestador import Orquestador
-from ideator.orquestador.aplicar import describir_error_validacion
+from ideator.orquestador.aplicar import explicar_error_validacion
 from ideator.orquestador.compuertas import problemas_para_aprobar
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -133,6 +135,53 @@ def _turno(db: Session, acceso: Acceso, contexto: ContextoIA, resultado) -> Turn
     )
 
 
+# --- T137: pedidos con número propio (error 6, corte de Vercel a los 120 s) ----------------------
+
+PEDIDO = Header(
+    None, alias="X-Pedido-Id", max_length=64, pattern=r"^[A-Za-z0-9-]{8,64}$",
+    description="T137: número del pedido que genera la interfaz. Si la conexión se corta, se consulta con "
+    "GET /pedidos/{pedido_id}; si el mismo pedido llega otra vez, no se repite.",
+)
+
+
+def _con_pedido(acceso: Acceso, pedido_id: str | None, hacer: Callable[[], TurnoSalida]) -> TurnoSalida:
+    if not pedido_id:
+        return hacer()
+    proyecto_id = acceso.proyecto.id
+    if not progreso.pedido_empezado(proyecto_id, pedido_id):
+        previo = progreso.pedido(proyecto_id, pedido_id) or {}
+        if previo.get("estado") == "listo":
+            return TurnoSalida.model_validate(previo["resultado"])
+        if previo.get("estado") == "error":
+            e = previo["error"]
+            raise ErrorApi(e["estado"], e["codigo"], e["mensaje"], e.get("detalles"))
+        raise ErrorApi(409, "PEDIDO_EN_CURSO", "ThinkIT todavía está trabajando en este mismo pedido.")
+    try:
+        salida = hacer()
+    except ErrorApi as error:
+        progreso.pedido_terminado(proyecto_id, pedido_id, error={
+            "estado": error.estado, "codigo": error.codigo, "mensaje": error.mensaje, "detalles": error.detalles,
+        })
+        raise
+    except Exception:
+        progreso.pedido_terminado(proyecto_id, pedido_id, error={
+            "estado": 500, "codigo": "ERROR_INTERNO", "mensaje": "Error interno del servidor.", "detalles": None,
+        })
+        raise
+    progreso.pedido_terminado(proyecto_id, pedido_id, resultado=salida.model_dump(mode="json"))
+    return salida
+
+
+@router.get("/pedidos/{pedido_id}", summary="T137: en qué quedó un pedido a ThinkIT cuya respuesta se cortó")
+def ver_pedido(pedido_id: str, acceso: Acceso = Depends(requerir_rol(Rol.VIEWER))):
+    """`estado`: «en_curso», «listo» (con `resultado`, el mismo turno que habría devuelto el POST), «error» (con
+    `error`) o «desconocido» (la API no lo recibió o se reinició: se puede volver a enviar)."""
+    dato = progreso.pedido(acceso.proyecto.id, pedido_id)
+    if not dato:
+        return {"estado": "desconocido"}
+    return {k: v for k, v in dato.items() if k in ("estado", "resultado", "error") and v is not None}
+
+
 # --- Lectura ---------------------------------------------------------------------------------
 
 
@@ -150,6 +199,13 @@ def ver_etapa(tipo: str, acceso: Acceso = Depends(requerir_rol(Rol.VIEWER)), db:
     etapa = vistas_ideator.etapa_desde_ruta(tipo)
     ia, _ = estado_ideator.leer(db, acceso.proyecto)
     return vistas_ideator.detalle(db, ia, acceso.proyecto.id, etapa)
+
+
+@router.get("/etapas/{tipo}/esquema", summary="T137: la forma del contenido de una etapa, para editarlo con un formulario")
+def esquema_etapa(tipo: str, acceso: Acceso = Depends(requerir_rol(Rol.VIEWER))):
+    """El esquema JSON del artefacto de la etapa (campos, listas, valores permitidos). El editor a mano lo usa para
+    mostrar un formulario en vez del JSON crudo (error 15 de la corrida de la lavandería)."""
+    return ARTEFACTOS[vistas_ideator.etapa_desde_ruta(tipo)].model_json_schema()
 
 
 @router.get("/etapas/{tipo}/mensajes", response_model=list[MensajeSalida], summary="Conversación de la etapa (más antiguos primero)")
@@ -176,7 +232,7 @@ def mensajes(
             id=m.id, etapa=m.etapa, rol=m.rol, autor_id=m.autor_id,
             autor_nombre=nombre if m.rol == "usuario" else MARCA, contenido=m.contenido,
             # T96: los mensajes anteriores a la migración 0007 no tienen agente: eran del Entrevistador.
-            agente=None if m.rol == "usuario" else (m.agente or "entrevistador"), creado_en=m.creado_en,
+            agente=None if m.rol == "usuario" else (m.agente or "entrevistador"), nota=m.nota, creado_en=m.creado_en,
         )
         for m, nombre in filas
     ]
@@ -204,6 +260,7 @@ def enviar_mensaje(
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
+    pedido_id: str | None = PEDIDO,
 ):
     etapa = vistas_ideator.etapa_desde_ruta(tipo)
 
@@ -211,10 +268,9 @@ def enviar_mensaje(
         _exigir_actual(orq, etapa)
         return orq.turno(datos.contenido)
 
-    resultado = estado_ideator.ejecutar(
+    return _con_pedido(acceso, pedido_id, lambda: _turno(db, acceso, contexto, estado_ideator.ejecutar(
         db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="mensaje", mensaje=datos.contenido[:10000],
-    )
-    return _turno(db, acceso, contexto, resultado)
+    )))
 
 
 @router.post(
@@ -226,15 +282,15 @@ def iniciar(
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
+    pedido_id: str | None = PEDIDO,
 ):
     """Solo en un proyecto recién creado (`necesita_inicio` en el resumen); si ya hay conversación,
     409 YA_INICIADO. Toma el bloqueo del proyecto como cualquier turno (409 PROYECTO_OCUPADO) y, si
     la IA falla, no se guarda nada y se puede reintentar."""
-    resultado = estado_ideator.ejecutar(
+    return _con_pedido(acceso, pedido_id, lambda: _turno(db, acceso, contexto, estado_ideator.ejecutar(
         db, acceso.proyecto, acceso.usuario, contexto, lambda orq: orq.iniciar(),
         accion="iniciar", mensaje=f"Idea inicial: {(acceso.proyecto.idea_inicial or '').strip()}"[:10000],
-    )
-    return _turno(db, acceso, contexto, resultado)
+    )))
 
 
 @router.post("/etapas/{tipo}/proponer", response_model=TurnoSalida, summary="La IA propone el artefacto completo de la etapa")
@@ -248,6 +304,7 @@ def proponer(
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
+    pedido_id: str | None = PEDIDO,
 ):
     etapa = vistas_ideator.etapa_desde_ruta(tipo)
 
@@ -255,11 +312,10 @@ def proponer(
         _exigir_actual(orq, etapa)
         return orq.proponer(automatica=automatica)
 
-    resultado = estado_ideator.ejecutar(
+    return _con_pedido(acceso, pedido_id, lambda: _turno(db, acceso, contexto, estado_ideator.ejecutar(
         db, acceso.proyecto, acceso.usuario, contexto, operacion,
         accion="propuesta_automatica" if automatica else "proponer",
-    )
-    return _turno(db, acceso, contexto, resultado)
+    )))
 
 
 @router.post("/preguntas/{codigo}/responder", response_model=TurnoSalida, summary="Responder una pregunta (la IA registra la decisión)")
@@ -269,6 +325,7 @@ def responder(
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
+    pedido_id: str | None = PEDIDO,
 ):
     def operacion(orq: Orquestador):
         pregunta = _pregunta_de_la_etapa(orq, codigo)
@@ -290,8 +347,9 @@ def responder(
             orq.proyecto.registrar("pregunta_respondida", f"{pregunta.id}: {pregunta.respuesta}", pregunta.etapa)
         return resultado
 
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="responder")
-    return _turno(db, acceso, contexto, resultado)
+    return _con_pedido(acceso, pedido_id, lambda: _turno(db, acceso, contexto, estado_ideator.ejecutar(
+        db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="responder",
+    )))
 
 
 @router.put(
@@ -305,6 +363,7 @@ def modificar_respuesta(
     acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
     db: Session = Depends(obtener_sesion),
     contexto: ContextoIA = Depends(contexto_ia),
+    pedido_id: str | None = PEDIDO,
 ):
     """Errores: 404 PREGUNTA_NO_ENCONTRADA; 409 PREGUNTA_NO_RESPONDIDA (está abierta o descartada);
     409 PREGUNTA_DE_OTRA_ETAPA (la etapa ya no es la actual: hay que reabrirla); 409
@@ -344,8 +403,9 @@ def modificar_respuesta(
         )
         return resultado
 
-    resultado = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="modificar")
-    return _turno(db, acceso, contexto, resultado)
+    return _con_pedido(acceso, pedido_id, lambda: _turno(db, acceso, contexto, estado_ideator.ejecutar(
+        db, acceso.proyecto, acceso.usuario, contexto, operacion, accion="modificar",
+    )))
 
 
 # --- Cambios sin IA --------------------------------------------------------------------------
@@ -374,8 +434,8 @@ def editar_artefacto(
             artefacto = ARTEFACTOS[etapa].model_validate(datos.artefacto).model_dump(mode="json")
         except ValidationError as error:
             raise ErrorApi(
-                422, "ARTEFACTO_INVALIDO", "El artefacto no cumple el esquema de la etapa.",
-                describir_error_validacion(error, maximo=30),
+                422, "ARTEFACTO_INVALIDO", "No se pudo guardar: revisa estos datos.",
+                explicar_error_validacion(error, datos.artefacto, maximo=30),  # T137 (error 15)
             ) from None
         if artefacto != actual.artefacto:
             orq.proyecto.guardar_artefacto(etapa, artefacto, "Edición manual")

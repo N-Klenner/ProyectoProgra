@@ -237,7 +237,16 @@ export interface Mensaje {
   contenido: string;
   /** T96: qué agente respondió; null en los mensajes del usuario. */
   agente?: Agente | null;
+  /** T137: lo que quedó guardado (y lo que no) en el turno que respondió este mensaje. Queda guardado con el
+   *  mensaje, así que se ve al recargar o si la respuesta del turno se cortó (Vercel, 120 s). */
+  nota?: NotaMensaje | null;
   creado_en: string;
+}
+
+export interface NotaMensaje {
+  cambios?: Pick<CambioArtefacto, "tipo" | "texto">[];
+  cambios_omitidos?: number;
+  campos_descartados?: string[];
 }
 
 export interface Turno {

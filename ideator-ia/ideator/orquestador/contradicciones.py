@@ -76,14 +76,81 @@ def motivo_descarte(c: ContradiccionDetectada) -> str | None:
 
 def detalle(c: ContradiccionDetectada) -> str:
     """Lo que se muestra bajo la contradicción: las dos afirmaciones y, si viene, la sugerencia de la IA."""
-    texto = f"Antes: «{c.antes.strip()}». Ahora: «{c.ahora.strip()}»."
-    sugerencia = (c.sugerencia or "").strip()
+    texto = f"Antes: «{legible(c.antes.strip())}». Ahora: «{legible(c.ahora.strip())}»."
+    sugerencia = legible((c.sugerencia or "").strip())
     return f"{texto} {sugerencia}" if sugerencia else texto
 
 
 def opciones(c: ContradiccionDetectada) -> list[str]:
     """Una opción por afirmación, para elegir con un clic cuál vale."""
-    antes, ahora = c.antes.strip().rstrip("."), c.ahora.strip().rstrip(".")
+    antes, ahora = legible(c.antes.strip()).rstrip("."), legible(c.ahora.strip()).rstrip(".")
     if len(antes) <= LARGO_OPCION and len(ahora) <= LARGO_OPCION:
         return [f"Vale lo anterior: {antes}", f"Vale lo nuevo: {ahora}"]
     return ["Vale lo anterior", "Vale lo nuevo"]
+
+
+# ---------------------------------------------------------------------------
+# T137 (error 12): sin jerga, y sin preguntar la corrección que el cliente acaba de pedir
+# ---------------------------------------------------------------------------
+# Caso real (Lavandería, 22-11): P-014 «Contradicción: El artefacto decía 'Sistema asigna fecha y franja horaria' y
+# ahora el usuario dice que el vecino elige la franja», bloqueante, justo después de que la clienta pidió esa
+# corrección. Y el detalle mostraba «recorrido_principal: ['El sistema asigna…']».
+
+# «campo_con_guion: ['a', 'b']» o «campo_con_guion = ["a"]».
+_CAMPO_CON_LISTA = re.compile(r"\b([a-z]+(?:_[a-z]+)+)\s*[:=]\s*\[([^\]]*)\]")
+_CAMPO_SUELTO = re.compile(r"\b([a-z]+(?:_[a-z]+)+)\b")
+_ARTEFACTO = (
+    (re.compile(r"\b(en|de|a) el artefacto\b", re.IGNORECASE), lambda m: f"{m.group(1)} lo definido"),
+    (re.compile(r"\bdel artefacto\b", re.IGNORECASE), lambda m: "de lo definido"),
+    (re.compile(r"\bal artefacto\b", re.IGNORECASE), lambda m: "a lo definido"),
+    (re.compile(r"\b(el|un) artefacto\b", re.IGNORECASE), lambda m: "Lo definido" if m.group(1)[0].isupper() else "lo definido"),
+    (re.compile(r"\bartefactos?\b", re.IGNORECASE), lambda m: "lo definido"),
+)
+
+
+def legible(texto: str) -> str:
+    """El texto de una pregunta en palabras del cliente: sin nombres de campo ni «artefacto»."""
+    from ideator.diferencias import nombre_campo
+    from ideator.esquemas.artefactos import ARTEFACTOS
+
+    if not texto:
+        return texto
+    campos = {c for m in ARTEFACTOS.values() for c in m.model_fields}
+
+    def lista(m: re.Match) -> str:
+        elementos = [e.strip().strip("'\"").strip() for e in m.group(2).split("',")]
+        elementos = [e.strip("'\" ") for e in elementos if e.strip("'\" ")]
+        return f"{nombre_campo(m.group(1))}: " + ", ".join(f"«{e}»" for e in elementos)
+
+    salida = _CAMPO_CON_LISTA.sub(lista, texto)
+    salida = _CAMPO_SUELTO.sub(lambda m: nombre_campo(m.group(1)).lower() if m.group(1) in campos else m.group(0), salida)
+    for patron, cambio in _ARTEFACTO:
+        salida = patron.sub(cambio, salida)
+    return salida
+
+
+# Lo que dijo el cliente en este mensaje cubre «ahora» (fracción de sus palabras con contenido).
+COBERTURA_DEL_MENSAJE = 0.6
+# El mensaje pide corregir algo (sin tildes ni mayúsculas). Sin esto, «Mostrar también sin stock» frente a una regla
+# que el equipo escribió a mano sigue siendo un choque que se pregunta.
+_PIDE_CORREGIR = re.compile(
+    r"\b(corrig|correg|cambi|en vez de|en lugar de|ya no\b|equivoc|esta mal|estan mal|en realidad|reemplaz"
+    r"|no es\b|no son\b|sino\b|no va\b|no van\b)"
+)
+
+
+def correccion_del_mismo_mensaje(c: ContradiccionDetectada, mensaje: str | None, textos_previos: list[str]) -> bool:
+    """True si el cliente pide corregir algo en este mismo mensaje, «ahora» es lo que pide y «antes» no lo dijo él (lo escribió la IA en
+    lo definido): es una corrección, no un choque entre dos cosas que dijo el cliente. Se aplica, no se pregunta.
+    Si «antes» sí lo dijo el cliente en otro momento, se sigue preguntando cuál vale (T73)."""
+    from ideator.orquestador.documentos import _raices
+
+    if not (mensaje or "").strip() or not c.ahora.strip() or not _PIDE_CORREGIR.search(_simple(mensaje)):
+        return False
+    ahora = _raices(c.ahora)
+    if not ahora or len(ahora & _raices(mensaje)) / len(ahora) < COBERTURA_DEL_MENSAJE:
+        return False
+    antes = _raices(c.antes)
+    if not antes:
+        return True
+    return not any(len(antes & _raices(t)) / len(antes) >= COBERTURA_DEL_MENSAJE for t in textos_previos)

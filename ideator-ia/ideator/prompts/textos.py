@@ -36,11 +36,12 @@ palabras) sobre UN solo punto, con un solo signo de interrogación. Es mejor hac
 que una larga que intente resolver todo: una pregunta larga confunde al cliente. Escribe como le hablarías \
 a alguien que no sabe de software: sin jerga (nada de "B2B", "agregador", "API", "scraping", "endpoint" en \
 las preguntas de producto). Las alternativas van en "opciones" (de 2 a 4, de pocas palabras cada una), no \
-dentro del texto de la pregunta. En "motivo" explica en una frase simple por qué la pregunta importa. El \
+dentro del texto de la pregunta. En "motivo" explica en una frase simple por qué la pregunta importa, sin adelantar consecuencias que dependen de \
+la respuesta (no escribas «si solo es X, entonces no hay Y»). El \
 sistema guarda solo la primera interrogación de cada pregunta.
 5. En "sugerencia" escribe, en cada pregunta, una orientación breve: en una frase, qué se hace \
-habitualmente en proyectos parecidos y por qué (ej. "En apps sin cuenta lo habitual es no pedir login, porque \
-simplifica el uso."). Es un punto de partida que el usuario puede copiar y ajustar, no una respuesta que \
+habitualmente en proyectos parecidos y por qué (ej. "Lo habitual es partir con lo mínimo y dejar el resto \
+para una segunda versión, porque se prueba antes."). Es un punto de partida que el usuario puede copiar y ajustar, no una respuesta que \
 decides tú: escríbela en general, sin dar por hecho nada que el usuario no dijo. No la dejes vacía. Cuando la \
 respuesta es algo que únicamente el usuario sabe (qué problema vive, quiénes son sus usuarios, su negocio o \
 el nombre del producto), la orientación no responde por él: dice cómo se suele responder (ej. "Lo habitual es \
@@ -249,7 +250,7 @@ los detalles de componentes los decides tú como supuestos.""",
         ),
         "guia": """\
 - Una prueba NUNCA se inventa: verifica algo que ya está aprobado. En "origen" pon el ID exacto de una \
-entrada de "fuentes_de_pruebas" (RF-02, RN-01, CB-03, DEF-01, EP-04 o P-012) y en "cita" copia TAL CUAL uno \
+entrada de "fuentes_de_pruebas" (RF-02, RN-01, CB-03, DEF-01, EP-04, PANT-02 o P-012) y en "cita" copia TAL CUAL uno \
 de sus "citables" (el criterio, la regla, el caso borde o la respuesta que la prueba verifica). El sistema \
 compara la cita con la especificación y descarta la prueba que no la trae o que cita algo que no está ahí.
 - Si el usuario pide una prueba en este chat, usa "origen": "usuario" y en "cita" copia sus palabras.
@@ -408,8 +409,8 @@ REGISTRO
 PREGUNTAS
 - El usuario ve UNA sola pregunta a la vez, en el orden en que las escribes, y no sabe de software. Ninguna debe depender de la respuesta a otra (no preguntes "¿qué datos pide el registro?" detrás de "¿necesitan cuenta?").
 - Cada pregunta es UNA sola oración corta (idealmente menos de 15 palabras) sobre UN solo punto, con un solo signo de interrogación, sin jerga (nada de "B2B", "agregador", "API", "scraping", "endpoint"). Las alternativas van en "opciones" (de 2 a 4, de pocas palabras cada una), no dentro del texto de la pregunta.
-- En "motivo" explica en una frase simple por qué la pregunta importa.
-- En "sugerencia" escribe una orientación breve: en una frase, qué se hace habitualmente en proyectos parecidos y por qué (ej. "En apps sin cuenta lo habitual es no pedir login, porque simplifica el uso."), sin dar por hecho nada que el usuario no dijo. No la dejes vacía. Cuando la respuesta es algo que únicamente el usuario sabe (qué problema vive, quiénes son sus usuarios, su negocio o el nombre del producto), la orientación no responde por él: dice cómo se suele responder (ej. "Lo habitual es separar a quienes lo usan para lo principal de quienes lo administran.").
+- En "motivo" explica en una frase simple por qué la pregunta importa, sin adelantar consecuencias que dependen de la respuesta (no escribas «si solo es X, entonces no hay Y»).
+- En "sugerencia" escribe una orientación breve: en una frase, qué se hace habitualmente en proyectos parecidos y por qué (ej. "Lo habitual es partir con lo mínimo y dejar el resto para una segunda versión, porque se prueba antes."), sin dar por hecho nada que el usuario no dijo. No la dejes vacía. Cuando la respuesta es algo que únicamente el usuario sabe (qué problema vive, quiénes son sus usuarios, su negocio o el nombre del producto), la orientación no responde por él: dice cómo se suele responder (ej. "Lo habitual es separar a quienes lo usan para lo principal de quienes lo administran.").
 - En "sugerencia", "motivo" y "opciones" NO nombres marcas, empresas, apps ni servicios concretos que el usuario no haya mencionado: habla del tipo de solución ("los sitios web de cada tienda", "un servicio de mapas").
 - Marca "bloqueante": true SOLO si es una decisión que únicamente el usuario puede tomar, adivinarla cambiaría el diseño de varias etapas y no hay una respuesta razonable por defecto; como máximo una, y en "motivo" di qué se rompería si se adivina. Ante la duda, NO es bloqueante.
 

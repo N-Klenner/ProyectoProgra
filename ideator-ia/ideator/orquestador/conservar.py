@@ -34,6 +34,17 @@ _PIDE_CAMBIO = re.compile(
     r"ninguno|ninguna|nada de|tampoco|mejor)\b"
 )
 
+# T137 (error 2 de la corrida de la lavandería): en las etapas técnicas la lista anterior de palabras apagaba la
+# protección para TODO el turno. «agrega la respuesta 403 en los que son solo para un rol» (por «solo») o «agrega el
+# endpoint para cambiar el estado» (por «cambi…») dejaban que la IA reemplazara la lista entera, y se borraron EP-01 a
+# EP-09 y tres de las cuatro tablas. En esas etapas un elemento solo se quita si el usuario lo nombra (su id o su
+# nombre) y pide quitar algo, o si pide rehacer la lista completa.
+_PIDE_QUITAR = re.compile(r"\b(quit\w*|elimin\w*|borr\w*|sac\w*|retir\w*|sobra\w*|reemplaz\w*|ya no|no va|no van)\b")
+_PIDE_TODO_DE_NUEVO = re.compile(
+    r"\b(los demas|las demas|el resto|todo lo demas|desde cero|de cero|(quita|elimina|borra|reemplaza|rehace|rehaz)\w* todo|"
+    r"todos los demas|todas las demas|deja solo|deja solamente|deja unicamente|solo deja)\b"
+)
+
 # Un elemento de texto se considera reenviado (aunque con otras palabras) si comparte esta fracción de sus
 # palabras con contenido con algún elemento nuevo.
 _PARECIDO = 0.6
@@ -67,16 +78,43 @@ def _texto_de(elemento) -> str:
     return str(elemento)
 
 
+def _mismo_elemento(viejo: dict, nuevo) -> bool:
+    """T137: el mismo endpoint, tabla o pantalla aunque la IA le haya cambiado el id (mismo método y ruta, o mismo
+    nombre). Así una propuesta que renumera no deja el elemento repetido."""
+    if not isinstance(nuevo, dict):
+        return False
+    if viejo.get("metodo") and viejo.get("ruta"):
+        return (str(viejo["metodo"]).upper(), normalizar(str(viejo["ruta"]))) == (
+            str(nuevo.get("metodo", "")).upper(), normalizar(str(nuevo.get("ruta", ""))))
+    nombre = normalizar(str(viejo.get("nombre") or ""))
+    return bool(nombre) and nombre == normalizar(str(nuevo.get("nombre") or ""))
+
+
 def _sigue(viejo, nuevos: list) -> bool:
     """El elemento `viejo` está en `nuevos`: mismo id o nombre, o (si es texto) con palabras parecidas."""
     clave = _clave(viejo)
     if clave is not None and any(_clave(n) == clave for n in nuevos):
+        return True
+    if isinstance(viejo, dict) and any(_mismo_elemento(viejo, n) for n in nuevos):
         return True
     if isinstance(viejo, str):
         return any(isinstance(n, str) and _parecidos(viejo, n) for n in nuevos)
     if isinstance(viejo, dict) and clave is None:
         return True  # sin id ni nombre no se puede saber cuál es: se respeta lo que hizo la IA
     return False
+
+
+def _en_el_orden_de_antes(viejos: list, salida: list) -> list:
+    """T137: lo que ya estaba conserva su lugar (EP-01 a EP-09 siguen primero) y lo nuevo va al final."""
+    ordenada, usados = [], set()
+    for viejo in viejos:
+        for i, elemento in enumerate(salida):
+            if i not in usados and (elemento is viejo or (isinstance(viejo, dict) and (
+                (_clave(viejo) is not None and _clave(viejo) == _clave(elemento)) or _mismo_elemento(viejo, elemento)))):
+                ordenada.append(elemento)
+                usados.add(i)
+                break
+    return ordenada + [e for i, e in enumerate(salida) if i not in usados]
 
 
 def _unir(
@@ -93,14 +131,19 @@ def _unir(
             continue
         if _sigue(viejo, nuevos):
             continue
-        # En las etapas técnicas se habla de un elemento por su id o su nombre («EP-03», «usuarios»).
-        referencia = str(viejo.get("id") or viejo.get("nombre") or "") if solo_con_clave else _texto_de(viejo)
-        if _mencionado(referencia, mensaje_n):
+        # En las etapas técnicas se habla de un elemento por su id o su nombre («EP-03», «usuarios»), y solo se quita
+        # si además se pide quitar (T137): «agrega teléfono a vecinos» nombra la tabla, pero no pide borrarla.
+        if solo_con_clave:
+            referencias = [str(viejo.get(k)) for k in ("id", "nombre") if viejo.get(k)]
+            nombrado = any(f" {normalizar(r)} " in f" {mensaje_n} " or _mencionado(r, mensaje_n) for r in referencias)
+            if _PIDE_QUITAR.search(mensaje_n) and nombrado:
+                continue
+        elif _mencionado(_texto_de(viejo), mensaje_n):
             continue
         salida.append(viejo)
         mantenidos.append(f"{ruta}: se mantuvo «{_texto_de(viejo)[:_MAX_AVISO]}» porque no pediste quitarlo")
     if solo_con_clave:
-        return salida
+        return _en_el_orden_de_antes(viejos, salida)
     for i, elemento in enumerate(salida):
         if not isinstance(elemento, dict):
             continue
@@ -123,21 +166,55 @@ def mantener_lo_definido(
 
     Solo toca los cambios que reemplazan una lista completa (sin «+»). Si el mensaje del usuario pide quitar
     o cambiar algo, no toca nada."""
-    # Modificar una respuesta (T70) es corregirla: lo que dependía de la respuesta anterior se puede quitar.
-    if _NOTA_CORRECCION.search(mensaje_usuario or ""):
-        return cambios, []
     mensaje_n = normalizar(texto_propio(mensaje_usuario or ""))
-    if _PIDE_CAMBIO.search(mensaje_n):
-        return cambios, []
+    if solo_con_clave:
+        # T137: en las etapas técnicas no hay una palabra que apague la protección de todo el turno (ver _PIDE_QUITAR).
+        if _PIDE_TODO_DE_NUEVO.search(mensaje_n):
+            return cambios, []
+    else:
+        # Modificar una respuesta (T70) es corregirla: lo que dependía de la respuesta anterior se puede quitar.
+        if _NOTA_CORRECCION.search(mensaje_usuario or ""):
+            return cambios, []
+        if _PIDE_CAMBIO.search(mensaje_n):
+            return cambios, []
     salida: list[Cambio] = []
     mantenidos: list[str] = []
     for cambio in cambios:
         nombre = campo_base(cambio.campo)
         actual = artefacto.get(nombre) if "." not in nombre else None
         valor = _decodificar_si_es_json(cambio.valor)
+        if isinstance(actual, list) and actual and isinstance(valor, dict) and all(isinstance(e, dict) for e in actual):
+            # T137: la IA mandó UN elemento (un objeto) donde va la lista. Antes el ajuste de forma de T109 lo
+            # convertía en una lista de un solo elemento y reemplazaba la lista entera («quedaron solo pedidos»).
+            # Es un elemento: se agrega o reemplaza al de su mismo id o nombre, como con «campo+».
+            salida.append(cambio.model_copy(update={"campo": f"{nombre}{SUFIJO_AGREGAR}", "valor": [valor]}))
+            continue
         if cambio.campo.strip().endswith(SUFIJO_AGREGAR) or not isinstance(actual, list) or not actual or not isinstance(valor, list):
             salida.append(cambio)
             continue
         unido = _unir(actual, valor, mensaje_n, nombre, mantenidos, solo_con_clave)
         salida.append(cambio.model_copy(update={"valor": unido}) if unido != valor else cambio)
     return salida, mantenidos
+
+
+def completar_propuesta(actual: dict, propuesta: dict) -> tuple[dict, list[str]]:
+    """T137 (error 2): «Pedir una propuesta completa» reemplazaba el artefacto entero. Si el Constructor dejaba vacías
+    las convenciones (ruta base, formato, error) o no reenviaba un endpoint, se perdían. Ahora un valor que la
+    propuesta deja vacío no borra uno que ya estaba, y los elementos con id o nombre que la propuesta no trae se
+    mantienen (con el mismo aviso «se mantuvo…», para que el usuario los quite si sobran). Devuelve
+    (artefacto, avisos)."""
+    avisos: list[str] = []
+
+    def vacio(valor) -> bool:
+        return valor is None or valor == "" or valor == [] or valor == {}
+
+    def unir(antes, ahora, ruta: str):
+        if vacio(ahora):
+            return antes
+        if isinstance(antes, dict) and isinstance(ahora, dict):
+            return {**antes, **{k: unir(antes.get(k), v, f"{ruta}.{k}" if ruta else k) for k, v in ahora.items()}}
+        if isinstance(antes, list) and isinstance(ahora, list) and antes:
+            return _unir(antes, ahora, "", ruta, avisos, solo_con_clave=True)
+        return ahora
+
+    return unir(actual or {}, propuesta, ""), avisos

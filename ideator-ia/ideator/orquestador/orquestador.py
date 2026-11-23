@@ -10,6 +10,8 @@ Un turno:
 
 from __future__ import annotations
 
+from collections import Counter
+
 import copy
 import re
 import time
@@ -36,8 +38,10 @@ from ideator.esquemas.comunes import (
 from ideator.diferencias import resumen_etapa
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_propuesta
-from ideator.orquestador import agentes, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen
+from ideator.orquestador import agentes, campos, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen, repetidas
 from ideator.orquestador.aplicar import (
+    SUFIJO_AGREGAR,
+    _decodificar_si_es_json,
     aplicar_uno_por_uno,
     campo_base,
     describir_error_validacion,
@@ -46,11 +50,14 @@ from ideator.orquestador.aplicar import (
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
 from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
-from ideator.orquestador.respaldo import CAMPOS_INICIO, ETAPAS_CON_RESPALDO, filtrar_cambios, sin_prefijo_de_respuesta, textos_del_usuario
+from ideator.orquestador.respaldo import (
+    CAMPOS_INICIO, ETAPAS_CON_RESPALDO, filtrar_cambios, normalizar, sin_prefijo_de_respuesta, texto_propio, textos_del_usuario,
+)
 from ideator.prompts.constructor import construir_consulta_cobertura, construir_inicio, construir_mensajes, construir_sistema
 from ideator.prompts.textos import INSTRUCCION_PROPONER
-from ideator.proveedores.base import ProveedorLLM, esquema_para_llm
+from ideator.proveedores.base import ErrorProveedor, ProveedorLLM, esquema_para_llm
 
+ARTEFACTOS_CAMPOS = {campo for modelo in ARTEFACTOS.values() for campo in modelo.model_fields}
 ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.PRUEBAS, Etapa.ARQUITECTURA}
 # T136: etapas técnicas donde un endpoint, pantalla, entidad o servicio no reenviado se mantiene.
 ETAPAS_CONSERVADAS = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.ARQUITECTURA}
@@ -166,6 +173,28 @@ def acotar_pregunta(texto: str) -> str:
     if fin == -1 or "?" not in limpio[fin + 1 :]:
         return limpio
     return limpio[: fin + 1].strip()
+
+
+def nombres_no_guardados(descartados: list[str]) -> list[str]:
+    """T137: los descartes de un turno en palabras de la persona («Recorrido principal», «la prueba PR-04»), sin
+    contar lo que se mantuvo (T133), que sí sigue guardado."""
+    from ideator.diferencias import nombre_campo
+
+    salida: list[str] = []
+    for detalle in descartados:
+        if ": se mantuvo «" in detalle:
+            continue
+        campo = detalle.split(":", 1)[0].strip()
+        partes = [p for p in campo_base(campo).split(".") if p]
+        if not partes:
+            continue
+        if "casos" in partes and partes[-1] != "casos":
+            nombre = f"la prueba {partes[-1]}"
+        else:
+            nombre = nombre_campo(partes[-1] if partes[-1] in ARTEFACTOS_CAMPOS else partes[0])
+        if nombre not in salida:
+            salida.append(nombre)
+    return salida
 
 
 def _normalizar(texto: str) -> str:
@@ -332,6 +361,10 @@ class Orquestador:
         errores: list[str] = []
         descartados: list[str] = []
         for cambio in cambios:
+            cambio, motivo = self._normalizar_cambio(etapa, cambio)
+            if motivo:
+                descartados.append(motivo)
+                continue
             if etapa == Etapa.REVISION:
                 nombre = (cambio.etapa or "revision").strip().lower()
                 try:
@@ -352,7 +385,9 @@ class Orquestador:
         textos = textos_del_usuario(self.proyecto, mensaje_usuario)
         plan: dict[Etapa, tuple[dict, list[str]]] = {}
         for destino, lista in grupos.items():
-            lista, fuera = filtrar_cambios(destino, lista, textos, campos_permitidos)
+            lista, fuera = filtrar_cambios(
+                destino, lista, textos, campos_permitidos, actual=self.proyecto.etapas[destino].artefacto,
+            )
             for cambio, motivo in fuera:
                 nombre = cambio.campo if destino == etapa else f"{destino.value}.{cambio.campo}"
                 descartados.append(f"{nombre}: {motivo}")
@@ -378,6 +413,28 @@ class Orquestador:
             if campos:
                 plan[destino] = (nuevo, campos)
         return errores, (plan, descartados)
+
+    def _normalizar_cambio(self, etapa: Etapa, cambio: Cambio) -> tuple[Cambio, str | None]:
+        """T137 (error 4): la etapa escrita como «2 de 7, Modelo de datos», «Modelo de datos» o «6.» antepuesto al
+        campo se reconoce (ver orquestador/campos.py). Un campo «+» sin nombre va a la única lista que calza."""
+        nombre_etapa = (cambio.etapa or "").strip()
+        reconocida = campos.etapa_de_texto(nombre_etapa) if nombre_etapa else None
+        if nombre_etapa and reconocida is not None and reconocida.value != nombre_etapa.lower():
+            cambio = cambio.model_copy(update={"etapa": reconocida.value})
+        destino = reconocida or (etapa if etapa != Etapa.REVISION else None)
+        validos = set(ARTEFACTOS[destino].model_fields) if destino else set().union(*(m.model_fields for m in ARTEFACTOS.values()))
+        prefijo, campo = campos.separar_etapa(cambio.campo, validos)
+        if prefijo is not None:
+            if cambio.etapa and campos.etapa_de_texto(cambio.etapa) not in (None, prefijo):
+                return cambio, f"{cambio.campo}: la etapa del campo no calza con la del cambio"
+            cambio = cambio.model_copy(update={"campo": campo, "etapa": cambio.etapa or (prefijo.value if prefijo != etapa else None)})
+            destino = prefijo
+        if campo_base(cambio.campo) == "" and destino is not None:
+            adivinado = campos.adivinar_lista(_decodificar_si_es_json(cambio.valor), ARTEFACTOS[destino])
+            if adivinado is None:
+                return cambio, f"{cambio.campo or '(sin nombre)'}: no dice qué campo cambia"
+            cambio = cambio.model_copy(update={"campo": f"{adivinado}{SUFIJO_AGREGAR}"})
+        return cambio, None
 
     def _filtrar_pruebas(
         self, cambios: list[Cambio], textos: list[str], prefijo: str, descartados: list[str], reemplazar: bool = False,
@@ -458,17 +515,43 @@ class Orquestador:
         resultado = self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
         if self._respondiendo is None:  # al responder una pregunta, se completa después de cerrarla
             self._completar_fila(etapa, resultado)
-            self._sin_registro_falso(etapa, resultado)
-            self._anotar_cambios(antes, resultado, etapa)
+            self._cerrar_turno(antes, resultado, etapa)
         return resultado
+
+    def _cerrar_turno(self, antes: dict[Etapa, dict], resultado: ResultadoTurno, etapa: Etapa) -> None:
+        """Lo último de todo turno (también la propuesta, T137): el mensaje no afirma lo que no quedó guardado, se
+        calcula lo que cambió y la nota queda guardada con el mensaje."""
+        self._sin_registro_falso(etapa, resultado)
+        self._anotar_cambios(antes, resultado, etapa)
+        mensaje = self._mensaje_del_turno(resultado)
+        if mensaje is not None:
+            mensaje.nota = {
+                "cambios": resultado.cambios,
+                "cambios_omitidos": resultado.cambios_omitidos,
+                "campos_descartados": list(resultado.campos_descartados),
+            }
+
+    def _mensaje_del_turno(self, resultado: ResultadoTurno) -> Mensaje | None:
+        for mensaje in reversed(self.proyecto.mensajes):
+            if mensaje.rol == "asistente":
+                return mensaje if mensaje.contenido == resultado.mensaje else None
+        return None
 
     def _sin_registro_falso(self, etapa: Etapa, resultado: ResultadoTurno) -> None:
         """T132: si el turno no guardó nada, el mensaje no dice «Registré…» (ver completitud.quitar_registro_no_hecho).
-        Se corrige también el mensaje que quedó en la conversación."""
+        Se corrige también el mensaje que quedó en la conversación.
+
+        T137: si guardó una parte y otra se descartó, el mensaje que dice «Corregí…» lleva al final, escrito, qué
+        no se guardó (antes solo lo decía la nota del turno, que se perdía al recargar o con un corte de Vercel)."""
         texto, quitadas = completitud.quitar_registro_no_hecho(resultado.mensaje, bool(resultado.campos_cambiados))
-        if not quitadas:
+        no_guardados = nombres_no_guardados(resultado.campos_descartados)
+        if not quitadas and resultado.campos_cambiados and no_guardados and completitud.afirma_cambios(texto):
+            texto = f"{texto.rstrip()}\n\n{completitud.aviso_no_guardado(no_guardados)}"
+            self.proyecto.registrar("afirmacion_acotada", f"no se guardó: {', '.join(no_guardados)[:200]}", etapa)
+        elif quitadas:
+            self.proyecto.registrar("afirmacion_quitada", f"no se registró nada: {' '.join(quitadas)[:200]}", etapa)
+        else:
             return
-        self.proyecto.registrar("afirmacion_quitada", f"no se registró nada: {' '.join(quitadas)[:200]}", etapa)
         for mensaje in reversed(self.proyecto.mensajes):
             if mensaje.rol == "asistente" and mensaje.contenido == resultado.mensaje:
                 mensaje.contenido = texto
@@ -478,21 +561,27 @@ class Orquestador:
     def _completar_fila(self, etapa: Etapa, resultado: ResultadoTurno, recien: str | None = None) -> None:
         """T107/T129: si la fila de Producto quedó vacía y al checklist le falta algo, se agrega una pregunta para
         la primera falta. La escribe la IA en una consulta corta (`_cobertura`); si falla, la de respaldo.
-        `recien`: la pregunta que el usuario acaba de responder, que no se vuelve a preguntar (T127)."""
-        if etapa != Etapa.PRODUCTO:
-            return
+        `recien`: la pregunta que el usuario acaba de responder, que no se vuelve a preguntar (T127).
+
+        T137 (error 13): en la misma consulta corta la IA escribe la orientación de las preguntas abiertas que no
+        la traen, en cualquier etapa y no solo las de este turno. Antes, la pregunta de respaldo («¿Me cuentas…?»)
+        y las de las etapas técnicas quedaban sin orientación para siempre."""
         p = self.proyecto
-        sin_orientacion = [q for q in self._sin_orientacion if q.estado == EstadoPregunta.ABIERTA and not q.sugerencia]
         self._sin_orientacion = []
-        falta = None if cola.fila(p, etapa) else cobertura.siguiente_falta(p, recien)
+        sin_orientacion = self._por_orientar(etapa)
+        falta = None
+        if etapa == Etapa.PRODUCTO:
+            falta = None if cola.fila(p, etapa) else cobertura.siguiente_falta(p, recien)
         consultas = 0
         while falta is not None or sin_orientacion:
             respuesta = None
             if consultas < MAX_CONSULTAS_COBERTURA:
                 consultas += 1
+                for pregunta in sin_orientacion:
+                    p.registrar("orientacion_pedida", pregunta.id, etapa)
                 respuesta = self._cobertura(falta, sin_orientacion)
             if respuesta is not None and sin_orientacion:
-                self._aplicar_orientaciones(sin_orientacion, respuesta.orientaciones)
+                self._aplicar_orientaciones(sin_orientacion, respuesta.orientaciones, etapa)
             sin_orientacion = []
             if falta is None:
                 return
@@ -508,8 +597,31 @@ class Orquestador:
                     ]
                 falta = cobertura.siguiente_falta(p, recien)
                 continue
-            resultado.preguntas_nuevas.append(self._pregunta_de_cobertura(falta, respuesta))
+            nueva = self._pregunta_de_cobertura(falta, respuesta)
+            repetidas.avisar_si_ya_se_respondio(p, nueva)  # T137 (error 12)
+            resultado.preguntas_nuevas.append(nueva)
+            if not nueva.sugerencia and respuesta is not None and consultas < MAX_CONSULTAS_COBERTURA:
+                # T137 (error 13): la IA respondió pero sin pregunta; la de respaldo sale sin orientación, así que se
+                # le pide solo la orientación en otra consulta corta. Si la IA no respondió, se pide en el turno
+                # siguiente (ver `_por_orientar`).
+                falta, sin_orientacion = None, [nueva]
+                continue
             return
+
+    # Veces que se le pide a la IA la orientación de una misma pregunta (T137, error 13): si no la escribe, la
+    # pregunta se queda sin ella en vez de alargar cada turno.
+    MAX_PEDIDOS_ORIENTACION = 2
+
+    def _por_orientar(self, etapa: Etapa) -> list[Pregunta]:
+        """Las preguntas abiertas de la etapa que el usuario ve sin orientación (las de este turno primero)."""
+        p = self.proyecto
+        pedidas = Counter(e.detalle for e in p.auditoria if e.accion == "orientacion_pedida")
+        candidatas = [
+            q for q in p.preguntas
+            if q.etapa == etapa and q.estado == EstadoPregunta.ABIERTA and not (q.sugerencia or "").strip()
+            and q.origen == "ia" and pedidas[q.id] < self.MAX_PEDIDOS_ORIENTACION
+        ]
+        return candidatas[:cola.MAX_FILA]
 
     def _cobertura(self, falta, sin_orientacion: list[Pregunta]) -> RespuestaCobertura | None:
         """T129: consulta corta a la IA (Entrevistador) para formular la pregunta de una falta y las orientaciones
@@ -531,6 +643,14 @@ class Orquestador:
             self.llamadas[-1]["errores"] = [str(error)[:200]]
             self.proyecto.registrar("consulta_cobertura_fallida", f"respuesta ilegible: {str(error)[:150]}", Etapa.PRODUCTO)
             return None
+
+    def _textos_previos(self, mensaje_usuario: str | None) -> list[str]:
+        """Lo que escribió el usuario antes de este mensaje (T137, error 12)."""
+        actual = normalizar(texto_propio(mensaje_usuario or ""))
+        textos = textos_del_usuario(self.proyecto, None)
+        if actual in textos:
+            textos.remove(actual)  # el mensaje del turno ya puede estar en la conversación
+        return textos
 
     def _ya_respondida(self, id_pregunta: str | None, recien: str | None) -> Pregunta | None:
         """La pregunta respondida que, según la IA, ya contesta la falta (solo una de las que se le mostraron)."""
@@ -569,7 +689,7 @@ class Orquestador:
             pregunta.opciones = [nombre, *pregunta.opciones][:4]
         return pregunta
 
-    def _aplicar_orientaciones(self, preguntas: list[Pregunta], orientaciones) -> None:
+    def _aplicar_orientaciones(self, preguntas: list[Pregunta], orientaciones, etapa: Etapa = Etapa.PRODUCTO) -> None:
         """T129: la orientación que la IA escribió en la consulta de cobertura para las preguntas que dejó sin ella."""
         por_id = {o.id.strip().upper(): o.orientacion for o in orientaciones}
         textos = textos_del_usuario(self.proyecto, None)
@@ -577,10 +697,11 @@ class Orquestador:
             orientacion = " ".join((por_id.get(pregunta.id.upper()) or "").split())
             if not orientacion:
                 continue
-            limpia, _ = limpiar_orientacion(orientacion, textos)
+            # Sin marcas inventadas solo en Producto (T68): en las etapas técnicas nombrar una tecnología es la orientación.
+            limpia = limpiar_orientacion(orientacion, textos)[0] if etapa in ETAPAS_SIN_MARCAS else orientacion
             if limpia:
                 pregunta.sugerencia = limpia
-                self.proyecto.registrar("orientacion_de_cobertura", f"{pregunta.id}: la IA la escribió en la consulta de cobertura", Etapa.PRODUCTO)
+                self.proyecto.registrar("orientacion_de_cobertura", f"{pregunta.id}: la IA la escribió en la consulta de cobertura", etapa)
 
     def _no_entendido(self, etapa: Etapa, mensaje_usuario: str, agente: Agente, reintentos: int, quien: str) -> ResultadoTurno:
         """T105: el mensaje no se entendió. Queda en la conversación con la respuesta «Lo siento, no entendí…»
@@ -635,8 +756,7 @@ class Orquestador:
         idea = (self.proyecto.idea_inicial or "").strip()
         resultado = self._registrar(etapa, f"Idea inicial: {idea}"[:10000], respuesta, plan, reintentos, Agente.ENTREVISTADOR)
         self._completar_fila(etapa, resultado)
-        self._sin_registro_falso(etapa, resultado)
-        self._anotar_cambios(antes, resultado, etapa)
+        self._cerrar_turno(antes, resultado, etapa)
         return resultado
 
     def proponer(self, automatica: bool = False) -> ResultadoTurno:
@@ -659,6 +779,9 @@ class Orquestador:
         )
         artefacto = propuesta.artefacto.model_dump(mode="json")
         descartados: list[str] = []
+        if etapa in ETAPAS_CONSERVADAS:
+            # T137: lo que ya estaba definido no se pierde con una propuesta nueva (ver conservar.completar_propuesta).
+            artefacto, descartados = conservar.completar_propuesta(self.proyecto.etapas[etapa].artefacto, artefacto)
         if etapa == Etapa.PRUEBAS:
             # T94: en la propuesta también se guardan solo las pruebas con origen verificable.
             casos, fuera = origen.filtrar_casos(
@@ -676,7 +799,12 @@ class Orquestador:
         )
         plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
         pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
-        return self._registrar(etapa, pedido, respuesta, plan, reintentos, agente)
+        antes = self._foto()
+        resultado = self._registrar(etapa, pedido, respuesta, plan, reintentos, agente)
+        # T137 (error 14): la propuesta no calculaba lo que quedó guardado, así que bajo los mensajes del Constructor
+        # nunca aparecía «Quedó guardado en Lo definido».
+        self._cerrar_turno(antes, resultado, etapa)
+        return resultado
 
     def responder(self, id_pregunta: str, texto: str) -> ResultadoTurno:
         """Responde una pregunta concreta pasando la respuesta por la IA para que la registre.
@@ -687,11 +815,20 @@ class Orquestador:
         pregunta = self.proyecto.pregunta(id_pregunta)
         if pregunta is None or pregunta.estado != EstadoPregunta.ABIERTA:
             raise ErrorIdeator(f"No hay una pregunta abierta con ID {id_pregunta}.", "PREGUNTA_NO_ABIERTA")
+        texto = repetidas.expandir_igual_que(self.proyecto, texto)  # T137 (error 12): «Igual que en P-015»
         mensaje = f"Respuesta a {pregunta.id} («{pregunta.texto}»): {texto}"
         antes = self._foto()
         self._respondiendo = pregunta.id.upper()
         try:
             resultado = self.turno(mensaje, texto_propio=texto, opciones=pregunta.opciones)
+        except (ErrorIdeator, ErrorProveedor) as error:
+            # T137 (error 5): en la Revisión, si la IA no puede procesar la respuesta (contexto excedido, LM Studio
+            # caído, JSON inservible), la respuesta del equipo no se pierde: queda guardada tal cual y va a los
+            # documentos (sección «Respuestas del equipo»). Antes desaparecía al recargar y, al «Generar igual»,
+            # la pregunta se anotaba como «el equipo no respondió».
+            if self.etapa != Etapa.REVISION or (isinstance(error, ErrorIdeator) and error.codigo != "IA_RESPUESTA_INVALIDA"):
+                raise
+            resultado = self._respuesta_sin_ia(pregunta, mensaje, texto, error)
         finally:
             self._respondiendo = None
         if not resultado.entendido:
@@ -717,9 +854,20 @@ class Orquestador:
                     if guardado not in {d.split(":", 1)[0].rstrip("+").strip(), cobertura.campo_de_producto(d.split(":", 1)[0])}
                 ]
         self._completar_fila(self.etapa, resultado, recien=pregunta.id)  # la etapa en la que se conversa
-        self._sin_registro_falso(self.etapa, resultado)
-        self._anotar_cambios(antes, resultado, self.etapa)
+        self._cerrar_turno(antes, resultado, self.etapa)
         return resultado
+
+    def _respuesta_sin_ia(self, pregunta: Pregunta, mensaje: str, texto: str, error: Exception) -> ResultadoTurno:
+        p = self.proyecto
+        agente = agentes.agente_de_turno(self.etapa)
+        aviso = (
+            f"Tu respuesta a {pregunta.id} quedó tal como la escribiste («{texto.strip()[:300]}») y va en los documentos "
+            "como respuesta del equipo. Esta vez no pude revisar con la IA si cambia algo más de la especificación."
+        )
+        p.registrar("respuesta_sin_ia", f"{pregunta.id}: {str(error)[:200]}", self.etapa)
+        p.mensajes.append(Mensaje(rol="usuario", etapa=self.etapa, contenido=mensaje))
+        p.mensajes.append(Mensaje(rol="asistente", etapa=self.etapa, contenido=aviso, agente=agente))
+        return ResultadoTurno(mensaje=aviso, agente=agente)
 
     def _registrar(
         self,
@@ -842,6 +990,7 @@ class Orquestador:
                 p.registrar("pregunta_rebajada", f"{pregunta.id}: la IA la marcó bloqueante sin motivo o sobre el límite por turno", etapa)
             if texto_pregunta != nueva.texto.strip():
                 p.registrar("pregunta_acotada", f"{pregunta.id}: se dejó solo la primera interrogación", etapa)
+            repetidas.avisar_si_ya_se_respondio(p, pregunta)  # T137 (error 12)
             abiertas.add(_normalizar(texto_pregunta))
             resultado.preguntas_nuevas.append(pregunta)
 
@@ -849,9 +998,14 @@ class Orquestador:
         # está abierta, y comparten el máximo de bloqueantes nuevas por turno. Las de severidad "error"
         # son candidatas a bloqueante; si no traen sugerencia, el motivo explica por qué importan.
         for contradiccion in respuesta.contradicciones:
-            texto = f"Contradicción: {contradiccion.descripcion}"
+            texto = f"Contradicción: {contradicciones.legible(contradiccion.descripcion)}"
             # Solo se le pregunta al usuario un choque real entre dos afirmaciones (T73).
             descarte = contradicciones.motivo_descarte(contradiccion)
+            if not descarte and contradicciones.correccion_del_mismo_mensaje(
+                contradiccion, texto_propio(mensaje_usuario or ""), self._textos_previos(mensaje_usuario)
+            ):
+                # T137 (error 12): el cliente pidió esa corrección en este mismo mensaje.
+                descarte = "es la corrección que el usuario pidió en este mensaje"
             if descarte:
                 p.registrar("contradiccion_descartada", f"{descarte}: {contradiccion.descripcion[:200]}", etapa)
                 continue

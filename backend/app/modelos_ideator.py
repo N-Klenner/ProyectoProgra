@@ -143,6 +143,8 @@ class Mensaje(Base):
     autor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("usuario.id", ondelete="SET NULL"))  # NULL = la IA
     agente: Mapped[str | None] = mapped_column(String(20))  # qué agente respondió (migración 0007); NULL en los del usuario
     contenido: Mapped[str] = mapped_column(Text)
+    # T137: lo que quedó guardado (y lo que no) en el turno que respondió este mensaje (migración 0009).
+    nota: Mapped[dict | None] = mapped_column(JsonDoc, nullable=True)
     creado_en: Mapped[datetime] = mapped_column(Fecha, default=ahora)
 
 

@@ -109,8 +109,53 @@ def estado(proyecto_id: uuid.UUID) -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# T137 (error 6 de la corrida de la lavandería): pedidos con número propio
+# ---------------------------------------------------------------------------
+# Vercel corta la espera a los 120 s con un 502. La API sigue y termina el turno, pero la interfaz tomaba el 502 como
+# «la API no está» y devolvía el texto al cuadro: si la persona lo reenviaba, el turno se hacía dos veces. Ahora la
+# interfaz manda un número de pedido (cabecera X-Pedido-Id). Aquí se recuerda en qué quedó cada pedido: si se corta
+# la conexión, la interfaz pregunta por él hasta que termine y recibe el mismo resultado; si llega otra vez el mismo
+# pedido, no se vuelve a hacer.
+MAX_PEDIDOS = 300
+VIGENCIA_PEDIDO_S = 3 * 3600
+_pedidos: dict[tuple[uuid.UUID, str], dict] = {}
+
+
+def _limpiar_pedidos() -> None:
+    limite = time.monotonic() - VIGENCIA_PEDIDO_S
+    for clave in [c for c, p in _pedidos.items() if p["momento"] < limite]:
+        _pedidos.pop(clave, None)
+    while len(_pedidos) > MAX_PEDIDOS:
+        _pedidos.pop(next(iter(_pedidos)))
+
+
+def pedido(proyecto_id: uuid.UUID, pedido_id: str) -> dict | None:
+    with _candado:
+        dato = _pedidos.get((proyecto_id, pedido_id))
+        return dict(dato) if dato else None
+
+
+def pedido_empezado(proyecto_id: uuid.UUID, pedido_id: str) -> bool:
+    """Anota el pedido como en curso. False si ya existía (llegó dos veces)."""
+    with _candado:
+        _limpiar_pedidos()
+        if (proyecto_id, pedido_id) in _pedidos:
+            return False
+        _pedidos[(proyecto_id, pedido_id)] = {"estado": "en_curso", "momento": time.monotonic()}
+        return True
+
+
+def pedido_terminado(proyecto_id: uuid.UUID, pedido_id: str, resultado: dict | None = None, error: dict | None = None) -> None:
+    with _candado:
+        _pedidos[(proyecto_id, pedido_id)] = {
+            "estado": "error" if error else "listo", "momento": time.monotonic(), "resultado": resultado, "error": error,
+        }
+
+
 def reiniciar() -> None:
     """Para las pruebas."""
     with _candado:
         _en_curso.clear()
         _duraciones.clear()
+        _pedidos.clear()

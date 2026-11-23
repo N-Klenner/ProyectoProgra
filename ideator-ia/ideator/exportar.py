@@ -563,14 +563,24 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
         for p in proyecto.preguntas
         if p.estado == EstadoPregunta.RESPONDIDA and p.respuesta and not p.respuesta.startswith(RESPUESTAS_AUTOMATICAS)
     ]
-    supuestos_diseno = _sin_repetidos([s.texto for s in proyecto.supuestos if s.etapa in ETAPAS_DE_LA_ESPECIFICACION])
-    supuestos_revision = _sin_repetidos(
-        [s.texto for s in proyecto.supuestos if s.etapa == Etapa.REVISION and not s.texto.startswith(MARCA_SIN_RESPUESTA)]
+    # T137 (error 9): sin repetidos con otras palabras, sin los que nombran columnas que ya no existen y con la
+    # referencia a la respuesta del equipo que trata lo mismo (ver orquestador/documentos.py).
+    from ideator.orquestador.documentos import supuestos_para_documento
+
+    supuestos_diseno = supuestos_para_documento(
+        proyecto, [s.texto for s in proyecto.supuestos if s.etapa in ETAPAS_DE_LA_ESPECIFICACION]
+    )
+    supuestos_revision = supuestos_para_documento(
+        proyecto,
+        [s.texto for s in proyecto.supuestos if s.etapa == Etapa.REVISION and not s.texto.startswith(MARCA_SIN_RESPUESTA)],
+    )
+    supuestos_arquitectura = supuestos_para_documento(
+        proyecto, [s.texto for s in proyecto.supuestos if s.etapa == Etapa.ARQUITECTURA]
     )
     supuestos_sin_respuesta = _sin_repetidos(
         [s.texto for s in proyecto.supuestos if s.texto.startswith(MARCA_SIN_RESPUESTA)]
     )
-    supuestos_pruebas = _sin_repetidos([s.texto for s in proyecto.supuestos if s.etapa == Etapa.PRUEBAS])
+    supuestos_pruebas = supuestos_para_documento(proyecto, [s.texto for s in proyecto.supuestos if s.etapa == Etapa.PRUEBAS])
     return {
         "nombre": nombre,
         "fecha": date.today().isoformat(),
@@ -586,6 +596,7 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
         "supuestos_revision": supuestos_revision,
         "supuestos_sin_respuesta": supuestos_sin_respuesta,
         "supuestos_pruebas": supuestos_pruebas,
+        "supuestos_arquitectura": supuestos_arquitectura,
         "respuestas_equipo": respuestas_equipo,
         "arbol_repo": arbol_repositorio(arquitectura.estructura_repositorio),
         "decisiones_revision": decisiones,

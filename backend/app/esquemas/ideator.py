@@ -240,6 +240,8 @@ class MensajeSalida(BaseModel):
     contenido: str
     # T96: qué agente respondió (entrevistador, constructor o pruebas); null en los mensajes del usuario.
     agente: str | None = None
+    # T137: la nota del turno que respondió este mensaje (cambios guardados y descartados); null si no hubo.
+    nota: dict | None = None
     creado_en: datetime
 
 

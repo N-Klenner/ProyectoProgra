@@ -222,7 +222,7 @@ def test_edicion_manual_con_version_y_validacion(ana, proyecto):
     assert r.status_code == 409 and r.json()["error"]["detalles"] == {"version_actual": 0}
     r = ana.put(url(proyecto, "/etapas/producto/artefacto"), json={"artefacto": {"requisitos_funcionales": [{"x": 1}]}, "version": 0})
     assert r.status_code == 422 and r.json()["error"]["codigo"] == "ARTEFACTO_INVALIDO"
-    assert any("requisitos_funcionales" in d for d in r.json()["error"]["detalles"])
+    assert any("Requisitos funcionales" in d for d in r.json()["error"]["detalles"])  # T137: en palabras del cliente
     r = ana.put(url(proyecto, "/etapas/producto/artefacto"), json={"artefacto": ARTEFACTOS["producto"], "version": 0})
     assert r.status_code == 200 and r.json()["version"] == 1
     assert r.json()["faltantes_para_aprobar"] == []

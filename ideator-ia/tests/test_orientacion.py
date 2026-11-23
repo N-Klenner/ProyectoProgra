@@ -48,7 +48,8 @@ def test_en_producto_la_pregunta_se_guarda_con_la_orientacion_limpia(orquestador
     primera, segunda = resultado.preguntas_nuevas
     assert "Groupon" not in primera.sugerencia and primera.sugerencia.startswith("En proyectos")
     assert segunda.sugerencia is None
-    acciones = [(e.accion, e.detalle) for e in proyecto.auditoria if e.accion.startswith("orientacion_")]
+    # T137 (error 13): «orientacion_pedida» es la consulta corta que pide la orientación de la que quedó sin ella.
+    acciones = [(e.accion, e.detalle) for e in proyecto.auditoria if e.accion.startswith("orientacion_") and e.accion != "orientacion_pedida"]
     assert acciones == [
         ("orientacion_recortada", "P-001: nombraba Groupon, que el usuario no mencionó"),
         ("orientacion_descartada", "P-002: nombraba Rappi, que el usuario no mencionó"),

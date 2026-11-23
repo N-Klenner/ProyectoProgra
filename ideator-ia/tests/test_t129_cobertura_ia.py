@@ -112,12 +112,16 @@ def test_la_consulta_es_corta():
     proyecto, falso, orq = _orquestador(RUBROS["taller"][0], BASE)
     falso.agregar({"mensaje": "Anotado."})
     orq.turno("Eso es todo.")
-    [consulta] = falso.llamadas_cobertura
+    # T137 (error 13): la IA respondió sin pregunta, así que sale la de respaldo y una segunda consulta corta pide
+    # solo su orientación.
+    consulta, orientacion = falso.llamadas_cobertura
     [turno] = falso.llamadas
-    largo = len(consulta["sistema"]) + len(consulta["mensajes"][-1]["content"])
-    assert largo < (len(turno["sistema"]) + len(turno["mensajes"][-1]["content"])) / 4
+    for c in (consulta, orientacion):
+        largo = len(c["sistema"]) + len(c["mensajes"][-1]["content"])
+        assert largo < (len(turno["sistema"]) + len(turno["mensajes"][-1]["content"])) / 4
+    assert "sin_orientacion" in orientacion["mensajes"][-1]["content"] and '"falta"' not in orientacion["mensajes"][-1]["content"]
     medida = [ll for ll in orq.llamadas if ll.get("esquema") == "consulta_cobertura"]
-    assert len(medida) == 1 and medida[0]["agente"] == "entrevistador"
+    assert len(medida) == 2 and all(m["agente"] == "entrevistador" for m in medida)
 
 
 def test_si_la_ia_ya_pregunto_en_el_turno_no_hay_consulta():

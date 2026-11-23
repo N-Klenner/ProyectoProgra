@@ -109,6 +109,10 @@ class Mensaje(Base):
     etapa: Etapa
     contenido: str
     agente: Agente | None = None  # T95: qué agente escribió la respuesta (None en los mensajes del usuario)
+    # T137: lo que quedó guardado (y lo que no) en el turno que respondió este mensaje, calculado por el programa:
+    # {"cambios": [...], "cambios_omitidos": n, "campos_descartados": [...]}. Se guarda con el mensaje para que la
+    # nota siga bajo él al recargar la página o si la respuesta HTTP se cortó (Vercel, 120 s).
+    nota: dict | None = None
     creado_en: datetime = Field(default_factory=ahora)
 
 

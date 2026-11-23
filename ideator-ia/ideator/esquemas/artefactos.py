@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from ideator.esquemas.comunes import Base, Etapa
 
@@ -158,6 +158,26 @@ class Relacion(Base):
     descripcion: str | None = None
     tabla_intermedia: str | None = Field(default=None, description="Solo para N:M.")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _cardinalidad_al_derecho(cls, datos):
+        """T137 (error 15): «N:1» es la misma relación que «1:N» mirada al revés. Antes se rechazaba con un 422
+        («Input should be '1:1', '1:N' or 'N:M'») que el cliente no entendía; ahora se dan vuelta origen y destino.
+        También «1:n», «1-N», «uno a muchos», «M:N» o «N:N»."""
+        if not isinstance(datos, dict) or not isinstance(datos.get("cardinalidad"), str):
+            return datos
+        crudo = datos["cardinalidad"].strip().upper().replace(" ", "")
+        crudo = re.sub(r"[-–/A]", ":", crudo) if re.fullmatch(r"[1NM][-–/A][1NM]", crudo) else crudo
+        palabras = {"UNOAUNO": "1:1", "UNOAMUCHOS": "1:N", "MUCHOSAUNO": "N:1", "MUCHOSAMUCHOS": "N:M"}
+        crudo = palabras.get(crudo, crudo).replace("M:1", "N:1").replace("1:M", "1:N")
+        if crudo in ("N:N", "M:N", "M:M"):
+            crudo = "N:M"
+        datos = dict(datos)
+        if crudo == "N:1":
+            datos["origen"], datos["destino"], crudo = datos.get("destino"), datos.get("origen"), "1:N"
+        datos["cardinalidad"] = crudo if crudo in ("1:1", "1:N", "N:M") else datos["cardinalidad"]
+        return datos
+
 
 class ArtefactoDatos(Base):
     motor: str | None = Field(default=None, description="Motor de base de datos, ej. 'PostgreSQL 16'.")
@@ -283,8 +303,8 @@ class CasoPrueba(Base):
     origen: str = Field(
         description=(
             "ID de lo que justifica la prueba: 'RF-02' (requisito), 'RN-01' (regla), 'CB-03' (caso borde), "
-            "'DEF-01' (definición), 'EP-04' (endpoint), 'P-012' (respuesta del usuario) o 'usuario' (lo pidió el "
-            "equipo en este chat)."
+            "'DEF-01' (definición), 'EP-04' (endpoint), 'PANT-02' (pantalla), 'P-012' (respuesta del usuario) o "
+            "'usuario' (lo pidió el equipo en este chat)."
         )
     )
     cita: str = Field(
@@ -301,7 +321,8 @@ class CasoPrueba(Base):
         description=(
             "Obligatorio cuando la regla citada tiene un número (horas, minutos, km, cantidades, porcentajes): la "
             "cuenta del borde con los datos de 'dado', ej. '20:00 − 14:00 = 6 h; 6 h < 12 h → visible'. El sistema "
-            "comprueba que la cuenta use el número de la regla y que sea verdadera (T117)."
+            "comprueba que la cuenta use el número de la regla y que sea verdadera (T117), que use los mismos datos "
+            "(fechas, horas, cantidades) que 'dado' y que lo que concluye coincida con 'entonces' (T137)."
         ),
     )
     dado: str = Field(description="Situación inicial y datos de entrada concretos.")

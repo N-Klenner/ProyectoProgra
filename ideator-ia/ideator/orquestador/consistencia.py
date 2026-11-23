@@ -22,7 +22,7 @@ from ideator.esquemas.artefactos import (
 )
 from ideator.esquemas.comunes import ORDEN_ETAPAS, Etapa
 from ideator.esquemas.proyecto import Proyecto
-from ideator.orquestador import coherencia
+from ideator.orquestador import coherencia, pantallas
 
 
 @dataclass
@@ -331,6 +331,7 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
             + _roles_api(api, datos, producto)
             + _hallazgos(etapa, coherencia.problemas_ejemplos(api))
             + _hallazgos(etapa, _alcance(proyecto)["api"])
+            + _hallazgos(etapa, pantallas.problemas_api_sin_lectura(api))  # T137 (error 10)
         )
     if etapa == Etapa.FRONTEND:
         frontend = proyecto.artefacto(Etapa.FRONTEND)
@@ -338,6 +339,9 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
             _frontend(frontend, proyecto.artefacto(Etapa.API))
             + _roles_frontend(frontend, proyecto.artefacto(Etapa.PRODUCTO))
             + _hallazgos(etapa, _alcance(proyecto)["frontend"])
+            + _hallazgos(etapa, pantallas.problemas_lecturas(  # T137 (error 10)
+                frontend, proyecto.artefacto(Etapa.API), proyecto.artefacto(Etapa.DATOS), proyecto.artefacto(Etapa.PRODUCTO)
+            ))
         )
     if etapa == Etapa.PRUEBAS:
         # T94: origen verificado de cada prueba, IDs repetidos, datos de ejemplo y sobreajuste.
@@ -360,6 +364,11 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
             + _hallazgos(etapa, coherencia.cruces_con_pruebas_y_api(ar, proyecto.artefacto(Etapa.API), casos))
             + _hallazgos(etapa, coherencia.problemas_citas_de_pruebas(ar, casos))
         )
+    if etapa == Etapa.REVISION:
+        # T137 (error 9): lo que llegaría contradictorio o repetido a los .md (ver orquestador/documentos.py).
+        from ideator.orquestador.documentos import problemas_documentos
+
+        return _hallazgos(etapa, problemas_documentos(proyecto))
     return []
 
 

@@ -1421,6 +1421,43 @@ code,
   tab-size: 2;
 }
 
+/* T137 (error 15): «Editar a mano» como formulario. */
+.editor-formulario {
+  max-height: 65vh;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.formulario-grupo {
+  border: 1px solid var(--linea);
+  border-radius: var(--radio);
+  padding: 0.6rem 0.75rem;
+  min-width: 0;
+}
+
+.formulario-grupo legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.formulario-artefacto textarea,
+.formulario-artefacto input[type="number"],
+.formulario-artefacto select {
+  width: 100%;
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--linea-fuerte);
+  border-radius: var(--radio);
+  background: var(--superficie);
+  color: var(--tinta);
+  resize: vertical;
+}
+
+.formulario-elemento > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
 .documento {
   max-height: 65vh;
   overflow-y: auto;

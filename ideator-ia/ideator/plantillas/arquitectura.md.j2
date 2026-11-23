@@ -196,11 +196,11 @@ Esto es lo mínimo para que el programa funcione sin arreglos. Hazlo en este ord
 
 Si no puedes ejecutar comandos, entrega igual todo lo de esta sección y escribe en el README qué no pudiste comprobar.
 
-{% set supuestos_arq = supuestos | selectattr("etapa", "equalto", Etapa.ARQUITECTURA) | list %}
+{% set supuestos_arq = supuestos_arquitectura %}
 {% if supuestos_arq %}
 ## 15. Supuestos técnicos
 
-{% for s in supuestos_arq %}
-- {{ s.texto }}
+{% for texto in supuestos_arq %}
+- {{ texto }}
 {% endfor %}
 {% endif %}

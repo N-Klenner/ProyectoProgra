@@ -94,4 +94,5 @@ def test_cada_pedido_deja_una_linea_con_lo_medido(app, ana, proyecto, ia):
     lineas = [m for m in registros if m.startswith("IA terminó")]
     assert lineas and "respuesta_turno intento 1" in lineas[0]
     # T129: la fila quedó vacía con Producto sin datos: también se mide la consulta corta de cobertura.
-    assert "2 llamada(s)" in lineas[0] and "consulta_cobertura intento 1" in lineas[0]
+    # T137 (error 13): la consulta de cobertura respondió sin pregunta, así que hay una segunda para la orientación.
+    assert "3 llamada(s)" in lineas[0] and "consulta_cobertura intento 1" in lineas[0]

@@ -40,6 +40,74 @@ def describir_error_validacion(error: ValidationError, maximo: int = 10) -> list
     return mensajes
 
 
+# ---------------------------------------------------------------------------
+# T137 (error 15): el error de validación en palabras del cliente
+# ---------------------------------------------------------------------------
+# Antes la edición manual mostraba «relaciones.2.cardinalidad: Input should be '1:1', '1:N' or 'N:M'».
+
+_TIPO_ESPERADO = {
+    "string_type": "tiene que ser un texto",
+    "list_type": "tiene que ser una lista",
+    "dict_type": "tiene que ser un grupo de datos",
+    "model_type": "tiene que ser un grupo de datos",
+    "bool_type": "tiene que ser sí o no",
+    "bool_parsing": "tiene que ser sí o no",
+    "int_type": "tiene que ser un número entero",
+    "int_parsing": "tiene que ser un número entero",
+    "int_from_float": "tiene que ser un número entero",
+    "float_type": "tiene que ser un número",
+    "float_parsing": "tiene que ser un número",
+    "missing": "falta completarlo",
+    "extra_forbidden": "no es un dato de esta etapa (sácalo)",
+}
+
+
+def _nombre_del_elemento(datos, ruta: list) -> str | None:
+    """El id o el nombre del elemento de una lista, para decir «Relaciones › pedidos → usuarios» y no «2»."""
+    actual = datos
+    for paso in ruta:
+        try:
+            actual = actual[paso]
+        except (KeyError, IndexError, TypeError):
+            return None
+    if isinstance(actual, dict):
+        if actual.get("origen") and actual.get("destino"):
+            return f"{actual['origen']} → {actual['destino']}"
+        for clave in ("id", "nombre", "etiqueta", "metodo"):
+            if isinstance(actual.get(clave), str) and actual[clave].strip():
+                return actual[clave].strip()
+    return None
+
+
+def explicar_error_validacion(error: ValidationError, datos=None, maximo: int = 10) -> list[str]:
+    """Los errores de validación en lenguaje de usuario: dónde (con nombres de campo y del elemento) y qué hacer."""
+    from ideator.diferencias import nombre_campo
+
+    mensajes = []
+    for detalle in error.errors()[:maximo]:
+        partes, recorrido = [], []
+        for paso in detalle["loc"]:
+            if isinstance(paso, int):
+                partes.append(_nombre_del_elemento(datos, [*recorrido, paso]) or f"n.º {paso + 1}")
+            else:
+                partes.append(nombre_campo(str(paso)))
+            recorrido.append(paso)
+        donde = " › ".join(partes) or "El contenido"
+        tipo = detalle.get("type", "")
+        if tipo == "literal_error":
+            permitidos = (detalle.get("ctx") or {}).get("expected", "")
+            permitidos = permitidos.replace("'", "").replace(" or ", ", ")
+            que = f"«{detalle.get('input')}» no es un valor permitido; usa uno de estos: {permitidos}"
+        elif tipo in _TIPO_ESPERADO:
+            que = _TIPO_ESPERADO[tipo]
+        else:
+            que = str(detalle.get("msg", "no es válido"))
+        mensajes.append(f"{donde}: {que}.")
+    if len(error.errors()) > maximo:
+        mensajes.append(f"Y {len(error.errors()) - maximo} problemas más.")
+    return mensajes
+
+
 def _decodificar_si_es_json(valor):
     """Algunos modelos locales envían listas u objetos como texto JSON: se decodifican."""
     if isinstance(valor, str) and valor.strip()[:1] in ("[", "{"):
