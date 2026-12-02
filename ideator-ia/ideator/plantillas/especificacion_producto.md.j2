@@ -166,7 +166,7 @@ No se definieron reglas de negocio adicionales a los requisitos.
 {% endfor %}
 {% if e.indices %}
 
-Índices: {% for i in e.indices %}{{ "único " if i.unico else "" }}({{ i.columnas | join(", ") }}){{ " " ~ (i.metodo | upper) ~ (" " ~ i.operadores if i.operadores else "") if i.metodo else "" }}{{ " — " ~ i.descripcion if i.descripcion else "" }}{{ "; " if not loop.last else "" }}{% endfor %}
+Índices: {% for i in e.indices %}{{ "único " if i.unico else "" }}({{ i.columnas | join(", ") }}){{ " " ~ (i.metodo | upper) ~ (" " ~ i.operadores if i.operadores else "") if i.metodo else "" }}{{ " solo donde " ~ i.condicion if i.condicion else "" }}{{ " — " ~ i.descripcion if i.descripcion else "" }}{{ "; " if not loop.last else "" }}{% endfor %}
 
 {% endif %}
 {% if e.restricciones %}

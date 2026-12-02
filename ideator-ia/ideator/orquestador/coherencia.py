@@ -463,6 +463,9 @@ def cruces_con_pruebas_y_api(ar: ArtefactoArquitectura, api: ArtefactoApi, casos
 # Pruebas: cálculo del borde, clase «permiso» y datos de ejemplo
 # ---------------------------------------------------------------------------
 
+# T142: «403 CUENTA_RECHAZADA» (sin la palabra «código») también cita un código. Caso real: la prueba esperaba
+# CUENTA_RECHAZADA y el endpoint no lo documentaba; el chequeo no lo vio porque buscaba «código X».
+_HTTP_Y_CODIGO = re.compile(r"\b[1-5]\d\d\s*\(?\s*[«\"'`]?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b")
 _CODIGO_DE_ERROR_CITADO = re.compile(r"c[oó]digo(?:_error)?(?:\s+(?:es|=|:))?\s*[«\"'`]?\s*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)")
 
 
@@ -480,7 +483,8 @@ def problemas_codigos_de_error(api: ArtefactoApi, casos: list) -> list[Hallazgo]
         documentados = {r.codigo_error for r in ep.respuestas if r.codigo_error}
         if not documentados:
             continue
-        for citado in dict.fromkeys(_CODIGO_DE_ERROR_CITADO.findall(caso.entonces or "")):
+        citados = _CODIGO_DE_ERROR_CITADO.findall(caso.entonces or "") + _HTTP_Y_CODIGO.findall(caso.entonces or "")
+        for citado in dict.fromkeys(citados):
             if citado not in documentados:
                 salida.append((
                     "error",
@@ -644,7 +648,10 @@ def problemas_calculo(caso, cita: str | None = None) -> list[Hallazgo]:
 # estaban en el «Dado». T117 solo revisaba que la cuenta fuera aritméticamente cierta.
 
 _RECHAZO = re.compile(
-    r"\b4\d\d\b|rechaz|no se (crea|permite|acepta|guarda|registra|agenda|reserva)|no (permite|acepta|deja)|bloque|deneg"
+    r"\b4\d\d\b|rechaz|no se (crea|permite|acepta|guarda|registra|agenda|reserva)|no (permite|acepta|deja)|deneg"
+    # T141: «bloquea»/«bloqueado», no el sustantivo «bloque» (un bloque horario). Caso real (02-12): «el bloque cabe
+    # en el horario» se leía como rechazo, y «No es válido» como aceptación.
+    r"|\bbloque(a|an|ad[oa]s?|o)\b|\bno (es|son|sera|seran) valid[oa]s?\b|\bfuera de(l)? (rango|horario|plazo|limite)"
     r"|\bllen[oa]\b|excede|sobrepasa|invalid|\berror\b|no puede"
 )
 _ACEPTA = re.compile(
@@ -770,6 +777,17 @@ def problemas_clase(caso) -> list[Hallazgo]:
 _UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
+# T141: «'Cancha 1' a 'Cancha 4'» es un rango y «por ejemplo 'X', 'Y'» son ejemplos, no la lista de valores permitidos.
+# Caso real (corrida 02-12): el chequeo exigía que los datos de prueba usaran solo «Cancha 1» o «Cancha 4».
+_RANGO_O_EJEMPLO = re.compile(
+    r"(?:'[^',]+'|\"[^\",]+\")\s*(a|al|hasta|-|–|…|\.\.\.?)\s*['\"]|\b(ej|ejemplo|ejemplos|etc)\b", re.IGNORECASE
+)
+
+
+def _no_es_lista(frase: str) -> bool:
+    return bool(_RANGO_O_EJEMPLO.search(frase))
+
+
 def valores_permitidos(entidad, atributo) -> set[str] | None:
     """Los valores que una restricción o la descripción de un atributo permiten, si los enumera entre comillas."""
     nombre = re.escape(atributo.nombre)
@@ -781,7 +799,7 @@ def valores_permitidos(entidad, atributo) -> set[str] | None:
             if otros:
                 continue
             valores = {a or b for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", frase)}
-            if len(valores) >= 2:
+            if len(valores) >= 2 and not _no_es_lista(frase):
                 return valores
     return None
 
@@ -871,6 +889,17 @@ _URL_BASE = re.compile(
 _ESQUEMAS_BD = ("postgres", "postgresql", "mysql", "mariadb", "mongodb")
 
 
+# T141: la base de pruebas suele llamarse distinto a propósito (app_test) y la crean las propias pruebas. Caso real
+# (corrida 02-12): «DATABASE_URL_TEST … /reservas_test» se marcaba como «no calza con la base db» y bloqueaba
+# generar los documentos aunque la IA explicó cómo se crea. Usuario y contraseña se siguen comparando.
+_PRUEBAS_EN_NOMBRE = re.compile(r"(^|[_-])(TEST|TESTS|TESTING|PRUEBA|PRUEBAS)([_-]|$)", re.IGNORECASE)
+_PRUEBAS_EN_BASE = re.compile(r"(^|[_-])(test|tests|testing|prueba|pruebas)$", re.IGNORECASE)
+
+
+def _es_base_de_pruebas(variable: str, base: str) -> bool:
+    return bool(_PRUEBAS_EN_NOMBRE.search(variable) or _PRUEBAS_EN_BASE.search(base))
+
+
 def _palabras_nombre(texto: str) -> set[str]:
     return {p for p in re.split(r"[^a-z0-9]+", _norma(texto)) if len(p) >= 3}
 
@@ -951,7 +980,7 @@ def problemas_arranque(ar: ArtefactoArquitectura, nombre_producto: str | None = 
                 distintos.append(f"el usuario «{coincidencia.group('usuario')}» (la base crea «{usuario_bd}»)")
             if clave_bd is not None and coincidencia.group("clave") is not None and coincidencia.group("clave") != clave_bd:
                 distintos.append("la contraseña (no es la de POSTGRES_PASSWORD)")
-            if coincidencia.group("base") and coincidencia.group("base") != nombre_bd:
+            if coincidencia.group("base") and coincidencia.group("base") != nombre_bd and not _es_base_de_pruebas(v.nombre, coincidencia.group("base")):
                 distintos.append(f"la base «{coincidencia.group('base')}» (se crea «{nombre_bd}»; fíjala con POSTGRES_DB)")
             if distintos:
                 salida.append((

@@ -140,6 +140,13 @@ class Indice(Base):
     operadores: str | None = Field(
         default=None, description="Clase de operadores del índice, ej. 'gin_trgm_ops' para trigramas con pg_trgm."
     )
+    condicion: str | None = Field(
+        default=None,
+        description=(
+            "Solo para un índice parcial (que vale para algunas filas): la condición SQL, sin WHERE, ej. "
+            "\"estado IN ('activo', 'pendiente')\". Sin condición, el índice aplica a todas las filas (T142)."
+        ),
+    )
     descripcion: str | None = None
 
 

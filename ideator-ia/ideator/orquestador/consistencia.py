@@ -22,7 +22,7 @@ from ideator.esquemas.artefactos import (
 )
 from ideator.esquemas.comunes import ORDEN_ETAPAS, Etapa
 from ideator.esquemas.proyecto import Proyecto
-from ideator.orquestador import coherencia, pantallas
+from ideator.orquestador import coherencia, pantallas, vacios
 
 
 @dataclass
@@ -286,7 +286,10 @@ def _frontend(f: ArtefactoFrontend, a: ArtefactoApi) -> list[Problema]:
             if extremo.upper().startswith("PANT") and extremo not in pantallas:
                 problemas.append(Problema("error", e, f"La navegación {nav.desde} → {nav.hacia} usa la pantalla inexistente '{extremo}'."))
     usados = {ac.endpoint for pa in f.pantallas for ac in pa.acciones if ac.endpoint}
-    for ep in sorted(endpoints - usados):
+    # T142: una acción de una persona (endpoint con roles que cambia datos) sin pantalla es un error, no un aviso.
+    sin_pantalla, senalados = vacios.acciones_sin_pantalla(a, f)
+    problemas += _hallazgos(e, sin_pantalla)
+    for ep in sorted(endpoints - usados - senalados):
         problemas.append(Problema("advertencia", e, f"{ep} no se usa en ninguna pantalla."))
     return problemas
 
@@ -320,10 +323,27 @@ def _alcance(proyecto: Proyecto) -> dict[str, list[tuple[str, str]]]:
 
 def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
     """Problemas de una etapa, comparada con las etapas anteriores."""
+    problemas = _verificar_etapa(proyecto, etapa)
+    if etapa != Etapa.REVISION:
+        # T141: una contradicción resuelta con «Vale lo nuevo» cuya cita de «antes» sigue en esta etapa.
+        from ideator.orquestador.contradicciones import elecciones_sin_aplicar
+
+        problemas += [
+            Problema("error", etapa, texto)
+            for texto in elecciones_sin_aplicar(proyecto.preguntas, etapa, proyecto.etapas[etapa].artefacto)
+        ]
+    return problemas
+
+
+def _verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
     if etapa == Etapa.PRODUCTO:
         return _producto(proyecto.artefacto(Etapa.PRODUCTO))
     if etapa == Etapa.DATOS:
-        return _datos(proyecto.artefacto(Etapa.DATOS)) + _hallazgos(etapa, _alcance(proyecto)["datos"])
+        return (
+            _datos(proyecto.artefacto(Etapa.DATOS))
+            + _hallazgos(etapa, _alcance(proyecto)["datos"])
+            + _hallazgos(etapa, vacios.indices_parciales(proyecto.artefacto(Etapa.DATOS)))  # T142
+        )
     if etapa == Etapa.API:
         api, datos, producto = (proyecto.artefacto(e) for e in (Etapa.API, Etapa.DATOS, Etapa.PRODUCTO))
         return (
@@ -332,6 +352,8 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
             + _hallazgos(etapa, coherencia.problemas_ejemplos(api))
             + _hallazgos(etapa, _alcance(proyecto)["api"])
             + _hallazgos(etapa, pantallas.problemas_api_sin_lectura(api))  # T137 (error 10)
+            + _hallazgos(etapa, vacios.valores_fuera_de_restriccion(datos, api))  # T142
+            + _hallazgos(etapa, vacios.respuestas_sin_codigo(api))  # T142
         )
     if etapa == Etapa.FRONTEND:
         frontend = proyecto.artefacto(Etapa.FRONTEND)
@@ -368,8 +390,22 @@ def verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
         # T137 (error 9): lo que llegaría contradictorio o repetido a los .md (ver orquestador/documentos.py).
         from ideator.orquestador.documentos import problemas_documentos
 
-        return _hallazgos(etapa, problemas_documentos(proyecto))
+        return _hallazgos(etapa, problemas_documentos(proyecto)) + _hallazgos(etapa, _cruces_t142(proyecto))
     return []
+
+
+def _cruces_t142(proyecto: Proyecto) -> list[tuple[str, str]]:
+    """T142: en la Revisión se agregan endpoints, estados y pruebas de cualquier etapa (caso real: el rechazo de
+    cuentas, con su estado nuevo y sus pruebas, nació en la Revisión). Los cruces entre etapas se repiten aquí."""
+    datos, api, frontend, pruebas = (proyecto.artefacto(e) for e in (Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.PRUEBAS))
+    return (
+        vacios.valores_fuera_de_restriccion(datos, api)
+        + vacios.indices_parciales(datos)
+        + vacios.acciones_sin_pantalla(api, frontend)[0]
+        + [h for h in vacios.respuestas_sin_codigo(api) if h[0] == "error"]
+        + coherencia.problemas_codigos_de_error(api, pruebas.casos)
+        + vacios.registros_vencidos(datos, pruebas.casos, pruebas.datos_prueba)
+    )
 
 
 def verificar_todo(proyecto: Proyecto) -> list[Problema]:

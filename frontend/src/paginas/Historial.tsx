@@ -86,7 +86,7 @@ export function ListaCambios({ cambios, omitidos = 0 }: { cambios: CambioVisible
           <ul className="lista-cambios">{cambios.slice(VISIBLES).map((c, i) => item(c, i + VISIBLES))}</ul>
         </details>
       )}
-      {omitidos > 0 && <p className="pequeno secundario">…y {omitidos} cambios más que no se guardaron en el detalle.</p>}
+      {omitidos > 0 && <p className="pequeno secundario">…y {omitidos} cambios más, también guardados: están en «Lo definido».</p>}
     </>
   );
 }

@@ -159,7 +159,9 @@ def ddl_sql(datos: ArtefactoDatos) -> str:
             usando = f" USING {metodo}" if metodo and metodo != "btree" else ""
             operadores = f" {indice.operadores.strip()}" if indice.operadores else ""
             columnas = ", ".join(f"{c}{operadores}" for c in indice.columnas)
-            bloque += f"\nCREATE {unico}INDEX {nombre} ON {entidad.nombre}{usando} ({columnas});"
+            condicion = (indice.condicion or "").strip().removeprefix("WHERE ").removeprefix("where ").strip()
+            donde = f" WHERE {condicion}" if condicion else ""  # T142: índice parcial
+            bloque += f"\nCREATE {unico}INDEX {nombre} ON {entidad.nombre}{usando} ({columnas}){donde};"
         bloques.append(bloque)
     extensiones = "\n".join(f"CREATE EXTENSION IF NOT EXISTS {e.strip()};" for e in datos.extensiones if e.strip())
     return "\n\n".join(([extensiones] if extensiones else []) + bloques)

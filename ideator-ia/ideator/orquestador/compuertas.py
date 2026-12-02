@@ -13,6 +13,7 @@ from __future__ import annotations
 from ideator.esquemas.comunes import NOMBRES_ETAPA, ORDEN_ETAPAS, EstadoEtapa, Etapa
 from ideator.esquemas.proyecto import Proyecto
 from ideator.orquestador.consistencia import verificar_etapa
+from ideator.orquestador.contradicciones import AVISO_ELECCION
 
 
 # Datos que los documentos finales necesitan sí o sí. Antes de T56 solo se revisaban al llegar a la
@@ -167,7 +168,11 @@ def no_se_aceptan_a_mano(proyecto: Proyecto, etapa: Etapa) -> set[str]:
     textos = set(faltan_para_documentos(proyecto, etapa))
     textos.update(t for t in checklist(proyecto, etapa) if es_obligatorio(t))
     if etapa in ETAPAS_ERRORES_OBLIGATORIOS:
-        textos.update(p.descripcion for p in verificar_etapa(proyecto, etapa) if p.severidad == "error")
+        textos.update(
+            p.descripcion for p in verificar_etapa(proyecto, etapa)
+            # T141: el aviso de una elección sin aplicar se puede dar por cumplido (la cita pudo quedar a propósito).
+            if p.severidad == "error" and not p.descripcion.startswith(AVISO_ELECCION)
+        )
     return textos
 
 

@@ -424,6 +424,10 @@ def problemas_pruebas(proyecto: Proyecto) -> list[tuple[str, str]]:
         problemas.extend(coherencia.problemas_clase(caso))
     problemas.extend(coherencia.problemas_datos_prueba(proyecto.artefacto(Etapa.DATOS), pruebas.datos_prueba))
     problemas.extend(coherencia.problemas_codigos_de_error(proyecto.artefacto(Etapa.API), pruebas.casos))
+    # T142: un registro de ejemplo que, a la hora simulada, ya venció.
+    from ideator.orquestador.vacios import registros_vencidos
+
+    problemas.extend(registros_vencidos(proyecto.artefacto(Etapa.DATOS), pruebas.casos, pruebas.datos_prueba))
 
     # Sobreajuste: dos pruebas del mismo origen con los mismos datos prueban lo mismo dos veces.
     por_datos: dict[tuple[str, str], list[str]] = {}

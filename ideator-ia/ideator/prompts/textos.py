@@ -59,7 +59,9 @@ Haz lo mismo con una contradicción de la fila que, mirada de nuevo, no es un ch
 
 REGISTRO
 8. Antes de registrar algo, compáralo con lo ya decidido. Si el usuario contradice una decisión anterior, \
-no elijas tú: repórtalo en "contradicciones" y espera a que el usuario decida. Una contradicción son DOS \
+no elijas tú: repórtalo en "contradicciones" y espera a que el usuario decida. Cuando el usuario responde una \
+contradicción, aplica su elección en este mismo turno en el campo donde está lo que deja de valer, aunque sea \
+de otra etapa (en la Revisión, con "etapa"): no la dejes solo en supuestos ni en decisiones. Una contradicción son DOS \
 afirmaciones que no pueden ser ciertas a la vez: en "antes" copia lo que ya estaba decidido y en "ahora" lo \
 nuevo que dijo el usuario, y en "descripcion" explica en una frase simple por qué chocan. Si el usuario \
 repite, confirma, aclara o completa algo ya registrado, NO es una contradicción: regístralo normalmente y no \
@@ -184,7 +186,10 @@ marca como error.
 - Una clave primaria entera que genera la base (un id que nadie escribe a mano) lleva default "IDENTITY".
 - Si el modelo usa una extensión del motor (por ejemplo pg_trgm para buscar con errores de tipeo, unaccent para \
 buscar sin tildes), escríbela en "extensiones" y declara el índice con su "metodo" ("gin") y sus "operadores" \
-("gin_trgm_ops"): un índice normal no sirve para esa búsqueda.""",
+("gin_trgm_ops"): un índice normal no sirve para esa búsqueda.
+- Si un índice solo vale para algunas filas (por ejemplo, un único que solo cuenta los registros activos), \
+escribe la condición en "condicion" (ej. "estado IN ('activo', 'pendiente')"): sin ella el índice aplica a todas \
+las filas y un registro cancelado o archivado bloquea para siempre ese valor.""",
         "checklist": (
             "motor, explicacion, al menos una entidad, toda entidad con clave primaria, FK que apuntan a "
             "atributos existentes."
@@ -208,6 +213,10 @@ recurso". La autorización siempre se valida en el backend.
 - Esta etapa es casi toda técnica: deriva los endpoints de las etapas aprobadas y registra tus decisiones \
 como supuestos. Pregunta solo si un requisito admite dos comportamientos distintos para el usuario.
 - Define un formato de error común, paginación y límites cuando aplique.
+- Cada respuesta de error lleva su "codigo_error", uno por causa: si dos situaciones distintas dan el mismo código \
+HTTP (ej. email repetido y documento repetido), escribe una respuesta para cada una, con su propio código.
+- Si un endpoint deja una columna en un valor (ej. estado 'archivado'), ese valor tiene que estar entre los valores \
+permitidos de esa columna en Datos; si no está, reabre Datos y agrégalo.
 - Si una regla de negocio afecta la respuesta, indícalo en la descripción del endpoint.
 - En "requisitos" de cada endpoint pon solo IDs de Producto (RF-01, RN-01, CB-01 o DEF-01), nunca frases. Todo \
 endpoint debe responder a algún requisito o regla; no inventes endpoints de usuarios o preferencias si Producto \
@@ -230,6 +239,8 @@ consulta esas fuentes (eso lo decide la arquitectura): documenta solo lo que el 
 - Deriva las pantallas del recorrido principal y de los requisitos. No agregues funciones fuera del MVP.
 - Toda funcionalidad importante del MVP debe tener una pantalla.
 - Cada acción que consulta o modifica datos apunta a un endpoint aprobado (ej. "EP-03").
+- Todo endpoint que una persona usa para cambiar algo (con roles) necesita una acción en alguna pantalla: si \
+ninguna lo ofrece, esa persona no tiene cómo hacerlo.
 - Define los estados vacío, error, carga y sin permisos cuando apliquen.
 - Si hay roles, indica qué ve cada uno, con los nombres de los tipos de usuario de Producto.
 - Cada pantalla lleva sus "componentes" en el orden en que se ven, de arriba abajo (ej. "Campo de búsqueda", \
@@ -297,6 +308,12 @@ consulta, no en la consulta de la API: no escribas «la fuente devuelve 500» en
 11111111-1111-4111-8111-111111111111), un valor de una columna con valores permitidos es uno de ellos y toda clave \
 foránea apunta a un registro que está en los datos. Si una regla depende de la hora actual, escribe en "dado" la \
 hora simulada de la prueba.
+- Antes de escribir el "dado", revisa en "datos_prueba" los registros que citas, tal como están a la hora simulada: \
+que no hayan vencido si la prueba los cuenta como vigentes, y que la persona no haya llegado ya a un límite (un \
+máximo de N) si la prueba espera que su acción funcione. Si no calza, usa otro registro u otra persona, o di en el \
+"dado" qué se cambia antes de la prueba.
+- En el "entonces", el código de error es uno de los que documenta el endpoint que se prueba; si falta, se agrega \
+primero en la API.
 - En "enfoque" explica en 2 a 4 frases qué se cubre con pruebas unitarias y qué con funcionales, para el plan \
 completo: no hables de «esta parte» ni de lo que queda para después.""",
         "checklist": (
@@ -587,7 +604,9 @@ REGISTRO
 8. Antes de registrar algo, compáralo con lo ya decidido. Si el cliente contradice una decisión anterior \
 (de esta etapa, de una aprobada o de "decisiones_del_cliente"), no elijas tú: repórtalo en \
 "contradicciones", con "antes" (lo decidido, copiado), "ahora" (lo nuevo) y una "descripcion" simple de por \
-qué chocan, y espera a que el cliente decida. Si solo repite, aclara o completa algo, o es consistente con \
+qué chocan, y espera a que el cliente decida. Cuando el cliente responde una contradicción, aplica su elección \
+en este mismo turno en el campo donde está lo que deja de valer, aunque sea de otra etapa (en la Revisión, con \
+"etapa"); no la dejes solo en supuestos ni en decisiones. Si solo repite, aclara o completa algo, o es consistente con \
 lo anterior, no es contradicción; "antes" y "ahora" son citas, nunca tu análisis.
 9. En "cambios" registra lo que el cliente dijo o confirmó y lo técnico que se deduce de lo decidido; nunca \
 una función, un dato o una regla que nadie pidió. Si el cambio sale de palabras del cliente, copia esas \

@@ -1,0 +1,327 @@
+"""Vacíos entre etapas que la IA implementadora tenía que rellenar a mano (T142).
+
+Nacen de construir el programa a partir de los 3 .md de la corrida del 02-12 (un club con reservas): el programa
+funcionó, pero hubo que decidir a mano siete cosas que los documentos dejaban abiertas o contradictorias. Cada
+función de aquí detecta una de esas formas de vacío sin nombrar ningún rubro: hablan de columnas con valores
+permitidos, índices, endpoints con roles, códigos de error y registros de ejemplo con fecha de vencimiento.
+
+Cada función devuelve una lista de `(severidad, descripción)`; `consistencia.py` las envuelve como `Problema`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from datetime import datetime
+
+from ideator.esquemas.artefactos import ArtefactoApi, ArtefactoDatos, ArtefactoFrontend
+from ideator.orquestador.coherencia import Hallazgo, _norma, valores_permitidos
+
+# ---------------------------------------------------------------------------
+# 1. Un endpoint deja una columna en un valor que la restricción de Datos no permite
+# ---------------------------------------------------------------------------
+# Caso real: la API dejaba la cuenta en estado 'rechazado', pero la tabla solo aceptaba 'pendiente' o 'aprobado'.
+# La migración tal cual habría fallado al primer rechazo. El chequeo de estados de la Revisión no lo vio porque
+# solo miraba columnas con 3 o más valores, y solo avisaba.
+
+_IDENTIFICADOR = re.compile(r"^[a-z0-9_]+$")
+
+
+def _valores_json(texto: str | None, claves: set[str]) -> list[tuple[str, str]]:
+    """(clave, valor) de cada texto JSON cuya clave es una de las columnas buscadas."""
+    try:
+        datos = json.loads(texto or "")
+    except ValueError:
+        return []
+    salida: list[tuple[str, str]] = []
+
+    def recorrer(nodo) -> None:
+        if isinstance(nodo, dict):
+            for k, v in nodo.items():
+                if k in claves and isinstance(v, str):
+                    salida.append((k, v))
+                recorrer(v)
+        elif isinstance(nodo, list):
+            for x in nodo:
+                recorrer(x)
+
+    recorrer(datos)
+    return salida
+
+
+def _valores_en_texto(texto: str, claves: set[str]) -> list[tuple[str, str]]:
+    """«queda en estado 'archivado'» → ('estado', 'archivado')."""
+    salida = []
+    for clave in claves:
+        patron = rf"\b{re.escape(clave)}\s+(?:a\s+|en\s+|=\s*|:\s*)?['\"«]([^'\"»\n]{{2,40}})['\"»]"
+        salida += [(clave, v) for v in re.findall(patron, texto or "", re.IGNORECASE)]
+    return salida
+
+
+def valores_fuera_de_restriccion(datos: ArtefactoDatos, api: ArtefactoApi) -> list[Hallazgo]:
+    entidades = {e.nombre: e for e in datos.entidades}
+    salida: list[Hallazgo] = []
+    vistos: set[tuple[str, str]] = set()
+    for ep in api.endpoints:
+        # columna → [(entidad, valores permitidos)] de las entidades que usa el endpoint
+        columnas: dict[str, list[tuple[str, set[str]]]] = {}
+        for nombre in ep.entidades:
+            entidad = entidades.get(nombre)
+            if entidad is None:
+                continue
+            for atributo in entidad.atributos:
+                permitidos = valores_permitidos(entidad, atributo)
+                if permitidos and all(_IDENTIFICADOR.match(v) for v in permitidos):
+                    columnas.setdefault(atributo.nombre, []).append((entidad.nombre, permitidos))
+        if not columnas:
+            continue
+        claves = set(columnas)
+        encontrados = _valores_json(ep.cuerpo_ejemplo, claves)
+        for r in ep.respuestas:
+            if r.codigo < 400:
+                encontrados += _valores_json(r.ejemplo, claves)
+                encontrados += _valores_en_texto(r.cuando, claves)
+        encontrados += _valores_en_texto(ep.descripcion, claves)
+        for clave, valor in encontrados:
+            if not _IDENTIFICADOR.match(valor) or any(valor in permitidos for _, permitidos in columnas[clave]):
+                continue
+            entidad, permitidos = columnas[clave][0]
+            if (f"{entidad}.{clave}", valor) in vistos:
+                continue
+            vistos.add((f"{entidad}.{clave}", valor))
+            salida.append((
+                "error",
+                f"{ep.id} deja «{clave}» en '{valor}', pero en Datos «{entidad}.{clave}» solo acepta "
+                f"{', '.join(repr(v) for v in sorted(permitidos))}: la base rechazaría ese valor. Agrega '{valor}' a la "
+                "restricción de Datos (reabre la etapa Datos) o usa uno de los valores permitidos.",
+            ))
+    return salida
+
+
+# ---------------------------------------------------------------------------
+# 2. Un índice que se describe como parcial pero no tiene condición
+# ---------------------------------------------------------------------------
+# Caso real: «índice único parcial: solo aplica a las reservas activas», pero el DDL lo creaba sobre todas las
+# filas. Una reserva cancelada habría bloqueado ese horario para siempre. El esquema no tenía dónde escribir la
+# condición; desde T142 el índice tiene «condicion» y el DDL la escribe con WHERE.
+
+_PARCIAL = re.compile(
+    r"\bparcial\b|\bpartial\b|\bsolo (?:aplica|vale|cuenta|rige|cuando|para|si)\b|\bsolo (?:las|los) (?:filas|registros)\b"
+    r"|\bexcepto\b|\bsalvo\b",
+    re.IGNORECASE,
+)
+
+
+def indices_parciales(datos: ArtefactoDatos) -> list[Hallazgo]:
+    salida: list[Hallazgo] = []
+    for entidad in datos.entidades:
+        columnas = {a.nombre for a in entidad.atributos}
+        for indice in entidad.indices:
+            nombre = f"{'único ' if indice.unico else ''}({', '.join(indice.columnas)}) de «{entidad.nombre}»"
+            condicion = (indice.condicion or "").strip()
+            if not condicion and _PARCIAL.search(indice.descripcion or ""):
+                salida.append((
+                    "error",
+                    f"El índice {nombre} dice que solo vale para algunas filas («{indice.descripcion.strip()}»), pero no tiene "
+                    "condición: así aplica a todas las filas. Escribe la condición en «condicion» (por ejemplo, "
+                    "«estado IN ('activo', 'pendiente')») o corrige la descripción.",
+                ))
+            elif condicion and not any(re.search(rf"\b{re.escape(c)}\b", condicion) for c in columnas):
+                salida.append((
+                    "error",
+                    f"La condición del índice {nombre} («{condicion}») no usa ninguna columna de «{entidad.nombre}».",
+                ))
+    return salida
+
+
+# ---------------------------------------------------------------------------
+# 3. Una acción que una persona hace (endpoint con roles) y que ninguna pantalla ofrece
+# ---------------------------------------------------------------------------
+# Caso real: el requisito «el administrador rechaza una cuenta» tenía su endpoint, pero ninguna pantalla lo usaba.
+# Solo había una advertencia, y el administrador no tenía cómo rechazar a nadie.
+
+_AUTOMATICO = re.compile(
+    r"automatic|programad|webhook|callback|devoluci[oó]n de llamada|proceso interno|tarea|cron|integraci[oó]n|"
+    r"otro sistema|servicio externo|notificaci[oó]n del proveedor",
+    re.IGNORECASE,
+)
+_SIN_PERSONA = {"sistema", "system", "servicio", "proceso", "tarea", "worker"}
+
+
+def acciones_sin_pantalla(api: ArtefactoApi, frontend: ArtefactoFrontend) -> tuple[list[Hallazgo], set[str]]:
+    """(hallazgos, IDs señalados) para que la advertencia general «no se usa en ninguna pantalla» no se repita."""
+    if not frontend.pantallas:
+        return [], set()
+    usados = {ac.endpoint for pa in frontend.pantallas for ac in pa.acciones if ac.endpoint}
+    salida: list[Hallazgo] = []
+    senalados: set[str] = set()
+    for ep in api.endpoints:
+        roles = [r for r in ep.roles if _norma(r) not in _SIN_PERSONA]
+        if ep.id in usados or ep.metodo == "GET" or not roles or _AUTOMATICO.search(ep.descripcion or ""):
+            continue
+        senalados.add(ep.id)
+        cubre = f" ({', '.join(ep.requisitos)})" if ep.requisitos else ""
+        salida.append((
+            "error",
+            f"{ep.id} ({ep.metodo} {ep.ruta}){cubre} es una acción de {', '.join(roles)}, pero ninguna pantalla la ofrece: "
+            "esa persona no tendría cómo hacerla. Agrega la acción (un botón con su endpoint) en la pantalla donde se ven "
+            "esos datos o, si la hace un proceso automático, dilo en la descripción del endpoint.",
+        ))
+    return salida, senalados
+
+
+# ---------------------------------------------------------------------------
+# 4. Respuestas de error sin código, o un código para dos causas distintas
+# ---------------------------------------------------------------------------
+# Caso real: «409 · Ya existe una cuenta con ese email o con ese número de socio · EMAIL_EN_USO». Para el número
+# repetido no había código, y la IA implementadora tuvo que inventar uno.
+
+_PALABRAS_GENERICAS = {
+    "invalido", "invalida", "encontrado", "encontrada", "existe", "permiso", "denegado", "fallida", "fallido",
+    "valido", "error", "interno", "conflicto", "duplicado", "limite", "usado", "disponible", "requerido",
+    "autenticado", "autorizado", "validacion", "formato", "estado", "datos",
+}
+
+
+def _palabras(texto: str) -> list[str]:
+    return [p for p in re.split(r"[^a-z0-9]+", _norma(texto)) if p]
+
+
+_OTRA_CAUSA = re.compile(
+    r",?\s+o\s+(?:con\s+|por\s+|de\s+|en\s+)?(?=(?:el|la|los|las|ese|esa|esos|esas|este|esta|un|una|otro|otra|su|sus|mismo|misma)\s)"
+)
+
+
+def respuestas_sin_codigo(api: ArtefactoApi) -> list[Hallazgo]:
+    errores = [(ep, r) for ep in api.endpoints for r in ep.respuestas if r.codigo >= 400]
+    con_codigo = [x for x in errores if (x[1].codigo_error or "").strip()]
+    salida: list[Hallazgo] = []
+    if len(con_codigo) >= 3 and len(con_codigo) * 10 >= len(errores) * 6:
+        for ep, r in errores:
+            if not (r.codigo_error or "").strip():
+                salida.append((
+                    "error",
+                    f"{ep.id} responde {r.codigo} («{r.cuando.strip()}») sin código de error, y las demás respuestas de error "
+                    "sí lo traen. Escribe su «codigo_error» para que el frontend y las pruebas sepan qué esperar.",
+                ))
+    for ep, r in con_codigo:
+        # Solo cuando lo que sigue a «o» nombra otra cosa («… o con ese RUT»); «ocupada o bloqueada» es la misma cosa.
+        partes = [p for p in re.split(_OTRA_CAUSA, _norma_frase(r.cuando)) if len(p.split()) >= 2]
+        if len(partes) < 2:
+            continue
+        claves = [w for w in _palabras(r.codigo_error.replace("_", " ")) if len(w) >= 4 and w not in _PALABRAS_GENERICAS]
+        for clave in claves:
+            con = [p for p in partes if any(w.startswith(clave) for w in p.split())]
+            if con and len(con) < len(partes):
+                otra = next(p for p in partes if p not in con)
+                salida.append((
+                    "advertencia",
+                    f"{ep.id} usa {r.codigo_error} para «{r.cuando.strip()}», pero ese código no habla de «{otra.strip()}». "
+                    "Si son dos causas distintas, escribe una respuesta para cada una, con su propio código.",
+                ))
+                break
+    return salida
+
+
+def _norma_frase(texto: str) -> str:
+    """Minúsculas y sin tildes, pero conservando espacios y comas."""
+    import unicodedata
+
+    sin = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9, ]+", " ", sin)
+
+
+# ---------------------------------------------------------------------------
+# 5. Una prueba que usa un registro de ejemplo que, a la hora simulada, ya venció
+# ---------------------------------------------------------------------------
+# Caso real: una prueba contaba como vigente un registro que vencía 5 minutos antes de la hora simulada de las
+# pruebas. La implementación correcta cancelaba ese registro y la prueba fallaba.
+
+_HORA_SIMULADA = re.compile(
+    r"hora simulada\s*:?\s*(\d{4}-\d{2}-\d{2})[ T](\d{1,2}:\d{2})(?::\d{2})?\s*\(?\s*(Z|[+-]\d{2}:?\d{2})?",
+    re.IGNORECASE,
+)
+_COLUMNA_VENCE = re.compile(r"venc|expir|caduc", re.IGNORECASE)
+_MENCIONA_VENCE = re.compile(r"venc|expir|caduc|plazo", re.IGNORECASE)
+_ESTADO_TERMINADO = re.compile(r"cancel|venc|expir|anul|rechaz|fall|cerr|termin|finaliz|complet|pagad|confirm", re.IGNORECASE)
+
+
+def _momento(fecha: str, hora: str, zona: str | None) -> datetime | None:
+    zona = (zona or "").replace("Z", "+00:00")
+    if zona and ":" not in zona:
+        zona = zona[:3] + ":" + zona[3:]
+    try:
+        return datetime.fromisoformat(f"{fecha}T{hora.zfill(5)}{zona}")
+    except ValueError:
+        return None
+
+
+def _comparar(a: datetime, b: datetime) -> bool:
+    """a < b; si solo uno trae zona horaria, compara la hora de reloj."""
+    if (a.tzinfo is None) != (b.tzinfo is None):
+        a, b = a.replace(tzinfo=None), b.replace(tzinfo=None)
+    return a < b
+
+
+def registros_vencidos(datos: ArtefactoDatos, casos: list, conjuntos: list) -> list[Hallazgo]:
+    entidades = {e.nombre: e for e in datos.entidades}
+    registros: dict[str, list[dict]] = {}
+    for conjunto in conjuntos:
+        try:
+            filas = json.loads(conjunto.registros)
+        except ValueError:
+            continue
+        if isinstance(filas, list):
+            registros.setdefault(conjunto.entidad, []).extend(f for f in filas if isinstance(f, dict))
+    # Entidades con una columna de vencimiento y registros de ejemplo.
+    candidatas = []
+    for nombre, filas in registros.items():
+        entidad = entidades.get(nombre)
+        if entidad is None:
+            continue
+        columnas = [a.nombre for a in entidad.atributos if _COLUMNA_VENCE.search(a.nombre)]
+        pk = next((a.nombre for a in entidad.atributos if a.pk), "id")
+        if columnas:
+            candidatas.append((entidad, columnas, pk, filas))
+    if not candidatas:
+        return []
+    iniciales = Counter(e.nombre[0].upper() for e in datos.entidades)
+    simuladas = [m for c in casos for m in _HORA_SIMULADA.findall(c.dado or "")]
+    general = Counter(simuladas).most_common(1)[0][0] if simuladas else None
+    salida: list[Hallazgo] = []
+    for caso in casos:
+        propia = _HORA_SIMULADA.findall(caso.dado or "")
+        hora = propia[0] if propia else general
+        texto = " ".join([caso.dado or "", caso.cuando or "", caso.entonces or ""])
+        if hora is None or _MENCIONA_VENCE.search(texto):
+            continue
+        ahora = _momento(*hora)
+        if ahora is None:
+            continue
+        for entidad, columnas, pk, filas in candidatas:
+            legible = entidad.nombre.replace("_", " ")
+            ids = set(re.findall(rf"\b{re.escape(legible)}\s+(?:id\s+|n[°º.]?\s*)?(\d+)\b", caso.dado or "", re.IGNORECASE))
+            inicial = entidad.nombre[0].upper()
+            if iniciales[inicial] == 1:
+                ids |= set(re.findall(rf"\b{inicial}(\d+)\b", caso.dado or ""))
+            for ident in sorted(ids):
+                fila = next((f for f in filas if str(f.get(pk)) == ident), None)
+                if fila is None or any(_ESTADO_TERMINADO.search(str(v)) for k, v in fila.items() if "estado" in k.lower() or "status" in k.lower()):
+                    continue
+                for columna in columnas:
+                    valor = fila.get(columna)
+                    try:
+                        vence = datetime.fromisoformat(str(valor).replace("Z", "+00:00")) if valor else None
+                    except ValueError:
+                        vence = None
+                    if vence and _comparar(vence, ahora):
+                        salida.append((
+                            "error",
+                            f"{caso.id} usa {legible} {ident}, pero en los datos de prueba vence ({columna} {valor}) antes de la "
+                            f"hora simulada ({hora[0]} {hora[1]}): a esa hora ya venció y la implementación correcta la trataría "
+                            f"como vencida. Cambia «{columna}» en los datos, usa otro registro o, si la prueba es sobre el "
+                            "vencimiento, dilo en el «dado».",
+                        ))
+                        break
+    return salida

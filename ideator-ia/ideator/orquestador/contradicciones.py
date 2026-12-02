@@ -154,3 +154,50 @@ def correccion_del_mismo_mensaje(c: ContradiccionDetectada, mensaje: str | None,
     if not antes:
         return True
     return not any(len(antes & _raices(t)) / len(antes) >= COBERTURA_DEL_MENSAJE for t in textos_previos)
+
+
+# ---------------------------------------------------------------------------
+# T141: la elección «Vale lo nuevo» tiene que quedar aplicada donde estaba lo anterior
+# ---------------------------------------------------------------------------
+# Caso real (corrida 02-12, Revisión final): el cliente eligió «Vale lo nuevo: la cuenta rechazada queda en estado
+# 'rechazado'» frente a «estado debe ser 'pendiente' o 'aprobado'». La IA lo anotó en decisiones y supuestos, pero
+# la restricción de la tabla en Datos siguió igual, y el documento final traía las dos cosas. Ahora, si la cita de
+# «antes» sigue en lo definido de alguna etapa, esa etapa tiene un pendiente que lo dice.
+
+AVISO_ELECCION = "Elegiste «lo nuevo» en"
+# Una cita más corta que esto se parece por casualidad a cualquier texto.
+LARGO_MINIMO_CITA = 20
+_CITAS = re.compile(r"Antes: «(?P<antes>.+?)»\. Ahora: «(?P<ahora>.+?)»\.", re.DOTALL)
+
+
+def _texto_de(valor) -> str:
+    if isinstance(valor, dict):
+        return " | ".join(_texto_de(v) for v in valor.values())
+    if isinstance(valor, list):
+        return " | ".join(_texto_de(v) for v in valor)
+    return "" if valor is None else str(valor)
+
+
+def elecciones_sin_aplicar(preguntas, etapa, artefacto: dict) -> list[str]:
+    """Contradicciones respondidas con «Vale lo nuevo» cuya cita de «antes» sigue en el artefacto de `etapa`."""
+    texto = f" {_simple(_texto_de(artefacto))} "
+    salida: list[str] = []
+    for p in preguntas:
+        if p.origen != "contradiccion" or p.estado.value != "respondida":
+            continue
+        if not _simple(p.respuesta or "").startswith("vale lo nuevo"):
+            continue
+        citas = _CITAS.search(p.motivo or "")
+        if not citas:
+            continue
+        antes = _simple(citas.group("antes"))
+        if len(antes) < LARGO_MINIMO_CITA or len(antes.split()) < 4:
+            continue
+        if f" {antes} " in texto:
+            from ideator.esquemas.comunes import NOMBRES_ETAPA
+
+            salida.append(
+                f"{AVISO_ELECCION} {p.id}, pero {NOMBRES_ETAPA[etapa]} todavía dice «{citas.group('antes').strip()}». "
+                f"Cámbialo para que diga lo que elegiste: «{citas.group('ahora').strip()}»."
+            )
+    return salida
