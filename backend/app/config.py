@@ -45,6 +45,14 @@ class Config(BaseSettings):
 
     # T118: límite de intentos (por IP y por correo) en login, registro y código de verificación.
     limite_intentos: bool = True
+    # T140: cuentas nuevas por IP en una hora. En una feria todos comparten la wifi (la misma IP): súbelo.
+    limite_registros_ip_hora: int = 20
+    # T140: pedidos a la IA en 24 horas (mensajes, propuestas, respuestas, auditoría). Protege el saldo de la
+    # API de Claude si alguien abusa. 0 = sin límite. Los contadores viven en la memoria de la API (una sola
+    # instancia en Cloud Run) y vuelven a cero al reiniciarla o publicar una versión nueva.
+    limite_ia_usuario_dia: int = 300
+    limite_ia_ip_dia: int = 1000
+    limite_ia_total_dia: int = 3000
 
     def origenes_cors(self) -> list[str]:
         """FRONTEND_URL más CORS_ORIGENES_EXTRA, sin barras finales ni repetidos (T90)."""

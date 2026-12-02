@@ -23,6 +23,9 @@ interface Props {
   alVer: (codigo: string) => void;
   alDescartar: (codigo: string) => void;
   alCambiarBloqueante: (codigo: string, bloqueante: boolean) => void;
+  /** T138: si la respuesta se puede modificar reabriendo su etapa (se está viendo una etapa ya trabajada),
+   *  el aviso de lo que pasará al guardar; si no, null. */
+  avisoReapertura?: (pregunta: Pregunta) => string | null;
   /** Si devuelve false, la edición sigue abierta con lo escrito (T61). */
   alModificar: (pregunta: Pregunta, respuesta: string) => Promise<boolean>;
   /** La única abierta que se muestra (T75); las demás abiertas esperan su turno y no se listan.
@@ -43,11 +46,13 @@ export function ordenarIndice(preguntas: Pregunta[]): Pregunta[] {
 function EditorRespuesta({
   pregunta,
   ocupado,
+  aviso,
   alGuardar,
   alCancelar,
 }: {
   pregunta: Pregunta;
   ocupado: boolean;
+  aviso?: string | null;
   alGuardar: (respuesta: string) => Promise<boolean>;
   alCancelar: () => void;
 }) {
@@ -76,10 +81,12 @@ function EditorRespuesta({
         disabled={ocupado}
         autoFocus
       />
-      <p className="pequeno secundario">ThinkIT actualizará lo que dependía de la respuesta anterior. El cambio queda en el historial.</p>
+      <p className="pequeno secundario">
+        {aviso ?? "ThinkIT actualizará lo que dependía de la respuesta anterior. El cambio queda en el historial."}
+      </p>
       <div className="indice-acciones">
         <button type="submit" className="boton boton-chico" disabled={ocupado || !nueva || nueva === actual.trim()}>
-          Guardar cambio
+          {aviso ? "Reabrir y guardar" : "Guardar cambio"}
         </button>
         <button type="button" className="boton boton-texto boton-chico" onClick={alCancelar} disabled={ocupado}>
           Cancelar
@@ -101,6 +108,7 @@ export function IndicePreguntas({
   alDescartar,
   alCambiarBloqueante,
   alModificar,
+  avisoReapertura = () => null,
   enPantalla,
   esOwner = true,
 }: Props) {
@@ -128,6 +136,7 @@ export function IndicePreguntas({
         {ordenadas.map((p) => {
           const abierta = p.estado === "abierta";
           const respondible = puedeEditar && esRespondible(p);
+          const aviso = puedeEditar && !respondible ? avisoReapertura(p) : null;
           const clases = ["indice-item", `indice-${p.estado}`];
           if (abierta && p.bloqueante) clases.push("indice-bloqueante");
           if (p.codigo === objetivo) clases.push("indice-objetivo");
@@ -154,6 +163,7 @@ export function IndicePreguntas({
                 <EditorRespuesta
                   pregunta={p}
                   ocupado={ocupado}
+                  aviso={aviso}
                   alCancelar={() => setEditando(null)}
                   alGuardar={async (respuesta) => {
                     const ok = await alModificar(p, respuesta);
@@ -180,7 +190,7 @@ export function IndicePreguntas({
                       Descartar
                     </button>
                   )}
-                  {p.estado === "respondida" && respondible && (
+                  {p.estado === "respondida" && (respondible || aviso) && (
                     <button type="button" className="boton boton-texto boton-chico" disabled={ocupado} onClick={() => setEditando(p.codigo)}>
                       Modificar respuesta
                     </button>
@@ -190,9 +200,11 @@ export function IndicePreguntas({
               {puedeEditar && !esOwner && abierta && p.bloqueante && editando !== p.codigo && (
                 <p className="pequeno secundario">Solo el owner puede quitarle lo bloqueante o descartarla.</p>
               )}
-              {puedeEditar && !respondible && p.estado !== "descartada" && (
+              {puedeEditar && !respondible && !aviso && p.estado !== "descartada" && (
                 <p className="pequeno secundario">
-                  {abierta ? "Es de otra etapa: reábrela para responderla." : "Es de otra etapa: reábrela para modificar la respuesta."}
+                  {abierta
+                    ? "Esta etapa no es la actual: reábrela para responderla."
+                    : "Para modificarla, primero aprueba las etapas anteriores a la suya."}
                 </p>
               )}
             </li>

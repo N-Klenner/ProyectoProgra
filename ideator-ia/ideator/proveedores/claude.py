@@ -37,6 +37,7 @@ INSTRUCCION_HERRAMIENTA = (
 
 class ProveedorClaude(ProveedorLLM):
     nombre = "claude"
+    admite_paralelo = True  # T139: la propuesta de pruebas se escribe por partes a la vez
 
     def __init__(
         self,

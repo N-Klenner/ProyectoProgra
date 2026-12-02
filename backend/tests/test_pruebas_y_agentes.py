@@ -51,6 +51,7 @@ def test_detalle_de_pruebas_trae_origen_y_cobertura(ana, proyecto):
     rf01 = next(c for c in detalle["cobertura"] if c["id"] == "RF-01")
     assert rf01["pruebas"] == ["PR-01", "PR-02"] and rf01["con_borde"] is True
     assert rf01["criterios"] == [{"criterio": "Sugerencias desde 3 caracteres", "pruebas": ["PR-01", "PR-02"]}]
+    assert rf01["resumen"] == ""  # T139: cubierto, con los dos lados del límite
     # Las demás etapas no traen esta información.
     otra = ana.get(url(proyecto, "/etapas/api")).json()
     assert otra["origen_pruebas"] == {} and otra["cobertura"] == []

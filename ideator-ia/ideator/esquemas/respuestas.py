@@ -172,3 +172,16 @@ def crear_modelo_propuesta(artefacto_cls: type[Base]) -> type[Base]:
         preguntas_nuevas=(list[PreguntaNueva], Field(default_factory=list)),
         supuestos_nuevos=(list[str], Field(default_factory=list)),
     )
+
+
+def crear_modelo_casos() -> type[Base]:
+    """T139: respuesta de una parte de la propuesta de pruebas: solo las pruebas de algunos elementos."""
+    from ideator.esquemas.artefactos import CasoPrueba
+
+    return create_model(  # type: ignore[call-overload]
+        "PropuestaCasosPrueba",
+        __base__=Base,
+        mensaje=(str, Field(default="", description="Una frase: qué pruebas escribiste.")),
+        casos=(list[CasoPrueba], Field(default_factory=list)),
+        preguntas_nuevas=(list[PreguntaNueva], Field(default_factory=list)),
+    )

@@ -27,7 +27,7 @@ from ideator.esquemas.artefactos import ArtefactoPruebas, CasoPrueba
 from ideator.orquestador import coherencia
 from ideator.esquemas.comunes import EstadoPregunta, Etapa
 from ideator.esquemas.proyecto import Proyecto
-from ideator.orquestador.respaldo import esta_respaldado, normalizar
+from ideator.orquestador.respaldo import _palabras_con_contenido, esta_respaldado, normalizar
 
 # «usuario»: lo pidió el equipo en el chat de la etapa Pruebas; la cita se busca en sus propios mensajes.
 ORIGEN_USUARIO = "usuario"
@@ -56,6 +56,39 @@ class Fuente:
     citables: list[str] = field(default_factory=list)  # lo que se le muestra a la IA para citar (vacío = textos)
 
 
+# ---------------------------------------------------------------------------
+# T139: las partes de una regla
+# ---------------------------------------------------------------------------
+# Corrida de la biblioteca con Haiku (24-11): «Un préstamo se puede renovar por 7 días, una sola vez, y solo si nadie
+# reservó el libro» tenía UNA prueba (la de los 7 días). Nada probaba «una sola vez» ni «solo si nadie reservó», y
+# una implementación que renovara siempre pasaba todas las pruebas. Lo mismo con «…se aparta 3 días; si no lo
+# retira en ese plazo, pasa al siguiente de la fila»: la segunda mitad no tenía prueba. La cobertura solo pedía
+# «una prueba por regla». Ahora una regla se separa en sus partes (cada oración y cada condición que agrega
+# «; », «solo si», «salvo», «excepto», «siempre que», «hasta que», «si no») y cada parte necesita su prueba, igual
+# que cada criterio de aceptación de un requisito. Son conectores del idioma, no de un rubro.
+_FIN_DE_ORACION = re.compile(r"(?<=[.!?])\s+(?=[¿¡A-ZÁÉÍÓÚÑ])")
+_CORTE_DE_PARTE = re.compile(
+    r";\s*|,?\s+(?:y\s+)?(?=s[oó]lo\s+si\b)|,\s+(?=(?:salvo|excepto|siempre\s+que|hasta\s+que|si\s+no)\b)",
+    re.IGNORECASE,
+)
+
+
+def partes_de_regla(texto: str) -> list[str]:
+    """Las partes verificables de una regla, en orden. Una regla simple devuelve una sola parte (ella misma)."""
+    partes: list[str] = []
+    for oracion in _FIN_DE_ORACION.split((texto or "").strip()):
+        for trozo in _CORTE_DE_PARTE.split(oracion):
+            trozo = re.sub(r"^(?:y|e|pero)\s+", "", (trozo or "").strip(" ,;.:"), flags=re.IGNORECASE)
+            if not trozo:
+                continue
+            # Un trozo de una palabra («una sola vez») no se prueba solo: va con el anterior.
+            if partes and len(_palabras_con_contenido(normalizar(trozo))) < 2:
+                partes[-1] = f"{partes[-1]}, {trozo}"
+            else:
+                partes.append(trozo)
+    return partes or ([texto.strip()] if (texto or "").strip() else [])
+
+
 def id_caso_borde(indice: int) -> str:
     """Los casos borde no tienen ID propio en Producto: se numeran por su orden (CB-01, CB-02...)."""
     return f"CB-{indice + 1:02d}"
@@ -78,7 +111,10 @@ def fuentes(proyecto: Proyecto) -> dict[str, Fuente]:
     for rf in producto.requisitos_funcionales:
         salida[rf.id.upper()] = Fuente(rf.id, "requisito", "usuario", rf.descripcion, [rf.descripcion, *rf.criterios_aceptacion])
     for rn in producto.reglas_negocio:
-        salida[rn.id.upper()] = Fuente(rn.id, "regla", "usuario", rn.descripcion, [rn.descripcion])
+        # T139: la IA ve cada parte de la regla por separado, para citar la que verifica cada prueba.
+        partes = partes_de_regla(rn.descripcion)
+        citables = partes if len(partes) > 1 else [rn.descripcion]
+        salida[rn.id.upper()] = Fuente(rn.id, "regla", "usuario", rn.descripcion, [rn.descripcion, *partes], citables)
     for indice, caso in enumerate(producto.casos_borde):
         ident = id_caso_borde(indice)
         completo = f"{caso.situacion}: {caso.comportamiento}"
@@ -228,7 +264,11 @@ class CoberturaElemento:
     titulo: str
     pruebas: list[str] = field(default_factory=list)
     con_borde: bool = False  # tiene al menos una prueba de borde, error o permiso
-    criterios: list[tuple[str, list[str]]] = field(default_factory=list)  # (criterio, pruebas que lo cubren)
+    # (criterio, pruebas que lo cubren). En un requisito, sus criterios de aceptación; en una regla con varias
+    # partes (T139), cada parte.
+    criterios: list[tuple[str, list[str]]] = field(default_factory=list)
+    faltas: list[str] = field(default_factory=list)  # T139: lo que falta, en frases para «Para aprobar»
+    resumen: str = ""  # T139: lo que falta en pocas palabras, para la tabla de cobertura ("" = cubierto)
 
 
 def _cubre(cita: str, texto: str) -> bool:
@@ -236,8 +276,54 @@ def _cubre(cita: str, texto: str) -> bool:
     return esta_respaldado(cita, [normalizar(texto)]) or esta_respaldado(texto, [normalizar(cita)])
 
 
+def _partes_cubiertas(partes: list[str], casos: list[CasoPrueba]) -> list[tuple[str, list[str]]]:
+    """Qué pruebas cubren cada parte de una regla (T139).
+
+    Una cita que está dentro de una parte la cubre. Una cita que copia la regla entera (o varias partes) cuenta
+    solo para la primera parte que contiene: si contara para todas, una sola prueba con la regla completa
+    «cubriría» la regla sin probar sus condiciones, que es justo lo que se quiere evitar.
+    """
+    cubren: dict[int, list[str]] = {i: [] for i in range(len(partes))}
+    for caso in casos:
+        dentro = [i for i, parte in enumerate(partes) if esta_respaldado(caso.cita, [normalizar(parte)])]
+        if not dentro:
+            contiene = [i for i, parte in enumerate(partes) if esta_respaldado(parte, [normalizar(caso.cita)])]
+            dentro = contiene[:1]
+        for i in dentro:
+            cubren[i].append(caso.id)
+    return [(parte, cubren[i]) for i, parte in enumerate(partes)]
+
+
+def _veredicto_de(caso: CasoPrueba) -> str | None:
+    """«acepta» o «rechaza» según la cuenta del borde o, si no la trae, según el «Entonces»."""
+    return coherencia._veredicto_del_calculo(caso.calculo or "") or coherencia.veredicto(caso.entonces)
+
+
+def lado_que_falta(texto: str, casos: list[CasoPrueba]) -> str | None:
+    """T139: con un límite numérico, el lado del límite que ninguna prueba de borde verifica.
+
+    Caso real: «máximo 2 reservas activas» tenía solo la prueba de la tercera reserva rechazada; una implementación
+    con «menos de 2» (que rechaza también la segunda) la pasaba. Probar los dos lados (justo en el límite y pasándolo
+    por poco) es lo que fija dónde está el límite. Solo se exige cuando una prueba de borde ya dice qué pasa
+    («se acepta» o «se rechaza»): en un límite que no acepta ni rechaza nada («un préstamo dura 14 días») el
+    programa no puede saber cuál es «el otro lado», y no pide lo que no sabe comprobar.
+    """
+    if not coherencia.umbrales(texto):
+        return None
+    vistos = {v for c in casos if c.clase == "borde" for v in [_veredicto_de(c)] if v}
+    if len(vistos) != 1:
+        return None
+    return "rechaza" if vistos == {"acepta"} else "acepta"
+
+
+_OTRO_LADO = {
+    "acepta": "ya hay una prueba de lo que se rechaza al pasar el límite; falta la del otro lado: una que se acepte justo en el límite",
+    "rechaza": "ya hay una prueba de lo que se acepta en el límite; falta la del otro lado: una que se rechace al pasarlo por poco",
+}
+
+
 def cobertura(proyecto: Proyecto) -> list[CoberturaElemento]:
-    """Requisitos, reglas y casos borde de Producto con las pruebas que los verifican."""
+    """Requisitos, reglas y casos borde de Producto con las pruebas que los verifican y lo que les falta."""
     producto = proyecto.artefacto(Etapa.PRODUCTO)
     pruebas = ArtefactoPruebas.model_validate(proyecto.etapas[Etapa.PRUEBAS].artefacto)
     catalogo = fuentes(proyecto)
@@ -250,35 +336,66 @@ def cobertura(proyecto: Proyecto) -> list[CoberturaElemento]:
     for rf in producto.requisitos_funcionales:
         casos = de(rf.id)
         elemento = CoberturaElemento(rf.id, "requisito", rf.descripcion, [c.id for c in casos], any(c.clase in CLASES_DE_BORDE for c in casos))
+        lados: list[str] = []
         for criterio in rf.criterios_aceptacion:
-            elemento.criterios.append((criterio, [c.id for c in casos if _cubre(c.cita, criterio)]))
-        salida.append(elemento)
+            cubren = [c for c in casos if _cubre(c.cita, criterio)]
+            elemento.criterios.append((criterio, [c.id for c in cubren]))
+            if cubren and (lado := lado_que_falta(criterio, cubren)):
+                lados.append(f"{rf.id}, criterio «{criterio}»: {_OTRO_LADO[lado]}.")
+        if not casos:
+            elemento.faltas.append(f"{rf.id} no tiene pruebas.")
+        else:
+            if not elemento.con_borde:
+                elemento.faltas.append(f"{rf.id} solo tiene pruebas del caso normal: falta un caso borde o de error.")
+            elemento.faltas.extend(f"{rf.id}: el criterio «{criterio}» no tiene prueba." for criterio, ids in elemento.criterios if not ids)
+            elemento.faltas.extend(lados)
+        salida.append(_con_resumen(elemento, "criterio(s)"))
     for rn in producto.reglas_negocio:
         casos = de(rn.id)
-        salida.append(CoberturaElemento(rn.id, "regla", rn.descripcion, [c.id for c in casos], any(c.clase in CLASES_DE_BORDE for c in casos)))
+        elemento = CoberturaElemento(rn.id, "regla", rn.descripcion, [c.id for c in casos], any(c.clase in CLASES_DE_BORDE for c in casos))
+        partes = partes_de_regla(rn.descripcion)
+        if len(partes) > 1:
+            elemento.criterios = _partes_cubiertas(partes, casos)
+        if not casos:
+            elemento.faltas.append(f"{rn.id} ({rn.descripcion}) no tiene pruebas.")
+        else:
+            elemento.faltas.extend(
+                f"{rn.id}: la parte «{parte}» no tiene prueba." for parte, ids in elemento.criterios if not ids
+            )
+            if not elemento.con_borde:
+                elemento.faltas.append(
+                    f"{rn.id} solo tiene pruebas del caso en que la regla se cumple: falta una de borde o de error "
+                    "(justo en el límite, o cuando la condición no se cumple)."
+                )
+            if lado := lado_que_falta(rn.descripcion, casos):
+                elemento.faltas.append(f"{rn.id}: {_OTRO_LADO[lado]}.")
+        salida.append(_con_resumen(elemento, "parte(s) de la regla"))
     for indice, caso_borde in enumerate(producto.casos_borde):
         ident = id_caso_borde(indice)
         casos = de(ident)
-        salida.append(CoberturaElemento(ident, "caso borde", caso_borde.situacion, [c.id for c in casos], bool(casos)))
+        elemento = CoberturaElemento(ident, "caso borde", caso_borde.situacion, [c.id for c in casos], bool(casos))
+        if not casos:
+            elemento.faltas.append(f"{ident} ({caso_borde.situacion}) no tiene pruebas.")
+        salida.append(_con_resumen(elemento, ""))
     return salida
+
+
+def _con_resumen(elemento: CoberturaElemento, nombre_criterios: str) -> CoberturaElemento:
+    sin_prueba = sum(1 for _, ids in elemento.criterios if not ids)
+    if not elemento.pruebas:
+        elemento.resumen = "Sin pruebas"
+    elif sin_prueba:
+        elemento.resumen = f"{sin_prueba} {nombre_criterios} sin prueba"
+    elif not elemento.con_borde:
+        elemento.resumen = "Falta caso borde o de error"
+    elif elemento.faltas:
+        elemento.resumen = "Falta el otro lado del límite"
+    return elemento
 
 
 def faltas_de_cobertura(proyecto: Proyecto) -> list[str]:
     """Pendientes de la etapa Pruebas por cobertura: lo aprobado que todavía no se prueba."""
-    faltas: list[str] = []
-    for elemento in cobertura(proyecto):
-        if elemento.tipo == "requisito":
-            if not elemento.pruebas:
-                faltas.append(f"{elemento.id} no tiene pruebas.")
-                continue
-            if not elemento.con_borde:
-                faltas.append(f"{elemento.id} solo tiene pruebas del caso normal: falta un caso borde o de error.")
-            for criterio, cubren in elemento.criterios:
-                if not cubren:
-                    faltas.append(f"{elemento.id}: el criterio «{criterio}» no tiene prueba.")
-        elif not elemento.pruebas:
-            faltas.append(f"{elemento.id} ({elemento.titulo}) no tiene pruebas.")
-    return faltas
+    return [falta for elemento in cobertura(proyecto) for falta in elemento.faltas]
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +434,8 @@ def problemas_pruebas(proyecto: Proyecto) -> list[tuple[str, str]]:
         if len(ids) > 1:
             problemas.append(("advertencia", f"{' y '.join(ids)} prueban {origen} con los mismos datos: cambia los datos de una."))
 
+    problemas.extend(problemas_unitarias(proyecto, pruebas.casos))
+
     endpoints = {ep.id.upper() for ep in proyecto.artefacto(Etapa.API).endpoints}
     for caso in pruebas.casos:
         componente = (caso.componente or "").strip().upper()
@@ -342,6 +461,40 @@ def problemas_pruebas(proyecto: Proyecto) -> list[tuple[str, str]]:
         if extra:
             problemas.append(("advertencia", f"Los datos «{conjunto.nombre}» usan columnas que '{conjunto.entidad}' no tiene: {', '.join(extra)}."))
     return problemas
+
+
+# T139: una prueba «unitaria» que hace «POST /api/v1/reservas» y espera «409» no es unitaria: es funcional con otro
+# nombre. En la corrida de la biblioteca, de 73 pruebas solo 4 eran unitarias de verdad (fechas), y las reglas con
+# condiciones («máximo 2», «una sola vez») se probaban solo a través de la API. La IA implementadora necesita las
+# dos cosas: la regla aislada (rápida, sin base de datos, con varios valores) y el caso de uso completo.
+_LLAMADA_HTTP = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+/", re.IGNORECASE)
+
+
+def problemas_unitarias(proyecto: Proyecto, casos: list[CasoPrueba]) -> list[tuple[str, str]]:
+    """Advertencias: unitarias que pasan por la API y reglas con número sin ninguna prueba unitaria."""
+    salida: list[tuple[str, str]] = []
+    for caso in casos:
+        if caso.tipo != "unitaria":
+            continue
+        llamada = _LLAMADA_HTTP.search(f"{caso.dado} {caso.cuando}")
+        if llamada:
+            salida.append((
+                "advertencia",
+                f"{caso.id} es unitaria pero llama a la API ({llamada.group(0).strip()}…): una unitaria prueba la regla "
+                "o el cálculo aislado (entradas y resultado, sin rutas ni códigos HTTP). Descríbela así o márcala funcional.",
+            ))
+    for rn in proyecto.artefacto(Etapa.PRODUCTO).reglas_negocio:
+        limites = coherencia.umbrales(rn.descripcion)
+        if not limites:
+            continue
+        propias = [c for c in casos if (c.origen or "").strip().upper() == rn.id.upper()]
+        if propias and not any(c.tipo == "unitaria" for c in propias):
+            salida.append((
+                "advertencia",
+                f"{rn.id} fija un número ({', '.join(limites)}) y ninguna prueba unitaria lo verifica aislado: agrega una "
+                "que pruebe la regla sola con valores en el límite y al pasarlo.",
+            ))
+    return salida
 
 
 def resumen_origen(proyecto: Proyecto) -> dict[str, dict]:

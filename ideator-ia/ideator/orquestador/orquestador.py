@@ -13,15 +13,18 @@ from __future__ import annotations
 from collections import Counter
 
 import copy
+import os
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
 
-from ideator.esquemas.artefactos import ARTEFACTOS
+from ideator.esquemas.artefactos import ARTEFACTOS, BasePruebas
 from ideator.esquemas.comunes import (
     NOMBRES_AGENTE,
     NOMBRES_ETAPA,
@@ -37,7 +40,7 @@ from ideator.esquemas.comunes import (
 )
 from ideator.diferencias import resumen_etapa
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
-from ideator.esquemas.respuestas import Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_propuesta
+from ideator.esquemas.respuestas import Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_casos, crear_modelo_propuesta
 from ideator.orquestador import agentes, campos, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen, repetidas
 from ideator.orquestador.aplicar import (
     SUFIJO_AGREGAR,
@@ -54,7 +57,7 @@ from ideator.orquestador.respaldo import (
     CAMPOS_INICIO, ETAPAS_CON_RESPALDO, filtrar_cambios, normalizar, sin_prefijo_de_respuesta, texto_propio, textos_del_usuario,
 )
 from ideator.prompts.constructor import construir_consulta_cobertura, construir_inicio, construir_mensajes, construir_sistema
-from ideator.prompts.textos import INSTRUCCION_PROPONER
+from ideator.prompts.textos import INSTRUCCION_PROPONER, INSTRUCCION_PROPONER_BASE_PRUEBAS, INSTRUCCION_PROPONER_GRUPO_PRUEBAS
 from ideator.proveedores.base import ErrorProveedor, ProveedorLLM, esquema_para_llm
 
 ARTEFACTOS_CAMPOS = {campo for modelo in ARTEFACTOS.values() for campo in modelo.model_fields}
@@ -209,6 +212,7 @@ class Orquestador:
         max_reintentos: int = 2,
         historial_turnos: int = 8,
         max_tokens_turno: int | None = None,
+        paralelo: int | None = None,
     ) -> None:
         """`proveedor` es uno solo para los tres agentes o, desde T95, uno por agente (ver
         `proveedores.crear_equipo`): así el Entrevistador puede usar un modelo rápido y el Constructor y el
@@ -232,6 +236,11 @@ class Orquestador:
         # cobertura, si se hace).
         self._sin_orientacion: list[Pregunta] = []
         self.al_intentar: Callable[[int, int, str], None] | None = None
+        # T139: cuántas partes de la propuesta de pruebas se piden a la vez (None = IDEATOR_PRUEBAS_PARALELO si el
+        # proveedor admite llamadas simultáneas, como Claude; 1 = una sola llamada, como antes). Lo medido de la
+        # última llamada se guarda por hilo, porque esas partes corren en hilos distintos.
+        self.paralelo = paralelo
+        self._medida = threading.local()
 
     @property
     def etapa(self) -> Etapa:
@@ -253,6 +262,7 @@ class Orquestador:
         validar: Callable[[Any], tuple[list[str], Any]],
         agente: Agente = Agente.ENTREVISTADOR,
         limite: int | None = None,
+        avisar: bool = True,
     ) -> tuple[Any, Any, int]:
         """Llama a la IA, valida y reintenta. `limite` (T115) es el tope de tokens de salida del primer intento
         de una respuesta en la conversación; si la respuesta se corta por ese tope, se pide de nuevo más corta
@@ -263,10 +273,10 @@ class Orquestador:
         proveedor = self.proveedor_de(agente)
         total = self.max_reintentos + 1
         for intento in range(total):
-            if self.al_intentar is not None:
+            if self.al_intentar is not None and avisar:
                 self.al_intentar(intento + 1, total, nombre_esquema)
             texto = self._generar(proveedor, sistema, conversacion, esquema, nombre_esquema, limite if intento == 0 else None)
-            metricas = self.llamadas[-1]
+            metricas = self._medida.ultima
             metricas.update(agente=agente.value, esquema=nombre_esquema, intento=intento + 1)
             try:
                 respuesta = modelo_respuesta.model_validate(extraer_json(texto))
@@ -320,11 +330,13 @@ class Orquestador:
         else:
             texto = proveedor.generar_json(sistema, conversacion, esquema, nombre_esquema)
         medido = proveedor.ultima_llamada() if hasattr(proveedor, "ultima_llamada") else {}
-        self.llamadas.append({
+        registro = {
             "segundos": round(time.monotonic() - inicio, 1),
             "caracteres_salida": len(texto or ""),
             **medido,
-        })
+        }
+        self.llamadas.append(registro)
+        self._medida.ultima = registro
         return texto
 
     # ------------------------------------------------------------------
@@ -770,6 +782,8 @@ class Orquestador:
             # T108: la propuesta automática es solo para una etapa recién abierta (otro integrante pudo
             # haberla empezado mientras tanto).
             raise ErrorIdeator("Esta etapa ya se empezó a trabajar.", "YA_INICIADO")
+        if etapa == Etapa.PRUEBAS and len(grupos := self._grupos_de_pruebas()) > 1:
+            return self._proponer_pruebas_por_partes(grupos, automatica)
         agente = agentes.agente_de_propuesta(etapa)
         modelo = crear_modelo_propuesta(ARTEFACTOS[etapa])
         sistema = construir_sistema(etapa, agente)
@@ -803,6 +817,150 @@ class Orquestador:
         resultado = self._registrar(etapa, pedido, respuesta, plan, reintentos, agente)
         # T137 (error 14): la propuesta no calculaba lo que quedó guardado, así que bajo los mensajes del Constructor
         # nunca aparecía «Quedó guardado en Lo definido».
+        self._cerrar_turno(antes, resultado, etapa)
+        return resultado
+
+    # ------------------------------------------------------------------
+    # T139: propuesta de pruebas por partes
+    # ------------------------------------------------------------------
+    # Corrida de la biblioteca con Haiku (24-11): 30 requisitos, reglas y casos borde. «Proponer» en Pruebas pedía las
+    # ~75 pruebas y los datos de ejemplo en UNA respuesta: más de 120 s, Vercel cortaba y hubo que armar el plan a
+    # mano, por mensajes. Y una respuesta tan larga se va quedando corta al final: las últimas reglas recibían una
+    # prueba cada una. Ahora la propuesta se arma en dos tiempos: una llamada con el enfoque y los datos de ejemplo,
+    # y después, a la vez, una llamada por cada grupo de elementos, que solo mira esos elementos y usa los mismos
+    # datos. Con Claude las partes corren en paralelo; con LM Studio se mantiene la llamada única de siempre.
+
+    def _paralelo(self) -> int:
+        if self.paralelo is not None:
+            return max(1, int(self.paralelo))
+        if not getattr(self.proveedor_de(Agente.PRUEBAS), "admite_paralelo", False):
+            return 1
+        try:
+            return max(1, int(os.getenv("IDEATOR_PRUEBAS_PARALELO") or "4"))
+        except ValueError:
+            return 4
+
+    def _grupos_de_pruebas(self) -> list[list[str]]:
+        """Los requisitos, reglas y casos borde de Producto en grupos de IDEATOR_PRUEBAS_POR_LLAMADA (6). [] si
+        la propuesta va en una sola llamada (proveedor sin llamadas simultáneas, o pocos elementos)."""
+        if self._paralelo() <= 1:
+            return []
+        producto = self.proyecto.artefacto(Etapa.PRODUCTO)
+        ids = [rf.id for rf in producto.requisitos_funcionales] + [rn.id for rn in producto.reglas_negocio]
+        ids += [origen.id_caso_borde(i) for i in range(len(producto.casos_borde))]
+        try:
+            tamano = max(1, int(os.getenv("IDEATOR_PRUEBAS_POR_LLAMADA") or "6"))
+        except ValueError:
+            tamano = 6
+        if len(ids) <= tamano:
+            return []
+        return [ids[i : i + tamano] for i in range(0, len(ids), tamano)]
+
+    def _proponer_pruebas_por_partes(self, grupos: list[list[str]], automatica: bool) -> ResultadoTurno:
+        etapa, agente = Etapa.PRUEBAS, Agente.PRUEBAS
+        sistema = construir_sistema(etapa, agente)
+        sin_validar = lambda r: ([], None)  # noqa: E731
+
+        # 1. El enfoque y los datos de ejemplo, que comparten todas las partes.
+        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_PROPONER_BASE_PRUEBAS, self.historial_turnos, agente)
+        base, _, reintentos = self._llamar(crear_modelo_propuesta(BasePruebas), sistema, mensajes, "propuesta_pruebas", sin_validar, agente)
+        datos = base.artefacto.model_dump(mode="json")
+
+        # 2. Las pruebas de cada grupo, a la vez, sobre una copia del proyecto con esos datos y sin pruebas.
+        copia = self.proyecto.model_copy(deep=True)
+        copia.etapas[etapa].artefacto = {**datos, "casos": []}
+
+        def ajustar(ids: set[str]):
+            def recortar(contexto: dict) -> dict:
+                contexto = dict(contexto)
+                contexto["fuentes_de_pruebas"] = [
+                    f for f in contexto.get("fuentes_de_pruebas") or []
+                    if str(f.get("id", "")).upper() in ids or f.get("tipo") in ("endpoint", "pantalla", "respuesta")
+                ]
+                contexto["cobertura_pendiente"] = [
+                    t for t in contexto.get("cobertura_pendiente") or [] if (m := re.match(r"[A-Z]+-\d+", t)) and m.group(0) in ids
+                ]
+                contexto.pop("pendientes", None)
+                return contexto
+
+            return recortar
+
+        modelo_casos = crear_modelo_casos()
+        pedidos = [
+            construir_mensajes(
+                copia, etapa, INSTRUCCION_PROPONER_GRUPO_PRUEBAS.format(ids=", ".join(grupo)), 0, agente,
+                ajustar=ajustar({i.upper() for i in grupo}),
+            )
+            for grupo in grupos
+        ]
+
+        def una_parte(mensajes_parte: list[dict]):
+            try:
+                return self._llamar(modelo_casos, sistema, mensajes_parte, "propuesta_pruebas", sin_validar, agente, avisar=False)
+            except (ErrorIdeator, ErrorProveedor) as error:
+                return error
+
+        paralelo = self._paralelo()
+        if getattr(self.proveedor_de(agente), "admite_paralelo", False) and paralelo > 1:
+            with ThreadPoolExecutor(max_workers=min(paralelo, len(pedidos))) as grupo_de_hilos:
+                partes = list(grupo_de_hilos.map(una_parte, pedidos))
+        else:
+            partes = [una_parte(m) for m in pedidos]
+        errores = [p for p in partes if isinstance(p, Exception)]
+        if len(errores) == len(partes):
+            raise errores[-1]
+
+        # 3. Se juntan: origen verificado, IDs seguidos y las referencias internas («(PR-03)») al ID nuevo.
+        catalogo = origen.fuentes(self.proyecto)
+        textos = textos_del_usuario(self.proyecto, None)
+        pedidas = [
+            c for c in self.proyecto.etapas[etapa].artefacto.get("casos") or []
+            if str(c.get("origen", "")).lower() == origen.ORIGEN_USUARIO
+        ]
+        ocupados = {str(c.get("id", "")).upper() for c in pedidas}
+        casos: list[dict] = []
+        descartados: list[str] = []
+        preguntas = list(base.preguntas_nuevas)
+        fallidos: list[str] = []
+        siguiente = 1
+        for numero, (grupo, parte) in enumerate(zip(grupos, partes), start=1):
+            if isinstance(parte, Exception):
+                fallidos.extend(grupo)
+                continue
+            respuesta, _, intentos = parte
+            reintentos = max(reintentos, intentos)
+            preguntas.extend(respuesta.preguntas_nuevas)
+            aceptados, fuera = origen.filtrar_casos([c.model_dump(mode="json") for c in respuesta.casos], catalogo, textos)
+            descartados.extend(f"casos.{motivo.replace(':', f' (parte {numero}):', 1)}" for motivo in fuera)
+            nuevos: dict[str, str] = {}
+            for caso in aceptados:
+                while f"PR-{siguiente:02d}" in ocupados:
+                    siguiente += 1
+                nuevos[str(caso.get("id", "")).upper()] = f"PR-{siguiente:02d}"
+                ocupados.add(f"PR-{siguiente:02d}")
+                siguiente += 1
+            for caso in aceptados:
+                caso["id"] = nuevos[str(caso.get("id", "")).upper()]
+                for clave in ("nombre", "dado", "cuando", "entonces", "calculo"):
+                    if isinstance(caso.get(clave), str):
+                        caso[clave] = re.sub(r"\bPR-\d+\b", lambda m: nuevos.get(m.group(0).upper(), m.group(0)), caso[clave])
+                casos.append(caso)
+
+        artefacto = {**datos, "casos": casos + pedidas}
+        mensaje = (base.mensaje or "").strip()
+        elementos = sum(len(g) for g in grupos)
+        cuantas = "1 prueba" if len(casos) == 1 else f"{len(casos)} pruebas"
+        mensaje = f"{mensaje} Escribí {cuantas} para los {elementos} requisitos, reglas y casos borde.".strip()
+        if fallidos:
+            mensaje += (
+                f" No alcancé a escribir las pruebas de {', '.join(fallidos)}: pídemelas en el chat, por ejemplo "
+                f"«agrega las pruebas de {fallidos[0]}»."
+            )
+        respuesta = RespuestaTurno(mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=base.supuestos_nuevos)
+        plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
+        pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
+        antes = self._foto()
+        resultado = self._registrar(etapa, pedido, respuesta, plan, reintentos, agente)
         self._cerrar_turno(antes, resultado, etapa)
         return resultado
 

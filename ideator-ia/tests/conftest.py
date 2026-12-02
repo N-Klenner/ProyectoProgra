@@ -127,9 +127,10 @@ PRUEBAS = {
     "enfoque": "Unitarias para las reglas de búsqueda y stock; funcionales para buscar y ver una sucursal.",
     "casos": [
         {
-            "id": "PR-01", "nombre": "Sugiere desde 3 caracteres", "tipo": "unitaria", "clase": "normal",
+            "id": "PR-01", "nombre": "Sugiere desde 3 caracteres", "tipo": "unitaria", "clase": "borde",
             "origen": "RF-01", "cita": "Sugerencias desde 3 caracteres", "componente": "EP-01",
-            "dado": "Existe 'Paracetamol 500 mg'", "cuando": "Se escribe 'par'", "entonces": "Aparece 'Paracetamol 500 mg'",
+            "calculo": "'par' tiene 3 caracteres; 3 ≥ 3 → se acepta",
+            "dado": "Existe 'Paracetamol 500 mg'", "cuando": "Se escribe 'par'", "entonces": "Responde 200 y aparece 'Paracetamol 500 mg'",
         },
         {
             "id": "PR-02", "nombre": "No sugiere con 2 caracteres", "tipo": "unitaria", "clase": "borde",

@@ -199,7 +199,7 @@ def _vista_pruebas(ia: ProyectoIA) -> dict:
         "origen_pruebas": {ident: OrigenPrueba(**datos) for ident, datos in resumen_origen(ia).items()},
         "cobertura": [
             CoberturaSalida(
-                id=c.id, tipo=c.tipo, titulo=c.titulo, pruebas=c.pruebas, con_borde=c.con_borde,
+                id=c.id, tipo=c.tipo, titulo=c.titulo, pruebas=c.pruebas, con_borde=c.con_borde, resumen=c.resumen,
                 criterios=[CriterioCubierto(criterio=criterio, pruebas=ids) for criterio, ids in c.criterios],
             )
             for c in cobertura(ia)

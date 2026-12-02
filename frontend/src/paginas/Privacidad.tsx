@@ -12,7 +12,7 @@ import { Marca } from "../componentes/Marca";
  * Si alguno de esos puntos cambia, hay que actualizar esta página y su fecha.
  */
 export const CONTACTO_PRIVACIDAD = "nicoklennerd@gmail.com";
-export const ACTUALIZADA = "21 de noviembre de 2026";
+export const ACTUALIZADA = "26 de noviembre de 2026";
 
 export function Privacidad() {
   return (
@@ -74,21 +74,21 @@ export function Privacidad() {
         <p>
           Para generar cada respuesta, ThinkIT envía al modelo de IA el contenido del proyecto: su nombre, la idea, la
           conversación de la etapa, las preguntas y respuestas y lo ya definido. Tu correo y tu contraseña no se envían. El
-          modelo puede ser uno que corre en el computador del equipo (LM Studio) o Claude, de Anthropic, a través de su API.
+          modelo es Claude, de Anthropic, a través de su API.
           Por eso te recomendamos no escribir datos personales o sensibles dentro de un proyecto.
         </p>
 
         <h2>Con quién se comparten</h2>
         <p>
           No vendemos ni compartimos tus datos con nadie. Un proyecto solo lo ven las personas que su dueño invita a participar. Aparte
-          del proveedor de IA, la aplicación se publica en Vercel y la conexión con el servidor pasa por Cloudflare. Esos
+          del proveedor de IA, la aplicación se publica en Vercel y el servidor y la base de datos están en Google Cloud. Esos
           servicios transportan el tráfico y pueden registrar datos técnicos, como la dirección IP, según sus propias
           políticas. La aplicación no guarda tu dirección IP.
         </p>
 
         <h2>Dónde y cuánto tiempo</h2>
         <p>
-          Los datos se guardan en la base de datos del proyecto mientras tu cuenta exista. Como es un proyecto académico, la
+          Los datos se guardan en la base de datos del proyecto, en Google Cloud (región de Santiago de Chile), mientras tu cuenta exista. Como es un proyecto académico, la
           base de datos puede borrarse por completo cuando termine el ramo. Si cambia dónde se aloja la aplicación,
           actualizaremos esta página.
         </p>

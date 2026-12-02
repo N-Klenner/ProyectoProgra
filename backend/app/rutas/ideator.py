@@ -366,12 +366,22 @@ def modificar_respuesta(
     pedido_id: str | None = PEDIDO,
 ):
     """Errores: 404 PREGUNTA_NO_ENCONTRADA; 409 PREGUNTA_NO_RESPONDIDA (está abierta o descartada);
-    409 PREGUNTA_DE_OTRA_ETAPA (la etapa ya no es la actual: hay que reabrirla); 409
+    409 PREGUNTA_DE_OTRA_ETAPA (la etapa ya no es la actual: hay que reabrirla, o mandar `reabrir`, T138);
+    409 ETAPA_NO_REABRIBLE (con `reabrir`, si una etapa anterior a la de la pregunta no está aprobada);
+    422 RESPUESTA_NO_ENTENDIDA (con `reabrir`, si la IA no entendió: no se reabre ni se cambia nada); 409
     VERSION_DESACTUALIZADA si `respuesta_anterior` ya no es la respuesta guardada (otro integrante la
     cambió); 422 RESPUESTA_SIN_CAMBIOS; y los de cualquier turno (PROYECTO_OCUPADO, IA_NO_DISPONIBLE...).
     Si la IA falla no se guarda nada: la respuesta anterior sigue vigente."""
 
     def operacion(orq: Orquestador):
+        reabierta = False
+        candidata = orq.proyecto.pregunta(codigo)
+        if datos.reabrir and candidata is not None and candidata.etapa != orq.proyecto.etapa_actual:
+            # T138: modificar una respuesta de una etapa ya trabajada la reabre en el mismo pedido. Si la IA
+            # falla o no entiende la respuesta nueva, no se guarda nada (tampoco la reapertura).
+            if candidata.estado == EstadoPregunta.RESPONDIDA:
+                orq.reabrir(candidata.etapa)  # valida que se pueda (ETAPA_NO_REABRIBLE si no)
+                reabierta = True
         pregunta = _pregunta_de_la_etapa(orq, codigo)
         if pregunta.estado != EstadoPregunta.RESPONDIDA:
             raise ErrorApi(
@@ -396,6 +406,12 @@ def modificar_respuesta(
             texto_propio=datos.respuesta, opciones=pregunta.opciones,
         )
         if not resultado.entendido:
+            if reabierta:
+                # T138: sin la respuesta nueva no hay nada que justifique reabrir la etapa: no se guarda nada.
+                raise ErrorApi(
+                    422, "RESPUESTA_NO_ENTENDIDA",
+                    "ThinkIT no entendió la respuesta nueva. No se cambió nada: la etapa sigue como estaba.",
+                )
             return resultado  # T105: no se entendió; la respuesta anterior sigue vigente.
         pregunta.respuesta = datos.respuesta[:1000]
         orq.proyecto.registrar(

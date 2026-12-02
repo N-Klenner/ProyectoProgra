@@ -230,10 +230,21 @@ describe("IndicePreguntas", () => {
     expect(screen.queryByRole("button", { name: /Modificar|Descartar|No bloquea|Responder/ })).not.toBeInTheDocument();
   });
 
-  it("una pregunta de otra etapa pide reabrirla para modificarla", () => {
+  it("si la etapa no se puede reabrir, dice qué falta y no ofrece modificar", () => {
     indice({ esRespondible: () => false });
     expect(screen.queryByRole("button", { name: "Modificar respuesta" })).not.toBeInTheDocument();
-    expect(screen.getByText("Es de otra etapa: reábrela para modificar la respuesta.")).toBeInTheDocument();
+    expect(screen.getByText("Para modificarla, primero aprueba las etapas anteriores a la suya.")).toBeInTheDocument();
+  });
+
+  it("T138: en una etapa ya trabajada se modifica igual y avisa que la reabrirá", async () => {
+    const props = indice({ esRespondible: () => false, avisoReapertura: (p: Pregunta) => (p.estado === "respondida" ? "Al guardar, ThinkIT reabre Producto." : null) });
+    await userEvent.click(screen.getByRole("button", { name: "Modificar respuesta" }));
+    expect(screen.getByText("Al guardar, ThinkIT reabre Producto.")).toBeInTheDocument();
+    const cuadro = screen.getByLabelText("Nueva respuesta para P-001");
+    await userEvent.clear(cuadro);
+    await userEvent.type(cuadro, "Todos");
+    await userEvent.click(screen.getByRole("button", { name: "Reabrir y guardar" }));
+    expect(props.alModificar).toHaveBeenCalledWith(preguntas[0], "Todos");
   });
 });
 
@@ -305,7 +316,7 @@ describe("espacio de trabajo", () => {
     await userEvent.type(cuadro, "Todos");
     await userEvent.click(screen.getByRole("button", { name: "Guardar cambio" }));
     await waitFor(() => expect(llamadas.some((l) => l.metodo === "PUT")).toBe(true));
-    expect(llamadas.find((l) => l.metodo === "PUT")!.cuerpo).toEqual({ respuesta: "Todos", respuesta_anterior: "Solo vecinos" });
+    expect(llamadas.find((l) => l.metodo === "PUT")!.cuerpo).toEqual({ respuesta: "Todos", respuesta_anterior: "Solo vecinos", reabrir: false });
     expect(await screen.findByText("Respuesta de P-001 modificada.")).toBeInTheDocument();
   });
 
@@ -322,5 +333,37 @@ describe("espacio de trabajo", () => {
     await userEvent.click(screen.getByRole("button", { name: "Guardar cambio" }));
     expect(await screen.findByText(/Otro integrante modificó esta respuesta/)).toBeInTheDocument();
     expect(screen.getByLabelText("Nueva respuesta para P-001")).toHaveValue("Solo vecinos y turistas");
+  });
+
+  it("T138: desde una etapa aprobada, «Modificar respuesta» la reabre en el mismo pedido", async () => {
+    const respondida = pregunta("P-001", { estado: "respondida", respuesta: "Solo vecinos", respondida_por: "Ana" });
+    const enDatos: ResumenIdeator = {
+      ...RESUMEN,
+      etapa_actual: "datos",
+      etapas: RESUMEN.etapas.map((e, i) => ({ ...e, nombre: e.tipo === "producto" ? "Producto" : e.nombre, estado: i === 0 ? "aprobada" : i === 1 ? "en_curso" : "bloqueada" })),
+    };
+    const reabierto: ResumenIdeator = {
+      ...enDatos,
+      etapa_actual: "producto",
+      etapas: enDatos.etapas.map((e, i) => ({ ...e, estado: i === 0 ? "en_curso" : i === 1 ? "desactualizada" : "bloqueada" })),
+    };
+    const llamadas = montar([respondida], {
+      "GET /proyectos/p-1/ideator": { cuerpo: enDatos },
+      "GET /proyectos/p-1/etapas/producto": { cuerpo: { ...etapaCon([respondida]), estado: "aprobada", es_actual: false } },
+      "GET /proyectos/p-1/etapas/datos": { cuerpo: { ...etapaCon([]), tipo: "datos", nombre: "Modelo de datos" } },
+      "GET /proyectos/p-1/etapas/datos/mensajes": { cuerpo: [] },
+      "PUT /proyectos/p-1/preguntas/P-001/respuesta": { cuerpo: { ...turnoVacio(), resumen: reabierto } },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /^Producto/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Modificar respuesta" }));
+    expect(screen.getByText(/Al guardar, ThinkIT reabre Producto y la etapa siguiente queda por revisar/)).toBeInTheDocument();
+    const cuadro = screen.getByLabelText("Nueva respuesta para P-001");
+    await userEvent.clear(cuadro);
+    await userEvent.type(cuadro, "Todos");
+    await userEvent.click(screen.getByRole("button", { name: "Reabrir y guardar" }));
+    await waitFor(() => expect(llamadas.some((l) => l.metodo === "PUT")).toBe(true));
+    expect(llamadas.find((l) => l.metodo === "PUT")!.cuerpo).toEqual({ respuesta: "Todos", respuesta_anterior: "Solo vecinos", reabrir: true });
+    expect(llamadas.some((l) => l.ruta.endsWith("/reabrir"))).toBe(false); // un solo pedido
+    expect(await screen.findByText(/Producto quedó reabierta: apruébala para seguir \(1 etapa siguiente quedó por revisar\)/)).toBeInTheDocument();
   });
 });

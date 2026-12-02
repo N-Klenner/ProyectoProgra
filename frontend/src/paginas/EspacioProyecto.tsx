@@ -223,14 +223,23 @@ export function EspacioProyecto() {
   }, [debeProponer, id, etapaActual]);
   const responder = useMutation({ mutationFn: ({ codigo, respuesta }: { codigo: string; respuesta: string }) => api.responder(id, codigo, respuesta), onSuccess: alTurno, onError: alFallar });
   // Modificar una respuesta (T70): pasa por la IA para que actualice lo que dependía de la anterior.
+  // T138: si la pregunta es de una etapa anterior, el mismo pedido la reabre (antes había que reabrirla a mano).
   const modificar = useMutation({
-    mutationFn: ({ pregunta, respuesta }: { pregunta: Pregunta; respuesta: string }) =>
-      api.modificarRespuesta(id, pregunta.codigo, respuesta, pregunta.respuesta ?? ""),
-    onSuccess: (turno, { pregunta }) => {
+    mutationFn: ({ pregunta, respuesta, reabrir = false }: { pregunta: Pregunta; respuesta: string; reabrir?: boolean }) =>
+      api.modificarRespuesta(id, pregunta.codigo, respuesta, pregunta.respuesta ?? "", reabrir),
+    onSuccess: (turno, { pregunta, reabrir }) => {
       alTurno(turno);
       // T105: si no se entendió la respuesta nueva, queda la anterior.
       if (turno.entendido === false) avisar(`No se entendió la respuesta nueva de ${pregunta.codigo}; se mantuvo la anterior.`, "error");
-      else avisar(`Respuesta de ${pregunta.codigo} modificada.`, "ok");
+      else if (reabrir) {
+        const etapa = turno.resumen.etapas.find((e) => e.tipo === pregunta.etapa);
+        const porRevisar = turno.resumen.etapas.filter((e) => e.estado === "desactualizada").length;
+        avisar(
+          `Respuesta de ${pregunta.codigo} modificada. ${etapa?.nombre ?? "La etapa"} quedó reabierta: apruébala para seguir` +
+            (porRevisar ? ` (${porRevisar === 1 ? "1 etapa siguiente quedó" : `${porRevisar} etapas siguientes quedaron`} por revisar).` : "."),
+          "ok",
+        );
+      } else avisar(`Respuesta de ${pregunta.codigo} modificada.`, "ok");
     },
     onError: alFallar,
   });
@@ -472,6 +481,19 @@ export function EspacioProyecto() {
   const abiertas = enPantalla ? 1 : 0;
   const ocupadoIA = Boolean(trabajando) || ocupadoPorOtro || cambiarPregunta.isPending;
   const esRespondible = (p: Pregunta) => esActual && (p.etapa === resumen.data.etapa_actual || resumen.data.etapa_actual === "revision");
+  // T138: una respuesta de una etapa ya trabajada se modifica desde ella; al guardar, ThinkIT la reabre.
+  const reabriendo = !esActual && esReabrible(resumen.data, tipo);
+  const porRevisar = reabriendo
+    ? resumen.data.etapas
+        .slice(resumen.data.etapas.findIndex((e) => e.tipo === tipo) + 1)
+        .filter((e) => e.estado === "aprobada" || e.estado === "en_curso").length
+    : 0;
+  const avisoReapertura = (p: Pregunta) =>
+    reabriendo && p.estado === "respondida" && p.etapa === tipo
+      ? `Al guardar, ThinkIT reabre ${resumenEtapa.nombre}` +
+        (porRevisar ? ` y ${porRevisar === 1 ? "la etapa siguiente queda" : `las ${porRevisar} etapas siguientes quedan`} por revisar (no se borra nada).` : ".") +
+        " El cambio queda en el historial."
+      : null;
   const respondibles = !motivoNoEscribir ? preguntasEtapa.filter((p) => p.codigo === enPantalla && esRespondible(p)) : [];
   const objetivo = objetivoVigente(eleccion, respondibles);
   const elegirObjetivo = (codigo: string | null) => setEleccion({ codigo, base: respondibles.at(-1)?.codigo ?? null });
@@ -624,7 +646,9 @@ export function EspacioProyecto() {
                 alDescartar={(codigo) => cambiarPregunta.mutate({ codigo, cambio: { estado: "descartada" } })}
                 alCambiarBloqueante={(codigo, bloqueante) => cambiarPregunta.mutate({ codigo, cambio: { bloqueante } })}
                 esOwner={rol === "owner"}
-                alModificar={(pregunta, respuesta) => modificar.mutateAsync({ pregunta, respuesta }).then(() => true, esRespuestaDemorada)}
+                avisoReapertura={avisoReapertura}
+                alModificar={(pregunta, respuesta) =>
+                  modificar.mutateAsync({ pregunta, respuesta, reabrir: avisoReapertura(pregunta) !== null }).then(() => true, esRespuestaDemorada)}
               />
             )}
 

@@ -77,9 +77,10 @@ export const api = {
   reabrir: (id: string, tipo: TipoEtapa) => post<{ desactualizadas: TipoEtapa[]; resumen: ResumenIdeator }>(`${p(id)}/etapas/${tipo}/reabrir`),
   preguntas: (id: string) => get<Pregunta[]>(`${p(id)}/preguntas`),
   responder: (id: string, codigo: string, respuesta: string) => pedirLargo<Turno>(id, `${p(id)}/preguntas/${codigo}/responder`, "POST", { respuesta }),
-  /** T70: `anterior` es la respuesta que se estaba viendo; si otro la cambió, 409 VERSION_DESACTUALIZADA. */
-  modificarRespuesta: (id: string, codigo: string, respuesta: string, anterior: string) =>
-    pedirLargo<Turno>(id, `${p(id)}/preguntas/${codigo}/respuesta`, "PUT", { respuesta, respuesta_anterior: anterior }),
+  /** T70: `anterior` es la respuesta que se estaba viendo; si otro la cambió, 409 VERSION_DESACTUALIZADA.
+   *  T138: `reabrir` si la pregunta es de una etapa anterior: el mismo pedido la reabre (todo o nada). */
+  modificarRespuesta: (id: string, codigo: string, respuesta: string, anterior: string, reabrir = false) =>
+    pedirLargo<Turno>(id, `${p(id)}/preguntas/${codigo}/respuesta`, "PUT", { respuesta, respuesta_anterior: anterior, reabrir }),
   cambiarPregunta: (id: string, codigo: string, cambio: { bloqueante?: boolean; estado?: "descartada" }) =>
     patch<Pregunta>(`${p(id)}/preguntas/${codigo}`, cambio),
   /** T116: `automatica` cuando la pide la interfaz sola al entrar a la Revisión (409 YA_INICIADO si ya se hizo). */

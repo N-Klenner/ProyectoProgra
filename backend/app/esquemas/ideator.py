@@ -193,7 +193,10 @@ class CoberturaSalida(BaseModel):
     titulo: str
     pruebas: list[str]
     con_borde: bool = Field(description="Tiene al menos una prueba de borde, error o permiso, no solo el caso normal.")
-    criterios: list[CriterioCubierto] = []
+    criterios: list[CriterioCubierto] = Field(
+        default=[], description="Criterios de aceptación de un requisito o, en una regla con varias partes (T139), cada parte."
+    )
+    resumen: str = Field(default="", description="T139: lo que falta en pocas palabras (vacío = cubierto).")
 
 
 class EtapaDetalle(BaseModel):
@@ -288,6 +291,13 @@ class RespuestaCambio(BaseModel):
     respuesta_anterior: str = Field(
         max_length=10000,
         description="La respuesta que se estaba viendo al editar (tal como la entrega GET /preguntas).",
+    )
+    reabrir: bool = Field(
+        default=False,
+        description=(
+            "T138: si la pregunta es de una etapa anterior a la actual, reabrirla en el mismo pedido (las etapas "
+            "siguientes quedan por revisar). Sin esto, una pregunta de otra etapa responde 409 PREGUNTA_DE_OTRA_ETAPA."
+        ),
     )
 
 

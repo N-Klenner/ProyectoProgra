@@ -57,6 +57,31 @@ describe("vista de la etapa Pruebas", () => {
     expect(fila("RN-01")).toHaveTextContent("Sin pruebas");
   });
 
+  it("T139: una regla con varias partes muestra cuál tiene prueba y lo que falta según la API", () => {
+    render(
+      <VistaArtefacto
+        tipo="pruebas"
+        catalogo={[]}
+        artefacto={ARTEFACTO}
+        origenPruebas={{}}
+        cobertura={[
+          {
+            id: "RN-02", tipo: "regla", titulo: "Renovar una vez, solo si nadie reservó", pruebas: ["PR-05"], con_borde: true,
+            criterios: [
+              { criterio: "Se renueva por 7 días, una sola vez", pruebas: ["PR-05"] },
+              { criterio: "solo si nadie reservó", pruebas: [] },
+            ],
+            resumen: "1 parte(s) de la regla sin prueba",
+          },
+        ]}
+      />,
+    );
+    const fila = screen.getByText("RN-02").closest("tr")!;
+    expect(fila).toHaveTextContent("1 parte(s) de la regla sin prueba");
+    expect(within(fila).getByText(/✓ Se renueva por 7 días, una sola vez: PR-05/)).toBeInTheDocument();
+    expect(within(fila).getByText(/○ solo si nadie reservó: sin prueba/)).toBeInTheDocument();
+  });
+
   it("muestra los datos de prueba un registro por línea", () => {
     vista();
     expect(screen.getByText(/Dos socios activos/)).toBeInTheDocument();

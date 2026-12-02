@@ -353,6 +353,13 @@ class ArtefactoPruebas(Base):
     )
 
 
+class BasePruebas(Base):
+    """T139: la primera llamada de la propuesta por partes: el enfoque y los datos, sin las pruebas."""
+
+    enfoque: str | None = ArtefactoPruebas.model_fields["enfoque"]
+    datos_prueba: list[ConjuntoDatos] = ArtefactoPruebas.model_fields["datos_prueba"]
+
+
 # ---------------------------------------------------------------------------
 # Etapa 6: Arquitectura
 # ---------------------------------------------------------------------------

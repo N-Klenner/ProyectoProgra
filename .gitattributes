@@ -1,0 +1,2 @@
+# T140: los scripts de Linux (Cloud Shell) siempre con saltos de línea LF, aunque Git en Windows use CRLF.
+*.sh text eol=lf

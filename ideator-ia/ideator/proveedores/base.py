@@ -15,6 +15,8 @@ class ErrorProveedor(Exception):
 
 class ProveedorLLM(ABC):
     nombre: str = "base"
+    # T139: si atiende varias llamadas a la vez (la API de Claude sí; LM Studio con «Parallel 1» las pone en fila).
+    admite_paralelo: bool = False
 
     @abstractmethod
     def generar_json(

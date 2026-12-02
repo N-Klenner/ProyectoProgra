@@ -23,6 +23,7 @@ from app.config import Config
 from app.db import crear_fabrica, crear_motor
 from app.errores import registrar_manejadores
 from app.limite import Limitador
+from app.limite_ia import LimiteIA
 from app.marca import MARCA
 from app.rutas import auditoria, auth, exportaciones, ideator, invitaciones, miembros, proyectos, salud, sso
 from app.servicios.estado_ideator import ContextoIA, liberar_bloqueos_huerfanos
@@ -91,7 +92,7 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
     )
     motor = crear_motor(config.database_url)
     app.state.config = config
-    app.state.limitador = Limitador(config.limite_intentos)  # T118
+    app.state.limitador = Limitador.desde_config(config)  # T118; T140: máximos desde la configuración
     app.state.motor = motor
     app.state.fabrica_sesiones = crear_fabrica(motor)
     app.state.proveedor_google = (
@@ -101,6 +102,9 @@ def crear_app(config: Config | None = None, config_ia: ConfigIA | None = None) -
     )
     app.state.contexto_ia = crear_contexto_ia(config_ia or cargar_config_ia())
 
+    # T140: tope diario de pedidos a la IA por cuenta, por IP y en total (ver app/limite_ia.py). Va antes que
+    # CORS para que la respuesta 429 también lleve las cabeceras de CORS.
+    app.add_middleware(LimiteIA)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.origenes_cors(),

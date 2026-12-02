@@ -285,10 +285,13 @@ NIVELES_DE_RECORTE = 5
 
 def construir_mensajes(
     proyecto: Proyecto, etapa: Etapa, mensaje_usuario: str, max_turnos: int = 8, agente: Agente | None = None,
-    presupuesto: int | None = None,
+    presupuesto: int | None = None, ajustar=None,
 ) -> list[dict]:
+    """`ajustar` (T139) recibe el contexto y devuelve el que se envía (por ejemplo, solo una parte de las fuentes)."""
     agente = agente or agentes.agente_de_turno(etapa)
     completo = contexto_proyecto(proyecto, etapa, agente)
+    if ajustar is not None:
+        completo = ajustar(completo)
     presupuesto = presupuesto or presupuesto_tokens()
     sistema = construir_sistema(etapa, agente)
     turnos = [max_turnos, min(max_turnos, 4), min(max_turnos, 2), 0, 0, 0]

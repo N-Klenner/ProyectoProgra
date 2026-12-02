@@ -26,9 +26,9 @@
 {% endfor %}
 {% if cobertura | selectattr("criterios") | list %}
 
-**Criterios de aceptación**
+**Criterios de aceptación y partes de las reglas**
 
-| Requisito | Criterio | Pruebas |
+| Elemento | Criterio o parte | Pruebas |
 | --- | --- | --- |
 {% for c in cobertura %}
 {% for criterio, ids in c.criterios %}

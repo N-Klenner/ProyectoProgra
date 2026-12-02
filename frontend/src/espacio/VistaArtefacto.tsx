@@ -350,11 +350,24 @@ function Pruebas({ a, origenes, cobertura }: { a: Dato; origenes: Record<string,
             <tbody>
               {cobertura.map((c) => {
                 const sinCriterio = c.criterios.filter((k) => k.pruebas.length === 0).length;
-                const falta = c.pruebas.length === 0 ? "Sin pruebas" : !c.con_borde ? "Falta caso borde o de error" : sinCriterio ? `${sinCriterio} criterio(s) sin prueba` : "";
+                // T139: la API dice qué falta (también las partes de una regla y el otro lado de un límite).
+                const falta =
+                  c.resumen !== undefined
+                    ? c.resumen
+                    : c.pruebas.length === 0 ? "Sin pruebas" : !c.con_borde ? "Falta caso borde o de error" : sinCriterio ? `${sinCriterio} criterio(s) sin prueba` : "";
                 return (
                   <tr key={c.id}>
                     <td>
                       <code>{c.id}</code> {c.titulo}
+                      {c.tipo === "regla" && c.criterios.length > 1 && (
+                        <ul className="secundario pequeno cobertura-partes">
+                          {c.criterios.map((k) => (
+                            <li key={k.criterio}>
+                              {k.pruebas.length ? "✓" : "○"} {k.criterio}: {k.pruebas.join(", ") || "sin prueba"}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </td>
                     <td>{c.pruebas.join(", ") || "—"}</td>
                     <td className={falta ? "cobertura-falta" : "cobertura-ok"}>{falta || "✓ Cubierto"}</td>

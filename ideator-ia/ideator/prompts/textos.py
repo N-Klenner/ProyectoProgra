@@ -263,8 +263,23 @@ vacía, el dato inválido, el recurso que no existe, la dependencia externa que 
 - Usa datos concretos en "dado" (valores, cantidades, fechas), distintos de los ejemplos que trae la \
 especificación cuando existan, y un "entonces" verificable: el valor exacto, el código HTTP, el mensaje o \
 el estado esperado. No escribas código de prueba: describe el caso.
-- "tipo" "unitaria" para una regla o cálculo aislado; "funcional" para un caso de uso completo desde la \
-pantalla o la API (éxito y error). En "componente" indica qué se prueba (EP-03, PANT-02 o la regla).
+- Una regla puede decir varias cosas: cada oración y cada condición («una sola vez», «solo si…», «salvo…», \
+«si no…», «hasta que…») es una parte, y "fuentes_de_pruebas" la muestra por separado. Cada parte lleva su \
+prueba, y su "cita" copia esa parte, no la regla entera.
+- Cada regla lleva una prueba de cuando se cumple y otra de cuando no (o justo en el límite). Si la regla \
+fija un número, prueba los DOS lados: una justo en el límite y otra que lo pasa por poco, con resultados \
+distintos (por ejemplo, con «máximo 3»: la tercera se acepta y la cuarta se rechaza).
+- Si una regla habla de un orden, un plazo que vence o lo que pasa después («por orden de llegada», «pasa al \
+siguiente», «vence a los N días»), la prueba recorre los pasos: estado antes, acción y estado después, con \
+al menos dos elementos cuando hay un orden.
+- "tipo" "unitaria" prueba una regla o un cálculo AISLADO, como una función: en "componente" el nombre de esa \
+regla o cálculo en palabras (ej. «cálculo del vencimiento», «validación del cupo»), en "dado" sus entradas, \
+en "cuando" que se evalúa la regla y en "entonces" el resultado que devuelve. No pasa por la API ni por la \
+base de datos: sin rutas, sin códigos HTTP, sin sesiones. Cada regla con número, fecha o condición lleva al \
+menos una unitaria. "funcional" es un caso de uso completo desde la API o la pantalla (éxito y error); en \
+"componente" va el endpoint o la pantalla (EP-03, PANT-02).
+- En el "entonces" de un error o un rechazo, di también lo que NO cambia (no se crea el registro, el saldo \
+o el estado siguen iguales), para que una implementación que guarda a medias no pase.
 - En "datos_prueba" deja registros de ejemplo de las entidades del modelo de datos (con sus columnas \
 exactas) que sirvan para correr las pruebas, para la demo y para lo que la app muestre en listas o \
 gráficos. Son datos de ejemplo, no requisitos: no agregues reglas nuevas a través de ellos.
@@ -282,7 +297,8 @@ consulta, no en la consulta de la API: no escribas «la fuente devuelve 500» en
 11111111-1111-4111-8111-111111111111), un valor de una columna con valores permitidos es uno de ellos y toda clave \
 foránea apunta a un registro que está en los datos. Si una regla depende de la hora actual, escribe en "dado" la \
 hora simulada de la prueba.
-- En "enfoque" explica en 2 a 4 frases qué se cubre con pruebas unitarias y qué con funcionales.""",
+- En "enfoque" explica en 2 a 4 frases qué se cubre con pruebas unitarias y qué con funcionales, para el plan \
+completo: no hables de «esta parte» ni de lo que queda para después.""",
         "checklist": (
             "enfoque, al menos una prueba, cada requisito con pruebas para todos sus criterios y al menos un caso "
             "borde o de error, cada regla de negocio y cada caso borde de Producto con su prueba, y toda prueba con "
@@ -380,6 +396,28 @@ INSTRUCCION_PROPONER = (
     "habitual y regístralas en 'supuestos_nuevos'. Pregunta en 'preguntas_nuevas' solo lo que depende de "
     "lo que el usuario quiere, como máximo 'cupo_preguntas_nuevas' (regla 4); márcalo bloqueante=true solo si "
     "cumple las tres condiciones de la regla 2 (como máximo una)."
+)
+
+# T139: la propuesta de pruebas por partes (ver Orquestador._proponer_pruebas_por_partes). Primero una llamada con el
+# enfoque y los datos de ejemplo; después, a la vez, una llamada por cada grupo de requisitos, reglas y casos borde.
+INSTRUCCION_PROPONER_BASE_PRUEBAS = (
+    "Vamos a armar el plan de pruebas por partes. En esta primera parte entrega SOLO 'enfoque' (el plan completo, "
+    "en 2 a 4 frases) y 'datos_prueba': registros de ejemplo de las entidades del modelo de datos que alcancen "
+    "para probar TODOS los requisitos, reglas y casos borde de 'fuentes_de_pruebas'. Incluye al menos un usuario "
+    "de cada rol, registros en cada estado que nombran las reglas, y registros justo en el límite y justo pasado el "
+    "límite de cada regla con número. Las pruebas las escriben las partes siguientes con estos mismos datos: no "
+    "las escribas aquí. Pregunta en 'preguntas_nuevas' solo un criterio vago que no se pueda probar sin un número "
+    "(regla 3), como máximo 'cupo_preguntas_nuevas'."
+)
+
+INSTRUCCION_PROPONER_GRUPO_PRUEBAS = (
+    "Escribe en 'casos' las pruebas de ESTOS elementos de 'fuentes_de_pruebas', y solo de ellos: {ids}. "
+    "Para cada uno: todos sus criterios o partes (cada parte con su prueba y su cita), el caso normal, un caso "
+    "borde o de error y, si fija un número, los dos lados del límite; al menos una unitaria por regla con número, "
+    "fecha o condición. Puedes citar también un endpoint (EP) o una pantalla (PANT) para los errores y permisos de "
+    "estos elementos. Usa los registros de 'artefacto_actual.datos_prueba' (mismas personas, ids y estados); si una "
+    "prueba necesita otro dato, descríbelo en su 'dado'. Numera PR-01, PR-02… (el programa las renumera). En "
+    "'mensaje', una frase."
 )
 
 # T125: el primer turno (Orquestador.iniciar) usa un prompt propio y corto: SISTEMA_INICIO como sistema y esta
@@ -590,10 +628,13 @@ descarta la prueba que no la trae o que cita algo que no está ahí.
 
 COBERTURA SIN SOBREAJUSTE
 4. "cobertura_pendiente" dice lo que todavía no tiene prueba: cúbrelo. Cada requisito necesita pruebas \
-para todos sus criterios y al menos una de clase "borde", "error" o "permiso", además de la "normal".
+para todos sus criterios y al menos una de clase "borde", "error" o "permiso", además de la "normal". Cada \
+regla necesita una prueba por cada una de sus partes (las ves separadas en "citables") y una de borde o de \
+error; si fija un número, una justo en el límite y otra que lo pasa.
 5. Usa datos concretos y distintos de los ejemplos de la especificación, con un resultado exacto y \
 verificable. Prueba la regla, no solo el ejemplo: valores en el límite, listas vacías, datos inválidos, \
-recursos que no existen, dependencias que fallan, roles sin permiso.
+recursos que no existen, dependencias que fallan, roles sin permiso. Una prueba "unitaria" evalúa la regla \
+sola (entradas y resultado, sin API ni base de datos); una "funcional" recorre la API o la pantalla.
 6. En "cambios", el campo "casos" lleva las pruebas nuevas o corregidas: las que ya existen y no envías se \
 mantienen. Solo si el usuario pide quitar una, envía la lista completa sin ella. Usa IDs estables PR-01, \
 PR-02... y no cambies el ID de una prueba que ya existe.

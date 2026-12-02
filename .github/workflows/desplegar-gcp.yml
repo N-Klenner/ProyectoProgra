@@ -1,0 +1,97 @@
+# T140: publica la API de ThinkIT en Google Cloud Run cada vez que el CI termina en verde en main.
+#
+# El mismo push hace las dos cosas:
+#   - Vercel ve el push y vuelve a publicar el frontend (eso lo hace Vercel solo, como hasta ahora).
+#   - GitHub corre el CI y, si pasa, este flujo construye la imagen de backend/Dockerfile, la sube a
+#     Artifact Registry y publica una versión nueva en Cloud Run. Si el CI falla, no se publica nada y
+#     sigue atendiendo la versión anterior.
+# También se puede correr a mano: pestaña Actions > «Desplegar en Google Cloud» > Run workflow.
+#
+# Necesita 4 variables del repositorio (Settings > Secrets and variables > Actions > Variables), que
+# imprime gcp/crear_en_gcp.sh: GCP_PROYECTO, GCP_REGION, GCP_PROVEEDOR_WIF y GCP_CUENTA_DESPLIEGUE.
+# Sin ellas este flujo no hace nada (queda «skipped»), así que no pone el CI en rojo.
+name: Desplegar en Google Cloud
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Un despliegue a la vez; si llegan dos pushes seguidos, el segundo espera al primero.
+concurrency:
+  group: desplegar-gcp
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # para que Google reconozca a GitHub (Workload Identity Federation), sin claves guardadas
+
+env:
+  SERVICIO: thinkit-api
+  INSTANCIA_SQL: thinkit-db
+  REPOSITORIO: thinkit
+  # Instancias siempre encendidas. 1 = sin espera al primer pedido (~US$ 2 al día). Después de la feria
+  # se puede bajar a 0: la primera visita tardará unos segundos más en responder.
+  INSTANCIAS_MINIMAS: "1"
+
+jobs:
+  desplegar:
+    name: Cloud Run (API)
+    if: >-
+      vars.GCP_PROYECTO != '' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_PROVEEDOR_WIF }}
+          service_account: ${{ vars.GCP_CUENTA_DESPLIEGUE }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Construir y subir la imagen
+        env:
+          REGION: ${{ vars.GCP_REGION }}
+          PROYECTO: ${{ vars.GCP_PROYECTO }}
+          VERSION: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          IMAGEN="$REGION-docker.pkg.dev/$PROYECTO/$REPOSITORIO/api:$VERSION"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -f backend/Dockerfile -t "$IMAGEN" .
+          docker push "$IMAGEN"
+          echo "IMAGEN=$IMAGEN" >> "$GITHUB_ENV"
+
+      - name: Publicar en Cloud Run
+        env:
+          REGION: ${{ vars.GCP_REGION }}
+          PROYECTO: ${{ vars.GCP_PROYECTO }}
+        run: |
+          # --max-instances 1: los límites de uso y el avance de cada pedido viven en la memoria de la API.
+          # --no-cpu-throttling: la API sigue trabajando aunque Vercel corte la conexión a los 120 s
+          #   (la interfaz recupera el resultado sola, T137).
+          # --timeout 3600: lo máximo de Cloud Run; un pedido largo a la IA no se corta en Google.
+          gcloud run deploy "$SERVICIO" \
+            --image "$IMAGEN" \
+            --region "$REGION" \
+            --service-account "thinkit-api@$PROYECTO.iam.gserviceaccount.com" \
+            --add-cloudsql-instances "$PROYECTO:$REGION:$INSTANCIA_SQL" \
+            --env-vars-file gcp/cloud_run.env.yaml \
+            --set-secrets "DATABASE_URL=thinkit-database-url:latest,SECRET_KEY=thinkit-secret-key:latest,ANTHROPIC_API_KEY=thinkit-anthropic-api-key:latest,GOOGLE_CLIENT_ID=thinkit-google-client-id:latest,GOOGLE_CLIENT_SECRET=thinkit-google-client-secret:latest" \
+            --port 8080 --cpu 1 --memory 1Gi --cpu-boost --no-cpu-throttling \
+            --min-instances "$INSTANCIAS_MINIMAS" --max-instances 1 --concurrency 40 --timeout 3600 \
+            --allow-unauthenticated --quiet
+          echo "URL=$(gcloud run services describe "$SERVICIO" --region "$REGION" --format='value(status.url)')" >> "$GITHUB_ENV"
+
+      - name: Comprobar que responde
+        run: |
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "$URL/health"
+          echo
+          echo "API publicada en $URL"
+          echo "### API publicada en $URL" >> "$GITHUB_STEP_SUMMARY"

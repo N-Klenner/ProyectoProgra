@@ -225,7 +225,10 @@ export interface CoberturaElemento {
   titulo: string;
   pruebas: string[];
   con_borde: boolean;
+  /** Criterios de un requisito o, en una regla con varias partes (T139), cada parte. */
   criterios: { criterio: string; pruebas: string[] }[];
+  /** T139: lo que falta en pocas palabras ("" = cubierto). Una API anterior no lo trae. */
+  resumen?: string;
 }
 
 export interface Mensaje {
