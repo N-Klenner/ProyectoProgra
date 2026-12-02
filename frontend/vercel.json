@@ -5,7 +5,7 @@
   "buildCommand": "VITE_API_URL=/api npm run build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/api/:ruta*", "destination": "https://antibody-plug-hub-readers.trycloudflare.com/:ruta*" },
+    { "source": "/api/:ruta*", "destination": "https://thinkit-api-538491667346.southamerica-west1.run.app/:ruta*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
