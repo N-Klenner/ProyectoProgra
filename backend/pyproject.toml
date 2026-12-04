@@ -12,6 +12,9 @@ dependencies = [
     # Núcleo de IA del mismo repositorio. Se instala antes: pip install -e ../ideator-ia
     "ideator-ia>=0.1",
     "fastapi>=0.115",
+    # T157 (04-12-2026): opentelemetry-api 1.46.0 cambió get_logger() y la última FastAPI (0.165.x) falla en cada
+    # petición con «get_logger() takes 1 positional argument…». Se fija por debajo hasta que FastAPI lo corrija.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0.30",
     "alembic>=1.13",
