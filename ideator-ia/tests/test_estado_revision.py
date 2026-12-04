@@ -133,3 +133,26 @@ def test_con_puntos_que_faltan_el_chat_no_dice_que_esta_lista(orquestador, proye
     assert "está lista" not in ia
     assert "Los detalles técnicos quedaron como supuestos." in ia
     assert "Antes de generar falta resolver 2 puntos: aparecen en el panel Documentos." in ia
+
+
+def test_t156_tampoco_dice_que_esta_casi_lista(orquestador, proyecto_completo, falso):
+    proyecto_completo.agregar_pregunta(etapa=Etapa.DATOS, texto="¿Algo vital?", bloqueante=True)
+    falso.agregar({"mensaje": "La especificación está casi lista. Queda una decisión pendiente: si se guardan los resúmenes."})
+    orquestador.preparar(automatica=True)
+    ia = proyecto_completo.mensajes_de(Etapa.REVISION)[-1].contenido
+    assert "casi lista" not in ia
+    assert "Queda una decisión pendiente" in ia
+
+
+def test_t156_reabrir_de_verdad_y_volver_a_aprobar_pide_la_auditoria(orquestador, proyecto_completo, falso):
+    falso.agregar({"mensaje": "Listo."})
+    orquestador.preparar(automatica=True)
+    assert not necesita_auditoria(proyecto_completo)
+    orquestador.reabrir(Etapa.PRUEBAS)
+    for etapa in (Etapa.PRUEBAS, Etapa.ARQUITECTURA):
+        assert orquestador.aprobar() == [], etapa
+    assert proyecto_completo.etapa_actual == Etapa.REVISION
+    assert necesita_auditoria(proyecto_completo)
+    falso.agregar({"mensaje": "Listo."})
+    orquestador.preparar(automatica=True)  # antes: 409 YA_INICIADO
+    assert not necesita_auditoria(proyecto_completo)

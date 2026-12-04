@@ -304,6 +304,27 @@ _REGISTRO_AJENO = re.compile(
 )
 
 
+# T152 (Salud Familiar, 4-dic): «Inicio de sesión con cuenta de Google o Apple» en «MVP excluye» se leía como «sin
+# cuentas» y dejaba 58 errores falsos en Datos, API y Frontend, aunque la app sí tenía cuentas con correo y
+# contraseña. Dejar fuera UNA forma de entrar (Google, Apple, redes sociales, huella, código por SMS...) no quita las
+# cuentas: la frase que nombra la forma de entrar no cuenta como «sin cuentas».
+_METODO = (
+    r"(?:google|apple|facebook|microsoft|outlook|github|gitlab|twitter|instagram|linkedin|redes? sociales?|sso|"
+    r"oauth|openid|proveedor(?:es)? externos?|biometri\w*|huellas?(?: digital)?|face ?id|touch ?id|"
+    r"reconocimiento facial|clave ?unica|codigos? (?:por|de|via) (?:sms|correo)|sms|otp|enlaces? magicos?|magic link|"
+    r"doble factor|dos factores|2fa|mfa)"
+)
+_FORMA_DE_ENTRAR = re.compile(
+    r"\b(?:inicio de sesion|iniciar sesion|login|log in|ingreso|ingresar|acceso|acceder|entrar|registro|registrarse|"
+    r"autenticacion|cuentas?)\b[^.;]{0,25}\b(?:con|mediante|via|usando|a traves de|desde|por)\b[^.;]{0,25}\b" + _METODO + r"\b|"
+    r"\b" + _METODO + r"\b[^.;]{0,12}\b(?:login|sign ?in|inicio de sesion|acceso)\b"
+)
+
+
+def _excluye_una_forma_de_entrar(limpio: str) -> bool:
+    return bool(_FORMA_DE_ENTRAR.search(limpio))
+
+
 def _sin_registros_ajenos(limpio: str) -> str:
     """Quita «registro de síntomas», «sesión de kinesiología», etc.: no dicen nada de las cuentas (T143)."""
     return _REGISTRO_AJENO.sub(" ", limpio)
@@ -338,6 +359,8 @@ def frase_sin_cuentas(p: ArtefactoProducto) -> str | None:
                   *(por_usuario if todos_sin_cuenta else [])]:
         limpio = _sin_registros_ajenos(_norma(texto))
         if texto not in por_usuario and de_un_solo_tipo(limpio):
+            continue
+        if _excluye_una_forma_de_entrar(limpio):  # T152
             continue
         if _SIN_CUENTAS.search(limpio):
             return texto.strip()
@@ -612,9 +635,68 @@ def juntar_miles(texto: str) -> str:
     return _MILES.sub(lambda m: re.sub(r"\s", "", m.group(0)), texto or "")
 
 
+# T154 (Salud Familiar, 4-dic): «48 h 0 min 1 s > 48 h» se leía «1 s > 48 h» (falso). Una cantidad escrita con
+# varias unidades seguidas («48 h 0 min 1 s», «2 días y 3 horas») se junta en una sola, en segundos.
+_PIEZA = r"\d+(?:[.,]\d+)?\s*(?:d[ií]as?|horas?|hs|h|minutos?|min|segundos?|seg|s)\b"
+_COMPUESTA = re.compile(rf"(?<![\d:/.,]){_PIEZA}(?:\s*(?:y\s+)?{_PIEZA})+", re.IGNORECASE)
+_SEGUNDOS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def _juntar_compuestas(texto: str) -> str:
+    def total(m) -> str:
+        suma = 0.0
+        for numero, unidad in re.findall(r"(\d+(?:[.,]\d+)?)\s*([a-záéíóú]+)", m.group(0), re.IGNORECASE):
+            if unidad.lower() == "y":
+                continue
+            clave = "m" if unidad.lower().startswith("min") else unidad.lower()[0]
+            suma += _numero(numero) * _SEGUNDOS.get(clave, 1)
+        return f"{suma:g} s"
+    return _COMPUESTA.sub(total, texto)
+
+
+# T154: «10485760 ≤ 10 M» o «10 485 761 > 10 MB»: un tamaño en bytes comparado con megabytes. Se pasan a bytes
+# (con 1 MB = 1 048 576 bytes, o 1 000 000 si así calza la cuenta).
+_BYTES = re.compile(r"(\d+(?:[.,]\d+)?)\s*(bytes?|b|kb|kib|k|mb|mib|m|gb|gib|g)\b", re.IGNORECASE)
+_FACTOR_BYTES = {"b": 1, "byte": 1, "bytes": 1, "k": 1024, "kb": 1024, "kib": 1024, "m": 1024 ** 2, "mb": 1024 ** 2,
+                 "mib": 1024 ** 2, "g": 1024 ** 3, "gb": 1024 ** 3, "gib": 1024 ** 3}
+_COMPARACION_BYTES = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(bytes?|b|kb|kib|k|mb|mib|m|gb|gib|g)?\s*(<=|>=|≤|≥|<|>)\s*(\d+(?:[.,]\d+)?)\s*(bytes?|b|kb|kib|k|mb|mib|m|gb|gib|g)\b",
+    re.IGNORECASE,
+)
+
+
+def _en_bytes(valor: str, unidad: str | None, decimal: bool) -> float:
+    factor = _FACTOR_BYTES.get((unidad or "b").lower(), 1)
+    if decimal and factor > 1:
+        factor = 1000 ** {1024: 1, 1024 ** 2: 2, 1024 ** 3: 3}[factor]
+    return _numero(valor) * factor
+
+
+def _comparaciones_de_bytes(texto: str) -> tuple[str, str | None]:
+    """Revisa las comparaciones con KB/MB/GB y las quita del texto. Devuelve (texto restante, la falsa o None)."""
+    falsa = None
+    for c in _COMPARACION_BYTES.finditer(texto):
+        izq, u1, signo, der, u2 = c.groups()
+        if not u2 or (u1 or "b").lower() in ("m",) and u2.lower() in ("m",):
+            continue
+        if (u2 or "").lower() in ("b", "byte", "bytes") and (u1 or "").lower() in ("", "b", "byte", "bytes"):
+            continue  # bytes con bytes: lo revisa la comparación normal
+        verdadero = False
+        for decimal in (False, True):
+            a, b = _en_bytes(izq, u1, decimal), _en_bytes(der, u2, decimal)
+            if {"<": a < b, ">": a > b, "<=": a <= b, "≤": a <= b, ">=": a >= b, "≥": a >= b}[signo]:
+                verdadero = True
+        if not verdadero and falsa is None:
+            falsa = c.group(0).strip()
+    return _COMPARACION_BYTES.sub(" ", texto), falsa
+
+
 def calculo_falso(calculo: str) -> str | None:
     """La primera cuenta falsa que escribió la prueba («20:00 − 18:00 = 3 h», «6 h > 12 h»), o None."""
-    resto = juntar_miles(calculo or "")
+    resto = _juntar_compuestas(juntar_miles(calculo or ""))
+    resto, falsa = _comparaciones_de_bytes(resto)
+    if falsa:
+        return falsa
     for c in _RESTA_DE_HORAS.finditer(resto):
         fecha1, h1, m1, s1, fecha2, h2, m2, s2, valor, unidad = c.groups()
         a = _reloj(h1, m1, s1)
@@ -700,14 +782,18 @@ def problemas_calculo(caso, cita: str | None = None, otras: dict | None = None) 
 # estaban en el «Dado». T117 solo revisaba que la cuenta fuera aritméticamente cierta.
 
 _RECHAZO = re.compile(
-    r"\b4\d\d\b|rechaz|no se (crea|permite|acepta|guarda|registra|agenda|reserva)|no (permite|acepta|deja)|deneg"
+    # T154 (Salud Familiar, 4-dic): «Resultado: vencida; no se puede aceptar» se leía como «acepta» (por «aceptar»).
+    # Una aceptación negada («no se puede aceptar», «no debe aceptarse») es un rechazo, y lo vencido o caducado también.
+    r"\bno (?:se )?(?:puede|podra|debe|deberia|pueden|podran|deben)(?: ser)? (?:acept|crea|permit|guard|registr|usa|utiliz)\w*"
+    r"|\b(?:vencid|expirad|caducad|revocad)[oa]s?\b|\bno (?:esta |sigue |queda )?vigentes?\b"
+    r"|\b4\d\d\b|rechaz|no se (crea|permite|acepta|guarda|registra|agenda|reserva)|no (permite|acepta|deja)|deneg"
     # T141: «bloquea»/«bloqueado», no el sustantivo «bloque» (un bloque horario). Caso real (02-12): «el bloque cabe
     # en el horario» se leía como rechazo, y «No es válido» como aceptación.
     r"|\bbloque(a|an|ad[oa]s?|o)\b|\bno (es|son|sera|seran) valid[oa]s?\b|\bfuera de(l)? (rango|horario|plazo|limite)"
     r"|\bllen[oa]\b|excede|sobrepasa|invalid|\berror\b|no puede"
 )
 _ACEPTA = re.compile(
-    r"\b2\d\d\b|\bse (acepta|crea|permite|guarda|registra|agenda|reserva)|\bacepta|permitid|\bvalid|exito|\bok\b|correctamente"
+    r"\b2\d\d\b|\bse (acepta|crea|permite|guarda|registra|agenda|reserva)|\bacepta|permitid|\bvalid|exito|\bok\b|correctamente|\bvigentes?\b"
 )
 # Reglas que fijan un máximo que se incluye: «máximo 8», «hasta 14 días», «no más de 5».
 _TECHO = re.compile(r"m[aá]xim[oa]|\bhasta\b|no m[aá]s de|a lo m[aá]s|tope|capacidad|no (puede )?superar", re.IGNORECASE)

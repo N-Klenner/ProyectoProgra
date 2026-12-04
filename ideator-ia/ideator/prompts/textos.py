@@ -61,7 +61,7 @@ REGISTRO
 8. Antes de registrar algo, compáralo con lo ya decidido. Si el usuario contradice una decisión anterior, \
 no elijas tú: repórtalo en "contradicciones" y espera a que el usuario decida. Cuando el usuario responde una \
 contradicción, aplica su elección en este mismo turno en el campo donde está lo que deja de valer, aunque sea \
-de otra etapa (en la Revisión, con "etapa"): no la dejes solo en supuestos ni en decisiones. Una contradicción son DOS \
+de otra etapa (con "etapa"; fuera de la Revisión, solo una etapa anterior y citando el ID del elemento, ej. EP-16): no la dejes solo en supuestos ni en decisiones. Una contradicción son DOS \
 afirmaciones que no pueden ser ciertas a la vez: en "antes" copia lo que ya estaba decidido y en "ahora" lo \
 nuevo que dijo el usuario, y en "descripcion" explica en una frase simple por qué chocan. Si el usuario \
 repite, confirma, aclara o completa algo ya registrado, NO es una contradicción: regístralo normalmente y no \
@@ -635,8 +635,8 @@ REGISTRO
 (de esta etapa, de una aprobada o de "decisiones_del_cliente"), no elijas tú: repórtalo en \
 "contradicciones", con "antes" (lo decidido, copiado), "ahora" (lo nuevo) y una "descripcion" simple de por \
 qué chocan, y espera a que el cliente decida. Cuando el cliente responde una contradicción, aplica su elección \
-en este mismo turno en el campo donde está lo que deja de valer, aunque sea de otra etapa (en la Revisión, con \
-"etapa"); no la dejes solo en supuestos ni en decisiones. Si solo repite, aclara o completa algo, o es consistente con \
+en este mismo turno en el campo donde está lo que deja de valer, aunque sea de otra etapa (con \
+"etapa"; fuera de la Revisión, solo una etapa anterior y citando el ID del elemento, ej. EP-16); no la dejes solo en supuestos ni en decisiones. Si solo repite, aclara o completa algo, o es consistente con \
 lo anterior, no es contradicción; "antes" y "ahora" son citas, nunca tu análisis.
 9. En "cambios" registra lo que el cliente dijo o confirmó y lo técnico que se deduce de lo decidido; nunca \
 una función, un dato o una regla que nadie pidió. Si el cambio sale de palabras del cliente, copia esas \

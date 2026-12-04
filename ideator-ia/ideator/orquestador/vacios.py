@@ -189,8 +189,32 @@ def _palabras(texto: str) -> list[str]:
 
 
 _OTRA_CAUSA = re.compile(
-    r",?\s+o\s+(?:con\s+|por\s+|de\s+|en\s+)?(?=(?:el|la|los|las|ese|esa|esos|esas|este|esta|un|una|otro|otra|su|sus|mismo|misma)\s)"
+    # T156: sin «esta/este», que sin tilde es también «está» («Falta la sesión o está vencida»).
+    r",?\s+o\s+(?:con\s+|por\s+|de\s+|en\s+)?(?=(?:el|la|los|las|ese|esa|esos|esas|un|una|otro|otra|su|sus|mismo|misma)\s)"
 )
+
+# T156 (Salud Familiar, 4-dic): 46 advertencias de ruido. «Falta la sesión o está vencida» con SESION_NO_VALIDA,
+# «El cuerpo no es JSON válido o un campo tiene tipo incorrecto» con JSON_INVALIDO, «El perfil no es accesible o
+# el medicamento no pertenece al perfil» con PERFIL_NO_ENCONTRADO: son variantes de UNA causa (sin sesión, petición
+# mal formada, recurso que no existe o no es tuyo), y el frontend las trata igual. Solo se avisa si las partes son
+# de familias distintas.
+_FAMILIAS = {
+    "sesion": re.compile(r"sesion|token|autentic|authorization|credencial|vencid|venci\b|expirad|cerrad|login"),
+    "peticion": re.compile(r"json|cuerpo|tipo|formato|entero|numero|valido|invalid|incorrect|obligatori|falta un dato|parametro|campo"),
+    "recurso": re.compile(r"no existe|existe|accesible|pertenece|encontrad|acceso|permiso"),
+}
+
+
+def _familias(texto: str) -> set[str]:
+    return {nombre for nombre, patron in _FAMILIAS.items() if patron.search(texto)}
+
+
+def _misma_causa(codigo: str, partes: list[str]) -> bool:
+    """True si el código y todas las partes de «cuando» son de una misma familia de error."""
+    comunes = _familias(_norma_frase(codigo.replace("_", " ")))
+    for parte in partes:
+        comunes &= _familias(parte)
+    return bool(comunes)
 
 
 def respuestas_sin_codigo(api: ArtefactoApi) -> list[Hallazgo]:
@@ -208,7 +232,9 @@ def respuestas_sin_codigo(api: ArtefactoApi) -> list[Hallazgo]:
     for ep, r in con_codigo:
         # Solo cuando lo que sigue a «o» nombra otra cosa («… o con ese RUT»); «ocupada o bloqueada» es la misma cosa.
         partes = [p for p in re.split(_OTRA_CAUSA, _norma_frase(r.cuando)) if len(p.split()) >= 2]
-        if len(partes) < 2:
+        # «como fecha_inicio, horario_tipo o las horas»: una enumeración de ejemplos, no otra causa.
+        enumeracion = len(partes) == 2 and "," in partes[0] and len(partes[1].split()) <= 3
+        if len(partes) < 2 or enumeracion or _misma_causa(r.codigo_error, partes):
             continue
         claves = [w for w in _palabras(r.codigo_error.replace("_", " ")) if len(w) >= 4 and w not in _PALABRAS_GENERICAS]
         for clave in claves:

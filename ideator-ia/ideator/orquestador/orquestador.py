@@ -210,6 +210,33 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"\W+", " ", texto.lower()).strip()
 
 
+# T155: cómo nombra el usuario una etapa anterior («en la API», «en el modelo de datos»).
+_NOMBRADA = {
+    Etapa.PRODUCTO: ("producto", "especificacion del producto"),
+    Etapa.DATOS: ("modelo de datos", "base de datos", "tabla"),
+    Etapa.API: ("api", "backend", "endpoint", "endpoints"),
+    Etapa.FRONTEND: ("frontend", "pantalla", "pantallas"),
+    Etapa.PRUEBAS: ("pruebas",),
+    Etapa.ARQUITECTURA: ("arquitectura",),
+    Etapa.REVISION: (),
+}
+
+
+def _ids_del_artefacto(datos) -> set[str]:
+    """Los «id» de los elementos de un artefacto (EP-16, PANT-02, RF-01…), en mayúsculas (T155)."""
+    salida: set[str] = set()
+    if isinstance(datos, dict):
+        valor = datos.get("id")
+        if isinstance(valor, str):
+            salida.add(valor.strip().upper())
+        for v in datos.values():
+            salida |= _ids_del_artefacto(v)
+    elif isinstance(datos, list):
+        for v in datos:
+            salida |= _ids_del_artefacto(v)
+    return salida
+
+
 class Orquestador:
     def __init__(
         self,
@@ -232,6 +259,7 @@ class Orquestador:
             self.proveedor = proveedor
         self.max_reintentos = max_reintentos
         self.historial_turnos = historial_turnos
+        self._texto_propio: str | None = None  # T151: lo que escribió el usuario en el turno en curso
         # Pregunta que el usuario está respondiendo en este turno: la IA no la puede retirar (T72).
         self._respondiendo: str | None = None
         # T115: tope de salida de una respuesta en la conversación (None = el del proveedor), lo medido de cada
@@ -391,11 +419,20 @@ class Orquestador:
                     descartados.append(f"{cambio.campo}: la etapa '{cambio.etapa}' no existe")
                     continue
             else:
-                if cambio.etapa and cambio.etapa.strip().lower() != etapa.value:
-                    descartados.append(f"{cambio.etapa}.{cambio.campo}: solo se modifica la etapa actual")
-                    continue
                 destino = etapa
-            if not agentes.puede_escribir(agente, etapa, destino):  # T95: cada agente escribe solo lo suyo
+                if cambio.etapa and cambio.etapa.strip().lower() != etapa.value:
+                    anterior = self._etapa_anterior_nombrada(etapa, cambio.etapa, mensaje_usuario)
+                    if anterior is None:
+                        descartados.append(f"{cambio.etapa}.{cambio.campo}: solo se modifica la etapa actual")
+                        continue
+                    destino = anterior
+            if destino != etapa and etapa != Etapa.REVISION:
+                # T155: el cambio a una etapa anterior ya lo autorizó el usuario al nombrar el elemento; lo
+                # escribe el agente de esa etapa (el Gestor de pruebas no toca Producto ni la API).
+                permitido = agente != Agente.PRUEBAS
+            else:
+                permitido = agentes.puede_escribir(agente, etapa, destino)
+            if not permitido:  # T95: cada agente escribe solo lo suyo
                 descartados.append(f"{destino.value}.{cambio.campo}: el {NOMBRES_AGENTE[agente]} no puede modificar {NOMBRES_ETAPA[destino]}")
                 continue
             grupos.setdefault(destino, []).append(cambio)
@@ -420,7 +457,9 @@ class Orquestador:
             if destino == Etapa.PRUEBAS:
                 lista = self._filtrar_pruebas(
                     lista, textos, prefijo="" if destino == etapa else "pruebas.", descartados=descartados,
-                    reemplazar=origen.pide_quitar(mensaje_usuario),
+                    # T151: solo cuenta lo que escribió el usuario, no el texto de la pregunta que responde
+                    # (una contradicción de ThinkIT puede decir «… o quitar la prueba»).
+                    reemplazar=origen.pide_quitar(self._texto_propio or mensaje_usuario),
                 )
             if not lista:
                 continue
@@ -431,6 +470,33 @@ class Orquestador:
             if campos:
                 plan[destino] = (nuevo, campos)
         return errores, (plan, descartados)
+
+    def _etapa_anterior_nombrada(self, etapa: Etapa, nombre: str, mensaje_usuario: str | None) -> Etapa | None:
+        """T155 (Salud Familiar, 4-dic): la etapa anterior y aprobada que el usuario pidió corregir desde esta.
+
+        En Frontend el usuario pidió «agrega al titular en EP-16, EP-17 y EP-18»: la IA lo hizo en la API y se
+        descartó con «solo se modifica la etapa actual», aunque dijo «Actualicé». Ahora se acepta un cambio a una
+        etapa ANTERIOR y ya aprobada cuando el mensaje (lo que escribió el usuario o la pregunta que responde,
+        p. ej. una contradicción sobre EP-16) nombra un elemento de esa etapa por su ID o la nombra a ella. Una
+        etapa posterior sigue sin poder tocarse (todavía no existe), y sin esa mención tampoco.
+        """
+        try:
+            destino = Etapa(nombre.strip().lower())
+        except ValueError:
+            return None
+        orden = list(Etapa)
+        if orden.index(destino) >= orden.index(etapa) or self.proyecto.etapas[destino].estado != EstadoEtapa.APROBADA:
+            return None
+        texto = " ".join(t for t in (self._texto_propio, mensaje_usuario) if t)
+        if not texto:
+            return None
+        nombrados = {m.upper() for m in re.findall(r"\b[A-Za-z]{1,5}-\d{1,4}\b", texto)}
+        if nombrados & _ids_del_artefacto(self.proyecto.etapas[destino].artefacto):
+            return destino
+        sencillo = _normalizar(texto)
+        if any(re.search(rf"\b{n}\b", sencillo) for n in _NOMBRADA[destino]):
+            return destino
+        return None
 
     def _normalizar_cambio(self, etapa: Etapa, cambio: Cambio) -> tuple[Cambio, str | None]:
         """T137 (error 4): la etapa escrita como «2 de 7, Modelo de datos», «Modelo de datos» o «6.» antepuesto al
@@ -477,7 +543,7 @@ class Orquestador:
             cambio = cambio.model_copy(update={"campo": "casos"})  # «casos+» (T115): combinar_casos ya agrega
             valor, fuera = origen.filtrar_casos(cambio.valor, catalogo, textos)
             descartados.extend(f"{prefijo}casos.{motivo}" for motivo in fuera)
-            valor = origen.combinar_casos(actuales, valor, reemplazar and primero)
+            valor = origen.combinar_casos(actuales, valor, reemplazar and primero, self._texto_propio)
             actuales, primero = valor, False
             salida.append(cambio.model_copy(update={"valor": valor}))
         return salida
@@ -515,6 +581,7 @@ class Orquestador:
         antes = self._foto()
         agente = agentes.agente_de_turno(etapa)
         propio = mensaje_usuario if texto_propio is None else texto_propio
+        self._texto_propio = propio
         if entendimiento.parece_garabato(propio):
             return self._no_entendido(etapa, mensaje_usuario, agente, 0, "filtro")
         sistema = construir_sistema(etapa, agente)
@@ -533,6 +600,7 @@ class Orquestador:
             agente,
             limite=self.max_tokens_turno,
         )
+        self._texto_propio = None
         if no_entendido(respuesta):
             return self._no_entendido(etapa, mensaje_usuario, agente, reintentos, "ia")
         resultado = self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
@@ -1293,6 +1361,21 @@ class Orquestador:
                 p.registrar("contradiccion_descartada", f"{descarte}: {contradiccion.descripcion[:200]}", etapa)
                 continue
             if _normalizar(texto) in abiertas:
+                continue
+            if self._respondiendo and contradicciones.correccion_del_mismo_mensaje(
+                contradiccion, texto_propio(mensaje_usuario or ""), self._textos_previos(mensaje_usuario), exige_pedido=False,
+            ):
+                # T155 (Salud Familiar, 4-dic): en P-024 el usuario eligió «El titular también lo ve» y ThinkIT abrió
+                # la contradicción bloqueante P-025 sobre esa misma respuesta (contra EP-16, que escribió la IA). Lo
+                # que el usuario acaba de responder es su decisión: la contradicción queda resuelta con «Vale lo
+                # nuevo», y si lo anterior sigue escrito en otra etapa, el pendiente de T141 dice dónde cambiarlo.
+                pregunta = p.agregar_pregunta(
+                    etapa=etapa, texto=texto, bloqueante=False, motivo=contradicciones.detalle(contradiccion),
+                    opciones=contradicciones.opciones(contradiccion), origen="contradiccion",
+                )
+                pregunta.estado = EstadoPregunta.RESPONDIDA
+                pregunta.respuesta = f"Vale lo nuevo (lo respondiste en {self._respondiendo}): {contradiccion.ahora.strip()[:300]}"
+                p.registrar("contradiccion_resuelta_por_respuesta", f"{pregunta.id}: {contradiccion.descripcion[:200]}", etapa)
                 continue
             quiere_bloquear = contradiccion.severidad == "error"
             bloqueante = quiere_bloquear and bloqueantes_aceptadas < MAX_BLOQUEANTES_POR_TURNO

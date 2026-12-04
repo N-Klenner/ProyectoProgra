@@ -61,6 +61,25 @@ class ResultadoPreparacion:
 _valor = valor_campo
 
 
+_RUTA_DE_ACCION = re.compile(
+    r"/(?:internal|interno|internos|jobs?|tareas|procesos|cron)/|"
+    r"(?:logout|signout|sign-out|cierre|cerrar|salir|refresh|renovar|reintentar\w*|ejecutar|sincronizar|limpieza\w*)(?:[-/?]|$)"
+)
+_SIN_CUERPO = re.compile(r"\bsin cuerpo\b|\bno (?:lleva|tiene|recibe|necesita|requiere) cuerpo\b|\bcuerpo vacio\b")
+
+
+def _simple(texto: str | None) -> str:
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower().split())
+
+
+def _codigo(respuesta) -> int | None:
+    try:
+        return int(str(getattr(respuesta, "codigo", "")).strip()[:3])
+    except ValueError:
+        return None
+
+
 def vacios_estructurales(proyecto: Proyecto) -> list[Vacio]:
     vacios: list[Vacio] = []
     for etapa, campos in CAMPOS_DOCUMENTOS.items():
@@ -73,6 +92,12 @@ def vacios_estructurales(proyecto: Proyecto) -> list[Vacio]:
                 vacios.append(Vacio(etapa, f"«{campo}» de la etapa {NOMBRES_ETAPA[etapa]} está vacío.", False))
 
     api = proyecto.artefacto(Etapa.API)
+    respondidos_sin_cuerpo = {
+        m.group(1).upper()
+        for q in proyecto.preguntas
+        if q.respuesta and _SIN_CUERPO.search(_simple(q.respuesta))
+        and (m := re.match(r"\s*(EP-\d+)\b.*cuerpo", q.texto or "", re.IGNORECASE))
+    }
     for ep in api.endpoints:
         en_ruta = set(re.findall(r"{(\w+)}", ep.ruta))
         declarados = {p.nombre for p in ep.parametros if p.ubicacion == "ruta"}
@@ -81,6 +106,20 @@ def vacios_estructurales(proyecto: Proyecto) -> list[Vacio]:
         # T127: un POST sobre un recurso que ya existe y se nombra en la ruta («/horas/{id}/aviso-listo») es una
         # acción y puede no llevar cuerpo. Antes salía como pregunta bloqueante con jerga para el usuario.
         accion_sin_cuerpo = ep.metodo == "POST" and bool(en_ruta)
+        # T153 (Salud Familiar, 4-dic): cerrar sesión (EP-03) y los procesos programados (EP-37, EP-38, EP-50) son
+        # POST sin cuerpo: los identifica la ruta y la sesión o un secreto en la cabecera. Salían como 4 preguntas
+        # bloqueantes y, aunque el equipo respondiera «no lleva cuerpo», seguían bloqueando Generar. Tampoco lleva
+        # cuerpo un POST cuya descripción dice que va sin cuerpo, que responde 204 o cuya ruta es una acción.
+        if ep.metodo == "POST" and not any(_codigo(r) == 201 for r in ep.respuestas) and (
+            any(_codigo(r) == 204 for r in ep.respuestas) or _RUTA_DE_ACCION.search(_simple(ep.ruta))
+        ):
+            accion_sin_cuerpo = True
+        if _SIN_CUERPO.search(_simple(ep.descripcion)):
+            accion_sin_cuerpo = True
+        # T156: el equipo respondió la pregunta de la Revisión con «no lleva cuerpo» (P-026 a P-029 en el ensayo):
+        # ThinkIT decía «Listo: queda documentado» pero, si la IA no lo escribía en el endpoint, el bloqueo seguía.
+        if ep.id in respondidos_sin_cuerpo:
+            accion_sin_cuerpo = True
         if ep.metodo in ("POST", "PUT", "PATCH") and not accion_sin_cuerpo and not ep.cuerpo_ejemplo and not any(
             p.ubicacion == "cuerpo" for p in ep.parametros
         ):
@@ -234,7 +273,9 @@ def necesita_auditoria(proyecto: Proyecto) -> bool:
     todavía no corre. T116: entonces la interfaz la ejecuta sola, como la propuesta automática de T108."""
     return (
         proyecto.etapa_actual == Etapa.REVISION
-        and proyecto.estado(Etapa.REVISION) == EstadoEtapa.EN_CURSO
+        # T156 (ensayo 4-dic): tras reabrir Pruebas y volver a aprobar, la Revisión queda «desactualizada» (no «en
+        # curso»), y la auditoría automática respondía 409 YA_INICIADO: había que apretar «Ejecutar auditoría».
+        and proyecto.estado(Etapa.REVISION) in (EstadoEtapa.EN_CURSO, EstadoEtapa.DESACTUALIZADA)
         and not auditoria_hecha(proyecto)
         and all(proyecto.estado(e) == EstadoEtapa.APROBADA for e in ORDEN_ETAPAS[:-1])
     )
@@ -249,7 +290,8 @@ def _cantidad(n: int, singular: str, plural: str) -> str:
     return f"{'una' if n == 1 else n} {singular if n == 1 else plural}"
 
 
-_DICE_LISTA = re.compile(r"\best[aá]n? lista|\blisto para generar|\bya (se )?puede(s|n)? generar|\bpuedes generar", re.IGNORECASE)
+# T156: también «está casi lista» (ensayo 4-dic, con 67 puntos pendientes) o «prácticamente lista».
+_DICE_LISTA = re.compile(r"\best[aá]n? (?:casi |pr[aá]cticamente |practicamente |muy cerca de estar |bastante )?listas?|\blisto para generar|\bya (se )?puede(s|n)? generar|\bpuedes generar", re.IGNORECASE)
 
 
 def _anotar_en_el_chat(proyecto: Proyecto, automatica: bool, resultado: "ResultadoPreparacion") -> None:

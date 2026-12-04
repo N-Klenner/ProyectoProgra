@@ -139,21 +139,47 @@ _PIDE_CORREGIR = re.compile(
 )
 
 
-def correccion_del_mismo_mensaje(c: ContradiccionDetectada, mensaje: str | None, textos_previos: list[str]) -> bool:
+def correccion_del_mismo_mensaje(
+    c: ContradiccionDetectada, mensaje: str | None, textos_previos: list[str], exige_pedido: bool = True,
+) -> bool:
     """True si el cliente pide corregir algo en este mismo mensaje, «ahora» es lo que pide y «antes» no lo dijo él (lo escribió la IA en
     lo definido): es una corrección, no un choque entre dos cosas que dijo el cliente. Se aplica, no se pregunta.
     Si «antes» sí lo dijo el cliente en otro momento, se sigue preguntando cuál vale (T73)."""
     from ideator.orquestador.documentos import _raices
 
-    if not (mensaje or "").strip() or not c.ahora.strip() or not _PIDE_CORREGIR.search(_simple(mensaje)):
+    if not (mensaje or "").strip() or not c.ahora.strip():
+        return False
+    # T155: al responder una pregunta de ThinkIT, la respuesta misma es la decisión (no hace falta «corrige…»).
+    if exige_pedido and not _PIDE_CORREGIR.search(_simple(mensaje)):
         return False
     ahora = _raices(c.ahora)
     if not ahora or len(ahora & _raices(mensaje)) / len(ahora) < COBERTURA_DEL_MENSAJE:
         return False
+    if not exige_pedido:
+        return not _citado_por_el_usuario(c.antes, textos_previos)
     antes = _raices(c.antes)
     if not antes:
         return True
     return not any(len(antes & _raices(t)) / len(antes) >= COBERTURA_DEL_MENSAJE for t in textos_previos)
+
+
+# T155: parte de «antes» que tiene que estar seguida, tal cual, en algo que escribió el usuario para contar como suya.
+PARTE_CITADA = 0.8
+
+
+def _citado_por_el_usuario(antes: str, textos_previos: list[str]) -> bool:
+    """True si «antes» es una cita (casi textual) de algo que escribió el usuario. Con raíces sueltas, una idea larga
+    («Carolina cuida a su padre… el cuidador administrador… el colaborador…») parecía contener cualquier frase sobre
+    roles que escribió la IA en la API (Salud Familiar, P-025)."""
+    cita = _simple(re.sub(r"\b[A-Z]{1,5}-\d+\b", " ", antes or ""))
+    if len(cita) < LARGO_MINIMO_CITA:
+        return False
+    for texto in textos_previos:
+        t = _simple(texto)
+        largo = SequenceMatcher(None, cita, t, autojunk=False).find_longest_match(0, len(cita), 0, len(t)).size
+        if largo >= PARTE_CITADA * len(cita):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------

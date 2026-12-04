@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
@@ -125,11 +126,11 @@ const DETALLE = {
   preguntas: [], supuestos: [], consistencia: [], faltantes_para_aprobar: [], pendientes: [], requisitos: [], versiones_aprobadas: [],
 } as unknown as EtapaDetalle;
 
-function espacio(r: ResumenIdeator, rol = "owner") {
+function espacio(r: ResumenIdeator | (() => ResumenIdeator), rol = "owner") {
   simularApi({
     "GET /auth/me": { cuerpo: USUARIO },
     "GET /proyectos/p-1": { cuerpo: { ...PROYECTO, mi_rol: rol } },
-    "GET /proyectos/p-1/ideator": { cuerpo: r },
+    "GET /proyectos/p-1/ideator": () => ({ cuerpo: typeof r === "function" ? r() : r }),
     "POST /proyectos/p-1/preparacion": { cuerpo: { mensaje: "Listo.", preguntas_nuevas: [], recomendaciones: [], resumen: resumen({ estado: "lista", puntos: [], preguntas_sin_responder: [] }) } },
     "GET /proyectos/p-1/etapas/revision": { cuerpo: DETALLE },
     "GET /proyectos/p-1/etapas/revision/mensajes": { cuerpo: [] },
@@ -163,6 +164,32 @@ describe("auditoría automática al entrar a la Revisión (T116)", () => {
     espacio(resumen({ estado: "lista", puntos: [], preguntas_sin_responder: [] }));
     await screen.findByRole("region", { name: "Estado de la revisión" });
     expect(pedidosDeAuditoria()).toEqual([]);
+  });
+
+  it("T156: tras reabrir una etapa y volver a aprobarla, la pide sola de nuevo", async () => {
+    const sinAuditar = resumen({ estado: "sin_auditar", puntos: [], preguntas_sin_responder: [] }, { necesita_auditoria: true, preparacion_al_dia: false });
+    const auditada = resumen({ estado: "lista", puntos: [], preguntas_sin_responder: [] }, { necesita_auditoria: false });
+    let servidor = sinAuditar;
+    espacio(() => servidor);
+    await waitFor(() => expect(pedidosDeAuditoria().length).toBe(1));
+    servidor = auditada; // la auditoría terminó
+    await screen.findByRole("region", { name: "Estado de la revisión" });
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(screen.getByText(/Todo listo|Generar documentos/)).toBeInTheDocument());
+    servidor = sinAuditar; // se reabrió una etapa y se volvió a aprobar
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(pedidosDeAuditoria().length).toBe(2));
+  });
+
+  it("T156: si el servidor sigue diciendo que falta, no la repite en bucle", async () => {
+    espacio(resumen({ estado: "sin_auditar", puntos: [], preguntas_sin_responder: [] }, { necesita_auditoria: true, preparacion_al_dia: false }));
+    await waitFor(() => expect(pedidosDeAuditoria().length).toBe(1));
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(pedidosDeAuditoria().length).toBe(1);
   });
 
   it("un lector no la dispara", async () => {

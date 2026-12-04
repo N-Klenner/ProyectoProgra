@@ -199,6 +199,8 @@ def filtrar_casos(valor, catalogo: dict[str, Fuente], textos_usuario: list[str])
     rechaza después y la IA reintenta con el error.
     """
     valor = _decodificar(valor)
+    if isinstance(valor, dict) and _parece_caso(valor):
+        valor = [valor]  # T151: una sola prueba enviada como objeto, no como lista
     if not isinstance(valor, list):
         return valor, []
     aceptados, descartados = [], []
@@ -225,25 +227,49 @@ def pide_quitar(mensaje_usuario: str | None) -> bool:
     return bool(_QUITAR.search(mensaje_usuario or ""))
 
 
-def combinar_casos(actuales: list, nuevos: list, reemplazar: bool) -> list:
+def _parece_caso(valor: dict) -> bool:
+    return bool(_ID_PRUEBA.fullmatch(str(valor.get("id", "")).strip().upper()))
+
+
+_ID_PRUEBA = re.compile(r"PR-\d+")
+# T151: si la IA manda al menos esta parte de las pruebas que había, su lista se toma como la lista completa.
+PARTE_LISTA_COMPLETA = 0.5
+
+
+def combinar_casos(actuales: list, nuevos, reemplazar: bool, texto_usuario: str | None = None) -> list:
     """Une las pruebas que envió la IA con las que ya había, por ID.
 
     Una prueba con un ID existente reemplaza a la anterior; una con ID nuevo se agrega al final. Las que la IA
-    no envió se mantienen, salvo que `reemplazar` (el usuario pidió quitar pruebas): entonces la lista de la
-    IA es la lista completa.
+    no envió se mantienen. Si el usuario pidió quitar pruebas (`reemplazar`), se quitan solo las que él nombró
+    por su ID; o todas las que faltan si la IA mandó la lista completa (al menos la mitad de las que había).
+
+    T151 (Salud Familiar, 4-dic): en la Revisión, la IA mandó la prueba PR-33 corregida como un objeto suelto
+    (no como lista) y esa prueba reemplazó a las 169: se borraron 168 pruebas sin que nadie lo pidiera.
     """
-    if reemplazar or not isinstance(nuevos, list):
-        return nuevos
+    if isinstance(nuevos, dict) and _parece_caso(nuevos):
+        nuevos = [nuevos]
+    if not isinstance(nuevos, list):
+        return actuales
 
     def clave(caso) -> str:
         return str(caso.get("id", "")).strip().upper() if isinstance(caso, dict) else ""
 
     por_id = {clave(c): c for c in nuevos if clave(c)}
+    quitar: set[str] = set()
+    if reemplazar:
+        enviados = {clave(c) for c in actuales} & set(por_id)
+        if actuales and len(enviados) >= PARTE_LISTA_COMPLETA * len(actuales):
+            quitar = {clave(c) for c in actuales} - set(por_id)
+        else:
+            nombrados = {m.upper() for m in re.findall(r"PR-\d+", texto_usuario or "", re.IGNORECASE)}
+            quitar = (nombrados - set(por_id)) if nombrados else set()
     salida, usados = [], set()
     for caso in actuales:
         k = clave(caso)
-        salida.append(por_id.get(k, caso))
         usados.add(k)
+        if k in quitar:
+            continue
+        salida.append(por_id.get(k, caso))
     for caso in nuevos:
         k = clave(caso)
         if not k or k not in usados:
@@ -294,9 +320,21 @@ def _partes_cubiertas(partes: list[str], casos: list[CasoPrueba]) -> list[tuple[
     return [(parte, cubren[i]) for i, parte in enumerate(partes)]
 
 
-def _veredicto_de(caso: CasoPrueba) -> str | None:
-    """«acepta» o «rechaza» según la cuenta del borde o, si no la trae, según el «Entonces»."""
-    return coherencia._veredicto_del_calculo(caso.calculo or "") or coherencia.veredicto(caso.entonces)
+def _veredictos_de(caso: CasoPrueba) -> set[str]:
+    """«acepta» y/o «rechaza» según la cuenta del borde o, si no la trae, según el «Entonces».
+
+    T154 (Salud Familiar, 4-dic): una prueba puede verificar los dos lados del límite («0 < 1 → rechaza; 1 ≥ 1 →
+    acepta; 168 ≤ 168 → acepta; 169 > 168 → rechaza»). Antes solo contaba el último «→», y se pedía «una que se
+    acepte justo en el límite» aunque la prueba ya la traía. Ahora cuenta cada «… → resultado» de la cuenta.
+    """
+    salida: set[str] = set()
+    for tramo in re.split(r"[;.]\s+|\n", caso.calculo or ""):
+        v = coherencia._veredicto_del_calculo(tramo)
+        if v:
+            salida.add(v)
+    if not salida and (v := coherencia.veredicto(caso.entonces)):
+        salida.add(v)
+    return salida
 
 
 def lado_que_falta(texto: str, casos: list[CasoPrueba]) -> str | None:
@@ -310,7 +348,7 @@ def lado_que_falta(texto: str, casos: list[CasoPrueba]) -> str | None:
     """
     if not coherencia.umbrales(texto):
         return None
-    vistos = {v for c in casos if c.clase == "borde" for v in [_veredicto_de(c)] if v}
+    vistos = {v for c in casos if c.clase == "borde" for v in _veredictos_de(c)}
     if len(vistos) != 1:
         return None
     return "rechaza" if vistos == {"acepta"} else "acepta"

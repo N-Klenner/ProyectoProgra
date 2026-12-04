@@ -331,11 +331,20 @@ export function EspacioProyecto() {
   const debeAuditar =
     resumenFresco && Boolean(resumen.data?.necesita_auditoria) && !resumen.data?.ocupado && tipo === "revision" &&
     Boolean(proyecto.data) && proyecto.data?.mi_rol !== "viewer";
+  const auditada =
+    resumenFresco && resumen.data?.etapa_actual === "revision" && resumen.data?.necesita_auditoria === false && !resumen.data?.ocupado;
   useEffect(() => {
-    if (!debeAuditar || auditorias.current.has(id)) return;
+    if (!debeAuditar) {
+      // T156: después de reabrir una etapa y volver a aprobarla, la Revisión necesita otra auditoría. Antes el
+      // proyecto quedaba marcado como «ya auditado» en esta pestaña y había que apretar «Ejecutar auditoría».
+      // Se olvida solo cuando el servidor confirma que ya no falta auditar, para no repetirla en bucle.
+      if (auditada && !prepararSola.isPending) auditorias.current.delete(id);
+      return;
+    }
+    if (auditorias.current.has(id)) return;
     auditorias.current.add(id);
     prepararSola.mutate();
-  }, [debeAuditar, id]);
+  }, [debeAuditar, auditada, id, prepararSola.isPending]);
   const generar = useMutation({
     mutationFn: (forzar: boolean) => api.generar(id, forzar),
     onSuccess: () => {

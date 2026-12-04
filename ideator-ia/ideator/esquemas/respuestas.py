@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, create_model, field_validator, model_validator
@@ -15,6 +16,62 @@ def _como_texto(valor) -> str:
     if isinstance(valor, list):
         return "; ".join(_como_texto(v) for v in valor)
     return "" if valor is None else str(valor)
+
+
+# ---------------------------------------------------------------------------
+# T156: supuestos que llegan como JSON escrito dentro de un texto
+# ---------------------------------------------------------------------------
+# Caso real (Salud Familiar, 4-dic, propuesta de Datos): la IA cerró mal las comillas y «supuestos_nuevos» llegó
+# como UN texto: «["Identificadores BIGINT…", …, "Los índices…"],"preguntas_nuevas":[{…}, {…}]». Quedó guardado
+# como el supuesto S-010 con 3 357 caracteres de JSON, y las dos preguntas se perdieron.
+
+
+def _decodificar_trozo(texto: str):
+    """El valor JSON de `texto`, también si trae pegado el resto del objeto («[…],"preguntas_nuevas":[…]»)."""
+    for intento in (texto, '{"supuestos_nuevos":' + texto + "}", '{"supuestos_nuevos":' + texto + "]}",
+                    '{"supuestos_nuevos":' + texto + "}]}"):
+        try:
+            return json.loads(intento)
+        except ValueError:
+            continue
+    return None
+
+
+def rescatar_supuestos(datos):
+    """Antes de validar: separa los supuestos (y las preguntas) que vienen como JSON dentro de un texto."""
+    if not isinstance(datos, dict) or "supuestos_nuevos" not in datos:
+        return datos
+    crudos = datos["supuestos_nuevos"]
+    if not isinstance(crudos, list):
+        crudos = [crudos]
+    supuestos: list = []
+    preguntas: list = []
+    for valor in crudos:
+        texto = valor.strip() if isinstance(valor, str) else None
+        if texto and texto[0] in "[{":
+            decodificado = _decodificar_trozo(texto)
+            if isinstance(decodificado, dict):
+                preguntas.extend(p for p in decodificado.get("preguntas_nuevas") or [] if isinstance(p, dict))
+                decodificado = decodificado.get("supuestos_nuevos", decodificado.get("supuestos", []))
+            if isinstance(decodificado, list):
+                supuestos.extend(_como_texto(v.get("texto", v) if isinstance(v, dict) else v) for v in decodificado)
+                continue
+        supuestos.append(valor)
+    salida = dict(datos)
+    salida["supuestos_nuevos"] = [s for s in supuestos if not isinstance(s, str) or s.strip()]
+    if preguntas:
+        actuales = salida.get("preguntas_nuevas")
+        salida["preguntas_nuevas"] = (list(actuales) if isinstance(actuales, list) else []) + preguntas
+    return salida
+
+
+class ConSupuestos(Base):
+    """Base de las respuestas que traen «supuestos_nuevos» (T156)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _supuestos_en_texto_json(cls, datos):
+        return rescatar_supuestos(datos)
 
 
 class PreguntaNueva(Base):
@@ -78,7 +135,10 @@ class Cambio(Base):
     )
     valor: Any = Field(description="Valor nuevo del campo; con \"campo+\", solo los elementos que se agregan.")
     etapa: str | None = Field(
-        default=None, description="Solo en la revisión final: etapa cuyo artefacto se modifica."
+        default=None, description=(
+            "Etapa cuyo artefacto se modifica, si no es la actual. En la revisión final, cualquiera; en otra etapa, solo "
+            "una anterior ya aprobada y cuando el usuario nombró el elemento (ej. 'EP-16') o la etapa (T155)."
+        )
     )
 
 
@@ -103,7 +163,7 @@ _CAMPOS_DEL_PROCESO = {
 }
 
 
-class RespuestaTurno(Base):
+class RespuestaTurno(ConSupuestos):
     # T105: false solo si el mensaje del usuario no tiene ningún sentido posible (teclas al azar). Ver
     # orquestador/entendimiento.py: con false no se registra nada y se responde «Lo siento, no entendí…».
     entendido: bool = Field(
@@ -138,7 +198,9 @@ class RespuestaTurno(Base):
         quedan = []
         for cambio in self.cambios:
             nombre = cambio.campo.strip().rstrip("+").strip().lower()
-            if nombre in ("supuestos", "supuestos_nuevos", "supuesto"):
+            # T156: también nombres inventados como «supuestos_nuevos_marcador» (aviso «No se guardó: Supuestos
+            # nuevos marcador» en el ensayo del 4-dic).
+            if nombre.replace(" ", "_").startswith("supuesto"):
                 valores = cambio.valor if isinstance(cambio.valor, list) else [cambio.valor]
                 for valor in valores:
                     texto = _como_texto(valor.get("texto", valor) if isinstance(valor, dict) else valor).strip()
@@ -196,7 +258,7 @@ def crear_modelo_propuesta(artefacto_cls: type[Base]) -> type[Base]:
     """Modelo de respuesta para el modo «proponer»: la IA entrega el artefacto completo."""
     return create_model(  # type: ignore[call-overload]
         f"Propuesta{artefacto_cls.__name__}",
-        __base__=Base,
+        __base__=ConSupuestos,
         mensaje=(str, Field(description="Explicación breve de la propuesta.")),
         artefacto=(artefacto_cls, ...),
         preguntas_nuevas=(list[PreguntaNueva], Field(default_factory=list)),
@@ -223,7 +285,7 @@ def crear_modelo_endpoints() -> type[Base]:
 
     return create_model(  # type: ignore[call-overload]
         "PropuestaEndpoints",
-        __base__=Base,
+        __base__=ConSupuestos,
         mensaje=(str, Field(default="", description="Una frase: qué endpoints escribiste.")),
         endpoints=(list[Endpoint], Field(default_factory=list)),
         preguntas_nuevas=(list[PreguntaNueva], Field(default_factory=list)),

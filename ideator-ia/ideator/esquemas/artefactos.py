@@ -229,8 +229,22 @@ class Endpoint(Base):
     metodo: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
     ruta: str
     descripcion: str
-    requisitos: list[str] = Field(default_factory=list, description="IDs de RF que cubre.")
+    requisitos: list[str] = Field(
+        default_factory=list,
+        description="IDs de Producto que cubre (RF-01, RN-01, CB-01 o DEF-01). Nunca códigos de pregunta (P-015).",
+    )
     entidades: list[str] = Field(default_factory=list, description="Entidades del modelo que usa.")
+
+    @field_validator("requisitos", mode="before")
+    @classmethod
+    def _sin_codigos_de_pregunta(cls, valor):
+        """T156 (Salud Familiar, 4-dic): la IA puso P-005, P-015… (las preguntas que motivaron el endpoint) como
+        «requisitos». Cada uno sumaba el error «referencia el requisito 'P-015', que no existe en Producto» que el
+        usuario no podía arreglar (pendientes 46 → 55). Una pregunta no es un requisito: se quita de la lista."""
+        if isinstance(valor, list):
+            return [v for v in valor if not (isinstance(v, str) and re.fullmatch(r"\s*P-\d+\s*", v, re.IGNORECASE))]
+        return valor
+
     requiere_autenticacion: bool = False
     roles: list[str] = Field(default_factory=list, description="Roles autorizados; vacío si no aplica.")
     parametros: list[Parametro] = Field(default_factory=list)
