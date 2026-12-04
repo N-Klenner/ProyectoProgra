@@ -138,10 +138,124 @@ def _como_texto(valor) -> str:
     return str(valor)
 
 
+# T143 (corrida Salud Familiar): el Constructor mandó 20 endpoints con sus respuestas, pero ninguna con «cuando»
+# (usó otro nombre), y se perdió la lista entera tras 158 s. Un campo obligatorio que falta dentro de un elemento
+# se toma de un sinónimo que venga en ese mismo elemento; si no hay, y es el «cuando» de una respuesta HTTP, se
+# escribe el significado estándar de su código. No se inventa nada del negocio.
+_SINONIMOS_FALTANTES = {
+    "cuando": ("condicion", "condición", "descripcion", "descripción", "caso", "motivo", "situacion", "situación",
+               "escenario", "detalle", "mensaje", "significado", "when", "description"),
+    "descripcion": ("detalle", "descripción", "resumen", "texto", "proposito", "propósito", "description"),
+    "nombre": ("name", "titulo", "título", "campo"),
+}
+_SIGNIFICADO_HTTP = {
+    200: "La operación se completó.", 201: "Se creó el recurso.", 202: "Se aceptó y se procesa después.",
+    204: "Se completó sin contenido en la respuesta.", 400: "La solicitud tiene datos mal formados.",
+    401: "No hay una sesión válida.", 403: "La sesión no tiene permiso para esta acción.",
+    404: "El recurso no existe o no es visible para la sesión.", 409: "Choca con el estado o la versión actual.",
+    410: "El recurso ya no está disponible.", 413: "El archivo supera el tamaño permitido.",
+    415: "El formato del archivo no está admitido.", 422: "Los datos no cumplen las validaciones.",
+    429: "Se superó el límite de solicitudes.", 500: "Error interno del servidor.",
+    502: "Un servicio externo respondió con error.", 503: "Un servicio externo no está disponible.",
+}
+
+
+def _completar_faltante(contenedor, campo) -> bool:
+    if not isinstance(contenedor, dict) or not isinstance(campo, str):
+        return False
+    for sinonimo in _SINONIMOS_FALTANTES.get(campo, ()):
+        valor = contenedor.get(sinonimo)
+        if valor not in (None, "", [], {}):
+            contenedor[campo] = valor if isinstance(valor, str) else _como_texto(valor)
+            return True
+    if campo == "cuando" and isinstance(contenedor.get("codigo"), int) and contenedor["codigo"] in _SIGNIFICADO_HTTP:
+        contenedor[campo] = _SIGNIFICADO_HTTP[contenedor["codigo"]]
+        return True
+    return False
+
+
+# T143: valores de una lista cerrada escritos en inglés o con otra palabra («path» por «ruta»). Solo se traduce
+# cuando el valor traducido está entre los permitidos de ese campo.
+_SINONIMOS_VALOR = {
+    "path": "ruta", "url": "ruta", "route": "ruta", "ruta de la url": "ruta", "parametro de ruta": "ruta",
+    "body": "cuerpo", "json": "cuerpo", "payload": "cuerpo", "form": "cuerpo", "multipart": "cuerpo",
+    "querystring": "query", "query string": "query", "consulta": "query", "parametros de consulta": "query",
+    "headers": "header", "cabecera": "header", "cabeceras": "header", "encabezado": "header", "cookie": "header",
+}
+
+
+def _permitidos(detalle) -> list[str]:
+    esperado = (detalle.get("ctx") or {}).get("expected", "")
+    return re.findall(r"'([^']*)'", esperado)
+
+
+def _ajustar_valor_permitido(datos: dict, detalle) -> bool:
+    contenedor = datos
+    try:
+        for paso in detalle["loc"][:-1]:
+            contenedor = contenedor[paso]
+        actual = contenedor[detalle["loc"][-1]]
+    except (KeyError, IndexError, TypeError):
+        return False
+    if not isinstance(actual, str):
+        return False
+    permitidos = _permitidos(detalle)
+    limpio = " ".join(actual.strip().lower().split())
+    for candidato in (limpio, _SINONIMOS_VALOR.get(limpio)):
+        for permitido in permitidos:
+            if candidato and candidato == permitido.lower() and actual != permitido:
+                contenedor[detalle["loc"][-1]] = permitido
+                return True
+    return False
+
+
+# T149: «decisiones_finales: ["Cuerpo de EP-41: sin cuerpo"]» (texto donde va {tema, decision}). Los objetos de
+# dos textos se arman partiendo en «:»; los de un texto, con el texto entero.
+_OBJETOS_DE_TEXTO = {"DecisionFinal": ("tema", "decision")}
+
+
+def _texto_como_objeto(datos, detalle) -> bool:
+    campos = _OBJETOS_DE_TEXTO.get(str((detalle.get("ctx") or {}).get("class_name", "")))
+    if campos is None:
+        return False
+    contenedor, ruta = datos, list(detalle["loc"])
+    try:
+        for paso in ruta[:-1]:
+            contenedor = contenedor[paso]
+        texto = contenedor[ruta[-1]]
+    except (KeyError, IndexError, TypeError):
+        return False
+    if not isinstance(texto, str) or not texto.strip():
+        return False
+    tema, separador, resto = texto.partition(":")
+    if not separador or not resto.strip() or len(tema) > 80:
+        tema, resto = "General", texto
+    contenedor[ruta[-1]] = {campos[0]: tema.strip(), campos[1]: resto.strip()}
+    return True
+
+
 def _ajustar_formas(datos: dict, error: ValidationError) -> list[str]:
     """Corrige en `datos` los errores de forma ajustables. Devuelve la ruta de cada ajuste ([] si ninguno)."""
     ajustes = []
     for detalle in error.errors():
+        if detalle["type"] == "literal_error" and detalle["loc"]:
+            if _ajustar_valor_permitido(datos, detalle):
+                ajustes.append(".".join(str(p) for p in detalle["loc"]))
+            continue
+        if detalle["type"] == "missing" and len(detalle["loc"]) >= 2:
+            contenedor = datos
+            try:
+                for paso in detalle["loc"][:-1]:
+                    contenedor = contenedor[paso]
+            except (KeyError, IndexError, TypeError):
+                continue
+            if _completar_faltante(contenedor, detalle["loc"][-1]):
+                ajustes.append(".".join(str(p) for p in detalle["loc"]))
+            continue
+        if detalle["type"] in ("model_type", "dict_type") and detalle["loc"] and isinstance(detalle.get("input"), str):
+            if _texto_como_objeto(datos, detalle):
+                ajustes.append(".".join(str(p) for p in detalle["loc"]))
+            continue
         if detalle["type"] not in _TIPOS_TEXTO | _TIPOS_LISTA or not detalle["loc"]:
             continue
         contenedor, ruta = datos, list(detalle["loc"])
@@ -151,7 +265,11 @@ def _ajustar_formas(datos: dict, error: ValidationError) -> list[str]:
             actual = contenedor[ruta[-1]]
         except (KeyError, IndexError, TypeError):
             continue
-        if detalle["type"] in _TIPOS_TEXTO and isinstance(actual, (dict, list, int, float, bool)):
+        if detalle["type"] in _TIPOS_TEXTO and isinstance(actual, (dict, list)) and ("ejemplo" in str(ruta[-1]) or ruta[-1] == "registros"):
+            # T143: un ejemplo JSON que llega como objeto se escribe como JSON, no como «clave: valor; …» (que
+            # después el chequeo de T117 marca como «no es un JSON completo»).
+            contenedor[ruta[-1]] = json.dumps(actual, ensure_ascii=False)
+        elif detalle["type"] in _TIPOS_TEXTO and isinstance(actual, (dict, list, int, float, bool)):
             contenedor[ruta[-1]] = _como_texto(actual)
         elif detalle["type"] in _TIPOS_LISTA and isinstance(actual, (str, dict)):
             contenedor[ruta[-1]] = [actual]
@@ -213,12 +331,67 @@ def aplicar_uno_por_uno(
     actual, descartados, campos = artefacto, [], []
     for cambio in cambios:
         nuevo, errores, cambiados = aplicar_cambios(actual, [cambio], modelo)
+        if errores and isinstance(_decodificar_si_es_json(cambio.valor), list):
+            nuevo, errores, cambiados = _aplicar_lista_por_elementos(actual, cambio, modelo, descartados)
         if errores:
             descartados.append((cambio, "; ".join(errores)[:300]))
         else:
             actual = nuevo
             campos.extend(c for c in cambiados if c not in campos)
     return actual, descartados, campos
+
+
+def _aplicar_lista_por_elementos(actual: dict, cambio: Cambio, modelo, descartados: list) -> tuple[dict, list[str], list[str]]:
+    """T143: en la corrida Salud Familiar el Constructor mandó 20 endpoints y uno traía un valor que no calzaba:
+    se perdían los 20 (y 100 s de espera). Si una lista falla entera, se guarda con los elementos que sí son
+    válidos y cada uno de los que no se informa aparte, con su motivo."""
+    elementos = _decodificar_si_es_json(cambio.valor)
+    buenos: list = []
+    malos: list[str] = []
+    for elemento in elementos:
+        prueba = cambio.model_copy(update={"valor": [*buenos, elemento]})
+        _, errores, _ = aplicar_cambios(actual, [prueba], modelo)
+        if errores:
+            nombre = next((str(elemento[k]) for k in _CLAVES_ELEMENTO if isinstance(elemento, dict) and elemento.get(k)),
+                          f"elemento {len(buenos) + len(malos) + 1}")
+            malos.append(f"{nombre}: {'; '.join(errores)[:200]}")
+        else:
+            buenos.append(elemento)
+    if not buenos:
+        return actual, ["; ".join(malos)[:300] or "ningún elemento es válido"], []
+    nuevo, errores, campos = aplicar_cambios(actual, [cambio.model_copy(update={"valor": buenos})], modelo)
+    for motivo in malos:
+        descartados.append((cambio, f"se guardó la lista sin este elemento: {motivo}"))
+    return nuevo, errores, campos
+
+
+def _desenvolver(cambios: list[Cambio], validos: set[str]) -> list[Cambio]:
+    """T149: «{"campo": "api", "valor": {"endpoints": [EP-41 corregido]}}» es un cambio de «endpoints».
+
+    Caso Salud Familiar (4-dic): en la Revisión, al responder cómo se llama EP-41, la IA envolvió el cambio en el
+    nombre de la etapa y se descartó («El campo 'api' no existe»): la respuesta quedó registrada, pero EP-41 siguió
+    igual. Se abre el envoltorio. Las listas se combinan por id (como «campo+», sin borrar lo que no vino) y los
+    objetos, clave por clave, para que un envoltorio con un solo endpoint no reemplace a los otros 49."""
+    salida: list[Cambio] = []
+    for cambio in cambios:
+        partes = [p for p in campo_base(cambio.campo).split(".") if p]
+        valor = _decodificar_si_es_json(cambio.valor)
+        if (
+            len(partes) == 1 and partes[0] not in validos and isinstance(valor, dict) and valor
+            and set(valor) <= validos
+        ):
+            for clave, interno in valor.items():
+                if isinstance(interno, list):
+                    salida.append(cambio.model_copy(update={"campo": clave + SUFIJO_AGREGAR, "valor": interno}))
+                elif isinstance(interno, dict) and interno:
+                    salida.extend(
+                        cambio.model_copy(update={"campo": f"{clave}.{sub}", "valor": v}) for sub, v in interno.items()
+                    )
+                else:
+                    salida.append(cambio.model_copy(update={"campo": clave, "valor": interno}))
+            continue
+        salida.append(cambio)
+    return salida
 
 
 def aplicar_cambios(
@@ -230,7 +403,7 @@ def aplicar_cambios(
     errores: list[str] = []
     campos: list[str] = []
 
-    for cambio in cambios:
+    for cambio in _desenvolver(cambios, validos):
         agregar = cambio.campo.strip().endswith(SUFIJO_AGREGAR)
         partes = [p for p in campo_base(cambio.campo).split(".") if p]
         if not partes or partes[0] not in validos:
@@ -274,3 +447,24 @@ def aplicar_cambios(
         except ValidationError as error:
             return artefacto, describir_error_validacion(error), []
     return validado.model_dump(mode="json"), [], campos
+
+
+def validar_ajustando(modelo: type[BaseModel], datos):
+    """T143: valida la respuesta de la IA corrigiendo antes las formas ajustables (sinónimos de campos que faltan,
+    valores en inglés de listas cerradas, objeto donde va texto). Antes un solo «path» en vez de «ruta» en uno de
+    20 endpoints hacía repetir la propuesta completa (minutos). Si no se puede ajustar, levanta el mismo error."""
+    try:
+        return modelo.model_validate(datos)
+    except ValidationError as error:
+        if not isinstance(datos, (dict, list)):
+            raise
+        copia = copy.deepcopy(datos)
+        ultimo = error
+        for _ in range(3):
+            if not _ajustar_formas(copia, ultimo):
+                raise ultimo
+            try:
+                return modelo.model_validate(copia)
+            except ValidationError as nuevo:
+                ultimo = nuevo
+        raise ultimo

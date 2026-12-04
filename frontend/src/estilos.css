@@ -255,6 +255,11 @@ code,
   color: var(--grafito);
 }
 
+/* T150: el texto pegado supera el largo que se puede enviar. */
+.ayuda-error {
+  color: var(--peligro-texto);
+}
+
 /* ---------- Avisos ---------- */
 
 .aviso {

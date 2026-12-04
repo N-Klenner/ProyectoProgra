@@ -276,8 +276,23 @@ def acortar_contexto(contexto: dict, nivel: int) -> dict:
     if nivel >= 2:
         c = _sin_claves(c, _CLAVES_PRESCINDIBLES)
     if nivel >= 3:
+        citables = {
+            str(f.get("id")): f for f in contexto.get("fuentes_de_pruebas") or []
+            if isinstance(f, dict) and f.get("tipo") not in _FUENTES_RECORTABLES
+        }
         c = _recortar_textos(c, 240 if nivel == 3 else 120)
+        # T146: Salud Familiar (4-dic): en un proyecto grande el contexto de Pruebas llegaba a este nivel y los
+        # criterios de los requisitos quedaban cortados con «…». La IA no podía citarlos tal cual y dejaba sin
+        # prueba el enlace QR de RF-06 («el texto del criterio no se ve completo»). Lo que se cita va entero.
+        if citables and "fuentes_de_pruebas" in c:
+            c["fuentes_de_pruebas"] = [
+                citables.get(str(f.get("id")), f) if isinstance(f, dict) else f for f in c["fuentes_de_pruebas"]
+            ]
     return c
+
+
+# Fuentes de pruebas que se pueden acortar: las de otras etapas (sirven para errores y permisos) y las respuestas.
+_FUENTES_RECORTABLES = {"endpoint", "pantalla", "respuesta"}
 
 
 NIVELES_DE_RECORTE = 5

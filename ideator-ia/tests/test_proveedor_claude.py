@@ -269,6 +269,35 @@ def _cliente_sdk_real(manejador):
     )
 
 
+def _respuesta_sse(httpx2, contenido, stop_reason="tool_use"):
+    """T143: la llamada va con streaming; el servidor simulado responde con eventos SSE."""
+    eventos = [("message_start", {"type": "message_start", "message": {
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5", "content": [],
+        "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}})]
+    for i, bloque in enumerate(contenido):
+        if bloque["type"] == "tool_use":
+            inicio = {**bloque, "input": {}}
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(bloque["input"])}
+        elif bloque["type"] == "thinking":
+            inicio = {"type": "thinking", "thinking": "", "signature": ""}
+            delta = {"type": "signature_delta", "signature": bloque.get("signature", "")}
+        else:
+            inicio = {"type": "text", "text": ""}
+            delta = {"type": "text_delta", "text": bloque.get("text", "")}
+        eventos += [
+            ("content_block_start", {"type": "content_block_start", "index": i, "content_block": inicio}),
+            ("content_block_delta", {"type": "content_block_delta", "index": i, "delta": delta}),
+            ("content_block_stop", {"type": "content_block_stop", "index": i}),
+        ]
+    eventos += [
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                           "usage": {"output_tokens": 5}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    cuerpo = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in eventos)
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=cuerpo.encode())
+
+
 def _respuesta_api(httpx2, contenido, stop_reason="tool_use"):
     return httpx2.Response(200, json={
         "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
@@ -287,7 +316,8 @@ def test_sdk_real_solicitud_aceptada_por_el_servidor_simulado():
         motivo = reglas_api_vigente(cuerpo)
         if motivo:
             return httpx2.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": motivo}})
-        return _respuesta_api(httpx2, [
+        responder = _respuesta_sse if cuerpo.get("stream") else _respuesta_api
+        return responder(httpx2, [
             {"type": "thinking", "thinking": "", "signature": "abc"},
             {"type": "tool_use", "id": "toolu_1", "name": "saludo", "input": {"saludo": "hola", "numero": 3}},
         ])
@@ -330,3 +360,23 @@ def test_sdk_real_2x_ya_no_acepta_temperature():
     cliente = _cliente_sdk_real(lambda request: None)
     with pytest.raises(TypeError, match="temperature"):
         cliente.messages.create(model="m", max_tokens=1, messages=[{"role": "user", "content": "x"}], temperature=0.2)
+
+
+def test_t143_la_llamada_va_con_streaming():
+    """T143: sin streaming el SDK no deja pedir respuestas largas (la propuesta de la API se cortaba en 32000)."""
+    httpx2 = pytest.importorskip("httpx2")
+    recibido = {}
+
+    def manejador(request):
+        recibido.update(json.loads(request.content))
+        return _respuesta_sse(httpx2, [{"type": "tool_use", "id": "t", "name": "r", "input": {"saludo": "a", "numero": 1}}])
+
+    claude = ProveedorClaude(api_key=None, max_tokens=64000, cliente=_cliente_sdk_real(manejador))
+    assert json.loads(claude.generar_json("s", [{"role": "user", "content": "x"}], ESQUEMA, "r")) == {"saludo": "a", "numero": 1}
+    assert recibido["stream"] is True and recibido["max_tokens"] == 64000
+
+
+def test_t143_cortada_por_max_tokens_sugiere_pedir_por_partes():
+    claude, _ = proveedor(texto('{"mensaje": "ho', stop_reason="max_tokens"))
+    with pytest.raises(ErrorProveedor, match="por partes"):
+        claude.generar_json("s", [{"role": "user", "content": "x"}], ESQUEMA, "r")

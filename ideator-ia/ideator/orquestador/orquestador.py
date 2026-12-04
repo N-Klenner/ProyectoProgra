@@ -24,7 +24,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ideator.esquemas.artefactos import ARTEFACTOS, BasePruebas
+from ideator.esquemas.artefactos import ARTEFACTOS, ArtefactoApi, BasePruebas, Endpoint
 from ideator.esquemas.comunes import (
     NOMBRES_AGENTE,
     NOMBRES_ETAPA,
@@ -40,7 +40,9 @@ from ideator.esquemas.comunes import (
 )
 from ideator.diferencias import resumen_etapa
 from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
-from ideator.esquemas.respuestas import Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_casos, crear_modelo_propuesta
+from ideator.esquemas.respuestas import (
+    Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_casos, crear_modelo_endpoints, crear_modelo_propuesta,
+)
 from ideator.orquestador import agentes, campos, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen, repetidas
 from ideator.orquestador.aplicar import (
     SUFIJO_AGREGAR,
@@ -49,6 +51,7 @@ from ideator.orquestador.aplicar import (
     campo_base,
     describir_error_validacion,
     extraer_json,
+    validar_ajustando,
 )
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
@@ -57,8 +60,11 @@ from ideator.orquestador.respaldo import (
     CAMPOS_INICIO, ETAPAS_CON_RESPALDO, filtrar_cambios, normalizar, sin_prefijo_de_respuesta, texto_propio, textos_del_usuario,
 )
 from ideator.prompts.constructor import construir_consulta_cobertura, construir_inicio, construir_mensajes, construir_sistema
-from ideator.prompts.textos import INSTRUCCION_PROPONER, INSTRUCCION_PROPONER_BASE_PRUEBAS, INSTRUCCION_PROPONER_GRUPO_PRUEBAS
-from ideator.proveedores.base import ErrorProveedor, ProveedorLLM, esquema_para_llm
+from ideator.prompts.textos import (
+    INSTRUCCION_PROPONER, INSTRUCCION_PROPONER_BASE_API, INSTRUCCION_PROPONER_BASE_PRUEBAS, INSTRUCCION_PROPONER_BASE_PRUEBAS_CORTA, INSTRUCCION_PROPONER_GRUPO_API,
+    INSTRUCCION_PROPONER_GRUPO_PRUEBAS,
+)
+from ideator.proveedores.base import ErrorProveedor, ErrorRespuestaCortada, ProveedorLLM, esquema_para_llm
 
 ARTEFACTOS_CAMPOS = {campo for modelo in ARTEFACTOS.values() for campo in modelo.model_fields}
 ETAPAS_CON_PROPUESTA = {Etapa.DATOS, Etapa.API, Etapa.FRONTEND, Etapa.PRUEBAS, Etapa.ARQUITECTURA}
@@ -279,7 +285,7 @@ class Orquestador:
             metricas = self._medida.ultima
             metricas.update(agente=agente.value, esquema=nombre_esquema, intento=intento + 1)
             try:
-                respuesta = modelo_respuesta.model_validate(extraer_json(texto))
+                respuesta = validar_ajustando(modelo_respuesta, extraer_json(texto))
                 errores, extra = validar(respuesta)
             except ValidationError as error:
                 errores = describir_error_validacion(error)
@@ -459,6 +465,11 @@ class Orquestador:
         """
         catalogo = origen.fuentes(self.proyecto)
         salida = []
+        # T148: Salud Familiar (4-dic): la IA mandó las pruebas de RN-07 a RN-09 y las de RN-10 a RN-12 en dos
+        # cambios «casos+» del mismo turno. Cada uno se unía a las pruebas de ANTES del turno, así que el segundo
+        # pisaba al primero: 11 pruebas se perdieron sin aviso. Ahora cada cambio se une a lo acumulado.
+        actuales = self.proyecto.etapas[Etapa.PRUEBAS].artefacto.get("casos") or []
+        primero = True
         for cambio in cambios:
             if campo_base(cambio.campo) != "casos":
                 salida.append(cambio)
@@ -466,8 +477,8 @@ class Orquestador:
             cambio = cambio.model_copy(update={"campo": "casos"})  # «casos+» (T115): combinar_casos ya agrega
             valor, fuera = origen.filtrar_casos(cambio.valor, catalogo, textos)
             descartados.extend(f"{prefijo}casos.{motivo}" for motivo in fuera)
-            actuales = self.proyecto.etapas[Etapa.PRUEBAS].artefacto.get("casos") or []
-            valor = origen.combinar_casos(actuales, valor, reemplazar)
+            valor = origen.combinar_casos(actuales, valor, reemplazar and primero)
+            actuales, primero = valor, False
             salida.append(cambio.model_copy(update={"valor": valor}))
         return salida
 
@@ -784,6 +795,8 @@ class Orquestador:
             raise ErrorIdeator("Esta etapa ya se empezó a trabajar.", "YA_INICIADO")
         if etapa == Etapa.PRUEBAS and len(grupos := self._grupos_de_pruebas()) > 1:
             return self._proponer_pruebas_por_partes(grupos, automatica)
+        if etapa == Etapa.API and len(grupos := self._grupos_de_api()) > 1:
+            return self._proponer_api_por_partes(grupos, automatica)
         agente = agentes.agente_de_propuesta(etapa)
         modelo = crear_modelo_propuesta(ARTEFACTOS[etapa])
         sistema = construir_sistema(etapa, agente)
@@ -863,7 +876,15 @@ class Orquestador:
 
         # 1. El enfoque y los datos de ejemplo, que comparten todas las partes.
         mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_PROPONER_BASE_PRUEBAS, self.historial_turnos, agente)
-        base, _, reintentos = self._llamar(crear_modelo_propuesta(BasePruebas), sistema, mensajes, "propuesta_pruebas", sin_validar, agente)
+        try:
+            base, _, reintentos = self._llamar(crear_modelo_propuesta(BasePruebas), sistema, mensajes, "propuesta_pruebas", sin_validar, agente)
+        except ErrorRespuestaCortada:
+            # T144: Salud Familiar (26 tablas, 51 requisitos/reglas/casos borde): los datos de ejemplo de todo el
+            # modelo no cabían en 32.000 tokens y «Proponer» terminaba en 503 sin nada. Se piden más cortos.
+            mensajes = construir_mensajes(
+                self.proyecto, etapa, INSTRUCCION_PROPONER_BASE_PRUEBAS_CORTA, self.historial_turnos, agente
+            )
+            base, _, reintentos = self._llamar(crear_modelo_propuesta(BasePruebas), sistema, mensajes, "propuesta_pruebas", sin_validar, agente)
         datos = base.artefacto.model_dump(mode="json")
 
         # 2. Las pruebas de cada grupo, a la vez, sobre una copia del proyecto con esos datos y sin pruebas.
@@ -957,6 +978,110 @@ class Orquestador:
                 f"«agrega las pruebas de {fallidos[0]}»."
             )
         respuesta = RespuestaTurno(mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=base.supuestos_nuevos)
+        plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
+        pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
+        antes = self._foto()
+        resultado = self._registrar(etapa, pedido, respuesta, plan, reintentos, agente)
+        self._cerrar_turno(antes, resultado, etapa)
+        return resultado
+
+    # ------------------------------------------------------------------
+    # T143: propuesta de la API por partes
+    # ------------------------------------------------------------------
+    # Caso Salud Familiar (3-dic): 6 requisitos grandes y 26 tablas. «Proponer» en la API pedía ~45 endpoints con
+    # sus parámetros, ejemplos y respuestas en UNA respuesta: se cortaba en 32.000 tokens (503) y la etapa quedaba
+    # sin nada. Ahora, igual que las pruebas (T139): una llamada con las convenciones y después, a la vez, una por
+    # cada grupo de requisitos. Los endpoints se juntan, se quitan los repetidos (mismo método y ruta) y se renumeran.
+
+    def _grupos_de_api(self) -> list[list[str]]:
+        """Los requisitos de Producto en grupos de IDEATOR_API_POR_LLAMADA (2). [] si va en una sola llamada:
+        proveedor sin llamadas simultáneas o hasta IDEATOR_API_UNA_LLAMADA (4) requisitos."""
+        if self._paralelo() <= 1:
+            return []
+        ids = [rf.id for rf in self.proyecto.artefacto(Etapa.PRODUCTO).requisitos_funcionales]
+        try:
+            tamano = max(1, int(os.getenv("IDEATOR_API_POR_LLAMADA") or "2"))
+            limite = max(1, int(os.getenv("IDEATOR_API_UNA_LLAMADA") or "4"))
+        except ValueError:
+            tamano, limite = 2, 4
+        if len(ids) <= limite:
+            return []
+        return [ids[i : i + tamano] for i in range(0, len(ids), tamano)]
+
+    def _proponer_api_por_partes(self, grupos: list[list[str]], automatica: bool) -> ResultadoTurno:
+        etapa = Etapa.API
+        agente = agentes.agente_de_propuesta(etapa)
+        sistema = construir_sistema(etapa, agente)
+        sin_validar = lambda r: ([], None)  # noqa: E731
+
+        # 1. Las convenciones, que comparten todas las partes.
+        mensajes = construir_mensajes(self.proyecto, etapa, INSTRUCCION_PROPONER_BASE_API, self.historial_turnos, agente)
+        base, _, reintentos = self._llamar(crear_modelo_propuesta(ArtefactoApi), sistema, mensajes, "propuesta_api", sin_validar, agente)
+        convenciones = base.artefacto.model_dump(mode="json").get("convenciones") or {}
+
+        # 2. Los endpoints de cada grupo de requisitos, a la vez, sobre una copia con esas convenciones y sin endpoints.
+        copia = self.proyecto.model_copy(deep=True)
+        copia.etapas[etapa].artefacto = {"convenciones": convenciones, "endpoints": []}
+        modelo = crear_modelo_endpoints()
+        pedidos = [
+            construir_mensajes(copia, etapa, INSTRUCCION_PROPONER_GRUPO_API.format(ids=", ".join(g)), 0, agente)
+            for g in grupos
+        ]
+
+        def una_parte(mensajes_parte: list[dict]):
+            try:
+                return self._llamar(modelo, sistema, mensajes_parte, "propuesta_api", sin_validar, agente, avisar=False)
+            except (ErrorIdeator, ErrorProveedor) as error:
+                return error
+
+        paralelo = self._paralelo()
+        if getattr(self.proveedor_de(agente), "admite_paralelo", False) and paralelo > 1:
+            with ThreadPoolExecutor(max_workers=min(paralelo, len(pedidos))) as grupo_de_hilos:
+                partes = list(grupo_de_hilos.map(una_parte, pedidos))
+        else:
+            partes = [una_parte(m) for m in pedidos]
+        errores = [p for p in partes if isinstance(p, Exception)]
+        if len(errores) == len(partes):
+            raise errores[-1]
+
+        # 3. Se juntan: sin repetidos (mismo método y ruta: se suman sus requisitos) y con IDs seguidos.
+        endpoints: list[dict] = []
+        por_ruta: dict[tuple[str, str], dict] = {}
+        preguntas = list(base.preguntas_nuevas)
+        supuestos = list(base.supuestos_nuevos)
+        fallidos: list[str] = []
+        for grupo, parte in zip(grupos, partes):
+            if isinstance(parte, Exception):
+                fallidos.extend(grupo)
+                continue
+            respuesta, _, intentos = parte
+            reintentos = max(reintentos, intentos)
+            preguntas.extend(respuesta.preguntas_nuevas)
+            supuestos.extend(x for x in respuesta.supuestos_nuevos if x not in supuestos)
+            for ep in respuesta.endpoints:
+                datos = ep.model_dump(mode="json")
+                clave = (datos["metodo"], re.sub(r"\{[^}]*\}", "{}", datos["ruta"].rstrip("/").lower()))
+                if clave in por_ruta:
+                    existente = por_ruta[clave]
+                    existente["requisitos"] += [r for r in datos.get("requisitos") or [] if r not in existente["requisitos"]]
+                    continue
+                datos["requisitos"] = list(datos.get("requisitos") or [])
+                por_ruta[clave] = datos
+                endpoints.append(datos)
+        for numero, ep in enumerate(endpoints, start=1):
+            ep["id"] = f"EP-{numero:02d}"
+        artefacto = {"convenciones": convenciones, "endpoints": endpoints}
+        descartados: list[str] = []
+        if etapa in ETAPAS_CONSERVADAS:
+            artefacto, descartados = conservar.completar_propuesta(self.proyecto.etapas[etapa].artefacto, artefacto)
+        mensaje = (base.mensaje or "").strip()
+        mensaje = f"{mensaje} Escribí {len(endpoints)} endpoints para los {sum(len(g) for g in grupos)} requisitos.".strip()
+        if fallidos:
+            mensaje += (
+                f" No alcancé a escribir los endpoints de {', '.join(fallidos)}: pídemelos en el chat, por ejemplo "
+                f"«agrega los endpoints de {fallidos[0]}»."
+            )
+        respuesta = RespuestaTurno(mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=supuestos)
         plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
         pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
         antes = self._foto()

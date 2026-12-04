@@ -422,9 +422,19 @@ INSTRUCCION_PROPONER_BASE_PRUEBAS = (
     "en 2 a 4 frases) y 'datos_prueba': registros de ejemplo de las entidades del modelo de datos que alcancen "
     "para probar TODOS los requisitos, reglas y casos borde de 'fuentes_de_pruebas'. Incluye al menos un usuario "
     "de cada rol, registros en cada estado que nombran las reglas, y registros justo en el límite y justo pasado el "
-    "límite de cada regla con número. Las pruebas las escriben las partes siguientes con estos mismos datos: no "
+    "límite de cada regla con número. Sé breve: solo las entidades que las pruebas usan, como máximo 5 registros "
+    "por entidad y solo los atributos que las pruebas miran (T144: con 26 tablas la respuesta se cortaba). "
+    "Las pruebas las escriben las partes siguientes con estos mismos datos: no "
     "las escribas aquí. Pregunta en 'preguntas_nuevas' solo un criterio vago que no se pueda probar sin un número "
     "(regla 3), como máximo 'cupo_preguntas_nuevas'."
+)
+
+# T144: si la primera parte igual se corta, se pide de nuevo con esto (caso Salud Familiar, 4-dic: 503 a los 136 s).
+INSTRUCCION_PROPONER_BASE_PRUEBAS_CORTA = (
+    "Tu respuesta anterior se cortó por larga. Entrega de nuevo SOLO 'enfoque' (2 frases) y 'datos_prueba' "
+    "MÍNIMOS: como máximo 3 registros por entidad, solo las entidades centrales (usuarios de cada rol y los "
+    "registros principales de cada requisito) y solo los atributos clave. Las partes siguientes describen en "
+    "'dado' cualquier otro dato que necesiten. No escribas pruebas ni preguntas."
 )
 
 INSTRUCCION_PROPONER_GRUPO_PRUEBAS = (
@@ -435,6 +445,26 @@ INSTRUCCION_PROPONER_GRUPO_PRUEBAS = (
     "estos elementos. Usa los registros de 'artefacto_actual.datos_prueba' (mismas personas, ids y estados); si una "
     "prueba necesita otro dato, descríbelo en su 'dado'. Numera PR-01, PR-02… (el programa las renumera). En "
     "'mensaje', una frase."
+)
+
+# T143: la propuesta de la API por partes (ver Orquestador._proponer_api_por_partes). El caso Salud Familiar
+# (6 requisitos con 8 a 10 criterios cada uno) necesitaba más de 32.000 tokens en una sola respuesta.
+INSTRUCCION_PROPONER_BASE_API = (
+    "Vamos a armar la API por partes. En esta primera parte entrega SOLO 'convenciones' (ruta base, formato, "
+    "autenticación, formato de error y otras: paginación, idempotencia, códigos HTTP por causa) para TODA la API, y "
+    "deja 'endpoints' vacío: los escriben las partes siguientes con estas mismas convenciones. Registra en "
+    "'supuestos_nuevos' las decisiones técnicas que tomes. Pregunta en 'preguntas_nuevas' solo lo que depende de "
+    "lo que el usuario quiere, como máximo 'cupo_preguntas_nuevas'."
+)
+
+INSTRUCCION_PROPONER_GRUPO_API = (
+    "Escribe en 'endpoints' SOLO los endpoints que necesitan estos requisitos funcionales: {ids}, con sus reglas "
+    "de negocio, casos borde y las tablas que usan. Usa exactamente las convenciones de 'artefacto_actual."
+    "convenciones'. Cada endpoint con 'requisitos' (los IDs que cubre), 'descripcion', 'parametros' (ubicacion: "
+    "ruta, query, header o cuerpo) y 'respuestas' (codigo, cuando y codigo_error en los errores). Incluye también "
+    "los procesos automáticos y los accesos públicos que piden esos requisitos. No repitas endpoints de otros "
+    "requisitos salvo que estos también los usen. Numera EP-01, EP-02… (el programa los renumera). En 'mensaje', "
+    "una frase."
 )
 
 # T125: el primer turno (Orquestador.iniciar) usa un prompt propio y corto: SISTEMA_INICIO como sistema y esta

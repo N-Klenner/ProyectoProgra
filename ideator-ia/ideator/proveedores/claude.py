@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 
-from ideator.proveedores.base import ErrorProveedor, ProveedorLLM
+from ideator.proveedores.base import ErrorProveedor, ErrorRespuestaCortada, ProveedorLLM
 
 ESFUERZOS = ("low", "medium", "high", "xhigh", "max")
 
@@ -98,10 +98,20 @@ class ProveedorClaude(ProveedorLLM):
             parametros["output_config"] = {"effort": self.esfuerzo}
         return parametros
 
+    def _llamar(self, parametros: dict):
+        """T143: con streaming. Sin él, el SDK no deja pedir más de ~21.000 tokens de salida (exige streaming
+        para respuestas largas) y la propuesta de la API del caso Salud Familiar se cortaba en 32.000. El
+        resultado es el mismo mensaje final que daba `create`."""
+        stream = getattr(self.cliente.messages, "stream", None)
+        if callable(stream):
+            with stream(**parametros) as flujo:
+                return flujo.get_final_message()
+        return self.cliente.messages.create(**parametros)
+
     def generar_json(self, sistema: str, mensajes: list[dict], esquema: dict, nombre_esquema: str) -> str:
         parametros = self.parametros(sistema, mensajes, esquema, nombre_esquema)
         try:
-            respuesta = self.cliente.messages.create(**parametros)
+            respuesta = self._llamar(parametros)
         except TypeError as error:
             # El SDK instalado no acepta algún parámetro: versión del paquete incompatible.
             raise ErrorProveedor(
@@ -118,9 +128,10 @@ class ProveedorClaude(ProveedorLLM):
                 "Claude se negó a responder esta solicitud (stop_reason=refusal). Reformula el mensaje e inténtalo de nuevo."
             )
         if motivo == "max_tokens":
-            raise ErrorProveedor(
-                f"La respuesta de Claude se cortó al llegar a max_tokens ({self.max_tokens}). "
-                "Sube CLAUDE_MAX_TOKENS en backend/.env (por ejemplo a 32000) y reinicia la API."
+            raise ErrorRespuestaCortada(
+                f"La respuesta de Claude se cortó al llegar a max_tokens ({self.max_tokens}): lo pedido era "
+                "demasiado largo para una sola respuesta. Pídelo por partes (por ejemplo, un módulo a la vez) o "
+                f"sube CLAUDE_MAX_TOKENS (hoy {self.max_tokens}; Claude Haiku 5.5 admite hasta 128000)."
             )
 
         textos = []

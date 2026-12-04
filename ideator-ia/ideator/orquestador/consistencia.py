@@ -75,9 +75,20 @@ def _roles_desconocidos(roles_por_uso: dict[str, list[str]], p: ArtefactoProduct
     if not p.usuarios:
         return []
     conocidos = [x for u in p.usuarios for x in (u.id, u.nombre) if x]
+    # T143: «Administrador» es el «Cuidador administrador» de Producto si es el único tipo de usuario con esa
+    # palabra (caso Salud Familiar: 27 endpoints marcados por usar la palabra que distingue al tipo).
+    palabras: dict[str, set[str]] = {}
+    for u in p.usuarios:
+        for palabra in re.split(r"[\s/,()-]+", u.nombre or ""):
+            if len(_norma(palabra)) >= 5:
+                palabras.setdefault(_norma(palabra).rstrip("s"), set()).add(u.nombre)
+
+    def por_palabra(rol: str) -> bool:
+        return len(palabras.get(_norma(rol).rstrip("s"), set())) == 1
+
     return [
         (rol, usos) for rol, usos in roles_por_uso.items()
-        if _norma(rol) not in ROLES_GENERICOS and not any(_coincide(rol, c) for c in conocidos)
+        if _norma(rol) not in ROLES_GENERICOS and not any(_coincide(rol, c) for c in conocidos) and not por_palabra(rol)
     ]
 
 
@@ -150,6 +161,58 @@ def _producto(p: ArtefactoProducto) -> list[Problema]:
     ):
         for dup in _duplicados(ids):
             problemas.append(Problema("error", Etapa.PRODUCTO, f"El ID de {nombre} '{dup}' está repetido."))
+    problemas.extend(Problema(s, Etapa.PRODUCTO, d) for s, d in _mvp_sin_requisito(p))
+    return problemas
+
+
+# ---------------------------------------------------------------------------
+# T145: cada ítem del MVP con su requisito funcional
+# ---------------------------------------------------------------------------
+# Caso Salud Familiar (3-dic): el MVP decía «RF01 Cuenta y perfiles: …», pero el RF-01 de ThinkIT quedó como
+# «Gestionar un medicamento» y cuentas, perfiles e invitaciones no tenían ningún requisito. ThinkIT mostraba 0
+# pendientes y la API y el Frontend se armaron sobre un requisito que no existía.
+
+_CODIGO_PROPIO = re.compile(r"^\s*RF[\s_-]?0*(\d+)\b[\s.:—-]*", re.IGNORECASE)
+_PALABRAS_VACIAS = {"desde", "hasta", "entre", "sobre", "para", "según", "segun", "donde", "cuando", "simulacion", "simulación"}
+
+
+def _raices(texto: str) -> list[str]:
+    palabras = re.findall(r"[a-záéíóúñü]{5,}", texto.lower())
+    return [_norma(x)[:5] for x in palabras if x not in _PALABRAS_VACIAS]
+
+
+def _cubre(rf, raices: list[str]) -> bool:
+    texto = _norma(" ".join([rf.descripcion or "", *rf.criterios_aceptacion]))
+    return bool(raices) and all(r in texto for r in raices)
+
+
+def _mvp_sin_requisito(p: ArtefactoProducto) -> list[tuple[str, str]]:
+    if not p.requisitos_funcionales:
+        return []
+    por_numero = {int(m.group(1)): rf for rf in p.requisitos_funcionales if (m := re.search(r"(\d+)", rf.id))}
+    problemas: list[tuple[str, str]] = []
+    for item in p.mvp_incluye:
+        texto = str(item).strip()
+        codigo = _CODIGO_PROPIO.match(texto)
+        resto = texto[codigo.end():] if codigo else texto
+        etiqueta, _, detalle = resto.partition(":")
+        raices = _raices(etiqueta)[:3] or _raices(detalle)[:2]
+        if not detalle.strip() and len(raices) > 3:
+            raices = raices[:2]
+        if not raices or any(_cubre(rf, raices) for rf in p.requisitos_funcionales):
+            continue
+        corto = texto if len(texto) <= 60 else texto[:57].rstrip() + "…"
+        if codigo and (rf := por_numero.get(int(codigo.group(1)))) is not None:
+            actual = rf.descripcion if len(rf.descripcion) <= 50 else rf.descripcion[:47].rstrip() + "…"
+            problemas.append(("error", (
+                f"El MVP incluye «{corto}», pero {rf.id} es «{actual}» y ningún requisito funcional cubre "
+                f"«{etiqueta.strip() or corto}». Agrega ese requisito o corrige {rf.id}."
+            )))
+        else:
+            problemas.append(("advertencia", (
+                f"El MVP incluye «{corto}», pero ningún requisito funcional lo cubre. Agrégalo como requisito "
+                "o quítalo del MVP."
+            )))
     return problemas
 
 
@@ -264,6 +327,17 @@ def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Probl
     return problemas
 
 
+# T145: acciones que necesitan al servidor (guardan, traen o envían algo). «Cancelar», «Volver» o «Filtrar» no.
+_VERBO_SERVIDOR = re.compile(
+    r"^(descargar|guardar|enviar|subir|cargar|confirmar|eliminar|borrar|compartir|generar|revocar|archivar|"
+    r"registrar|crear|aceptar|rechazar|invitar|pagar|reservar|publicar|exportar|anular|importar)\b"
+)
+
+
+def _norma_frase(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower().strip()
+
+
 def _frontend(f: ArtefactoFrontend, a: ArtefactoApi) -> list[Problema]:
     problemas = []
     e = Etapa.FRONTEND
@@ -277,6 +351,13 @@ def _frontend(f: ArtefactoFrontend, a: ArtefactoApi) -> list[Problema]:
                 problemas.append(
                     Problema("error", e, f"La acción «{accion.etiqueta}» de {pa.id} usa el endpoint inexistente '{accion.endpoint}'.")
                 )
+            if not accion.endpoint and not accion.navega_a and _VERBO_SERVIDOR.match(_norma_frase(accion.etiqueta)):
+                # T145: Salud Familiar (4-dic): «Descargar PDF» quedó sin endpoint (la API no tenía cómo
+                # entregar el PDF) y el hueco solo quedó escrito en un supuesto.
+                problemas.append(Problema("error", e, (
+                    f"La acción «{accion.etiqueta}» de {pa.id} no llama a ningún endpoint: la API no tiene cómo "
+                    "hacerla. Agrega el endpoint en la API (reábrela) o asocia la acción a uno que ya exista."
+                )))
             if accion.navega_a and accion.navega_a.upper().startswith("PANT") and accion.navega_a not in pantallas:
                 problemas.append(
                     Problema("error", e, f"La acción «{accion.etiqueta}» de {pa.id} navega a la pantalla inexistente '{accion.navega_a}'.")

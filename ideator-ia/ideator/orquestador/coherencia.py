@@ -294,6 +294,21 @@ _NO_GUARDAR = re.compile(r"\bno (?:quiero |queremos |se |hay que |debe |deben |v
 _CUENTA_NEGADA = re.compile(r"\bcuentas?\b|\blogin\b|\bregistro\b|\bsesion\b|\bautenticacion\b|\bregistrarse\b")
 
 
+# T143 (corrida Salud Familiar): «Registro de síntomas con IA (P1)» en «MVP excluye» se leía como «sin registro de
+# cuentas» y dejaba 10 errores falsos («quita la tabla usuario»). «Registro de X» o «sesión de X» solo hablan de
+# cuentas cuando X son las personas que entran (usuarios, cuentas, socios, clientes...); si no, se borran antes de buscar.
+_REGISTRO_AJENO = re.compile(
+    r"\b(?:registros?|sesion(?:es)?)\s+(?:de|del|de la|de los|de las)\s+"
+    r"(?!(?:usuari|cuenta|socio|cliente|persona|miembro|integrante|vecino|alumno|estudiante|paciente|cuidador|visitante|empleado)\w*\b)"
+    r"[^.;,()]*"
+)
+
+
+def _sin_registros_ajenos(limpio: str) -> str:
+    """Quita «registro de síntomas», «sesión de kinesiología», etc.: no dicen nada de las cuentas (T143)."""
+    return _REGISTRO_AJENO.sub(" ", limpio)
+
+
 def _texto_de_alcance(p: ArtefactoProducto) -> str:
     partes = [p.resumen, p.problema, p.contexto, *p.mvp_excluye, *p.restricciones, *p.seguridad]
     partes += [f"{u.nombre} {u.descripcion}" for u in p.usuarios]
@@ -313,7 +328,7 @@ def frase_sin_cuentas(p: ArtefactoProducto) -> str | None:
     todos los tipos de usuario, o una frase general que no nombra a un tipo de usuario en particular."""
     raices = {_raiz_usuario(u.nombre) for u in p.usuarios if _raiz_usuario(u.nombre)}
     por_usuario = [f"{u.nombre}. {u.descripcion}" for u in p.usuarios]
-    todos_sin_cuenta = bool(por_usuario) and all(_SIN_CUENTAS.search(_norma(t)) for t in por_usuario)
+    todos_sin_cuenta = bool(por_usuario) and all(_SIN_CUENTAS.search(_sin_registros_ajenos(_norma(t))) for t in por_usuario)
 
     def de_un_solo_tipo(limpio: str) -> bool:
         nombrados = {r for r in raices if re.search(rf"\b{re.escape(r)}", limpio)}
@@ -321,12 +336,12 @@ def frase_sin_cuentas(p: ArtefactoProducto) -> str | None:
 
     for texto in [*p.mvp_excluye, *p.restricciones, *p.seguridad, p.problema or "", p.resumen or "", p.contexto or "",
                   *(por_usuario if todos_sin_cuenta else [])]:
-        limpio = _norma(texto)
+        limpio = _sin_registros_ajenos(_norma(texto))
         if texto not in por_usuario and de_un_solo_tipo(limpio):
             continue
         if _SIN_CUENTAS.search(limpio):
             return texto.strip()
-        if limpio and any(limpio == _norma(x) for x in p.mvp_excluye) and _CUENTA_NEGADA.search(limpio):
+        if limpio.strip() and any(_norma(texto) == _norma(x) for x in p.mvp_excluye) and _CUENTA_NEGADA.search(limpio):
             return texto.strip()
     return None
 
@@ -531,11 +546,17 @@ _CON_LIMITE = re.compile(
     rf"\b[^.\d]{{0,40}}?({_NUM})(?![\d:-])",
     re.IGNORECASE,
 )
-_HORA = rf"(?:(\d{{4}}-\d{{2}}-\d{{2}})[ T])?(\d{{1,2}}):(\d{{2}})"
+# T147: con segundos («09:35:00», «07:59:59»). Antes «09:35:00 + 30 min = 10:05:00» se leía «35:00 + 30 min = 10:05»
+# y «07:59:59 < 08:00» como «59:59 < 08:00»: tres cuentas correctas del caso Salud Familiar salían «falsas».
+_HORA = rf"(?:(\d{{4}}-\d{{2}}-\d{{2}})[ T])?(?<![\d:])(\d{{1,2}}):(\d{{2}})(?::(\d{{2}}))?(?![\d:])"
 _RESTA_DE_HORAS = re.compile(rf"{_HORA}\s*[−–-]\s*{_HORA}\s*=\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
 _SUMA_DE_HORAS = re.compile(rf"{_HORA}\s*([+−–-])\s*({_NUM})\s*({_UNIDAD})\s*=\s*{_HORA}", re.IGNORECASE)
 _COMPARACION_DE_HORAS = re.compile(rf"{_HORA}\s*(<=|>=|≤|≥|<|>)\s*{_HORA}")
-_COMPARACION = re.compile(rf"({_NUM})\s*({_UNIDAD})?\s*(<=|>=|≤|≥|<|>)\s*({_NUM})\s*({_UNIDAD})?", re.IGNORECASE)
+# T147: «120 años y 1 día > 120» no compara 1 día con 120: el número después de «y» es parte de una cantidad compuesta.
+_COMPARACION = re.compile(rf"(?<![\d.,/])(?<!\sy\s)({_NUM})\s*({_UNIDAD})?\s*(<=|>=|≤|≥|<|>)\s*({_NUM})(?![\d/])\s*({_UNIDAD})?", re.IGNORECASE)
+# T147: fechas dd/mm/aaaa («03/12/2025 < 04/12/2025»). Antes se leía «2025 < 04».
+_FECHA_DMA = r"(\d{1,2})/(\d{1,2})/(\d{4})"
+_COMPARACION_DE_FECHAS = re.compile(rf"{_FECHA_DMA}(?:\s+\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?\s*(<=|>=|≤|≥|<|>|=)\s*{_FECHA_DMA}")
 _MINUTOS = {"h": 60, "hs": 60, "hora": 60, "horas": 60, "min": 1, "minuto": 1, "minutos": 1, "seg": 1 / 60, "segundo": 1 / 60,
             "segundos": 1 / 60, "s": 1 / 60, "dia": 1440, "dias": 1440, "día": 1440, "días": 1440}
 _RECHAZO_DE_PERMISO = re.compile(
@@ -547,9 +568,21 @@ def _numero(texto: str) -> float:
     return float(texto.replace(",", "."))
 
 
+# T147: «intervalos de 1 a 168 horas» fija dos límites. Antes solo contaba 168, y la prueba del borde de abajo
+# («0 h; 0 < 1 → rechaza») salía con «no usa el número de la regla (168)».
+_RANGO_NUMERICO = re.compile(
+    rf"\b(?:de|entre|desde)\s+({_NUM})\s*(?:{_UNIDAD}\s*)?(?:a|y|hasta)\s+({_NUM})\s*(?:{_UNIDAD}|%|caracteres|unidades|veces|mb|kb|p[aá]ginas)\b",
+    re.IGNORECASE,
+)
+
+
 def umbrales(texto: str) -> list[str]:
     """Los números de una regla que fijan un límite (con unidad o con «más de», «menos de», «hasta»…)."""
     salida: list[str] = []
+    for coincidencia in _RANGO_NUMERICO.finditer(texto or ""):
+        for numero in coincidencia.groups():
+            if numero.replace(",", ".") not in salida:
+                salida.append(numero.replace(",", "."))
     for patron in (_CON_COMPARADOR, _CON_UNIDAD, _CON_LIMITE):
         for coincidencia in patron.finditer(texto or ""):
             numero = coincidencia.group(1).replace(",", ".")
@@ -567,13 +600,25 @@ def _minutos(unidad: str | None, valor: float, otra: str | None = None) -> float
     return valor * _MINUTOS.get(clave, 1)
 
 
+def _reloj(h: str, m: str, s: str | None) -> float:
+    return int(h) * 60 + int(m) + (int(s) / 60 if s else 0)
+
+
+# T147: «10 485 760 bytes» es un solo número. Antes «10 485 760 ≤ 10 485 760» se leía «760 ≤ 10».
+_MILES = re.compile(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?![\d.,])")
+
+
+def juntar_miles(texto: str) -> str:
+    return _MILES.sub(lambda m: re.sub(r"\s", "", m.group(0)), texto or "")
+
+
 def calculo_falso(calculo: str) -> str | None:
     """La primera cuenta falsa que escribió la prueba («20:00 − 18:00 = 3 h», «6 h > 12 h»), o None."""
-    resto = calculo or ""
+    resto = juntar_miles(calculo or "")
     for c in _RESTA_DE_HORAS.finditer(resto):
-        fecha1, h1, m1, fecha2, h2, m2, valor, unidad = c.groups()
-        a = int(h1) * 60 + int(m1)
-        b = int(h2) * 60 + int(m2)
+        fecha1, h1, m1, s1, fecha2, h2, m2, s2, valor, unidad = c.groups()
+        a = _reloj(h1, m1, s1)
+        b = _reloj(h2, m2, s2)
         if fecha1 and fecha2:
             from datetime import datetime
 
@@ -588,19 +633,25 @@ def calculo_falso(calculo: str) -> str | None:
             return f"{c.group(0).strip()}: la resta da {delta / 60:g} h"
     # T127: «10:00 + 1 h = 11:00» y «11:00 ≥ 11:00» (horas de reloj). Antes «11:00 ≥ 11:00» se leía «00 ≥ 11».
     for c in _SUMA_DE_HORAS.finditer(resto):
-        _f1, h1, m1, signo, valor, unidad, _f2, h2, m2 = c.groups()
-        a = int(h1) * 60 + int(m1)
+        _f1, h1, m1, s1, signo, valor, unidad, _f2, h2, m2, s2 = c.groups()
+        a = _reloj(h1, m1, s1)
         d = _minutos(unidad or "h", _numero(valor))
         esperado = a + d if signo == "+" else a - d
-        if abs(esperado - (int(h2) * 60 + int(m2))) > 1:
+        if abs(esperado - _reloj(h2, m2, s2)) > 1 and abs(esperado - 1440 - _reloj(h2, m2, s2)) > 1:
             return c.group(0).strip()
     sin_horas = _SUMA_DE_HORAS.sub(" ", _RESTA_DE_HORAS.sub(" ", resto))
     for c in _COMPARACION_DE_HORAS.finditer(sin_horas):
-        _f1, h1, m1, signo, _f2, h2, m2 = c.groups()
-        a, b = int(h1) * 60 + int(m1), int(h2) * 60 + int(m2)
+        _f1, h1, m1, s1, signo, _f2, h2, m2, s2 = c.groups()
+        a, b = _reloj(h1, m1, s1), _reloj(h2, m2, s2)
         if not {"<": a < b, ">": a > b, "<=": a <= b, "≤": a <= b, ">=": a >= b, "≥": a >= b}[signo]:
             return c.group(0).strip()
     sin_horas = _COMPARACION_DE_HORAS.sub(" ", sin_horas)
+    for c in _COMPARACION_DE_FECHAS.finditer(sin_horas):
+        d1, m1, a1, signo, d2, m2, a2 = c.groups()
+        x, y = (int(a1), int(m1), int(d1)), (int(a2), int(m2), int(d2))
+        if not {"<": x < y, ">": x > y, "<=": x <= y, "≤": x <= y, ">=": x >= y, "≥": x >= y, "=": x == y}[signo]:
+            return c.group(0).strip()
+    sin_horas = re.sub(_FECHA_DMA, " ", _COMPARACION_DE_FECHAS.sub(" ", sin_horas))
     for c in _COMPARACION.finditer(sin_horas):
         izq, u1, signo, der, u2 = c.groups()
         a, b = _minutos(u1, _numero(izq), u2), _minutos(u2, _numero(der), u1)
@@ -610,7 +661,7 @@ def calculo_falso(calculo: str) -> str | None:
     return None
 
 
-def problemas_calculo(caso, cita: str | None = None) -> list[Hallazgo]:
+def problemas_calculo(caso, cita: str | None = None, otras: dict | None = None) -> list[Hallazgo]:
     """Una prueba de borde sobre una regla con número debe mostrar la cuenta, y la cuenta debe ser cierta.
 
     Caso real: una prueba esperaba ocultar un dato de 6 horas «porque tiene más de 12». La regla citada era
@@ -628,7 +679,8 @@ def problemas_calculo(caso, cita: str | None = None) -> list[Hallazgo]:
             "escribe la cuenta del borde con sus datos, por ejemplo «20:00 − 14:00 = 6 h; 6 h < 12 h → visible».",
         ))
         return salida
-    if not set(limites) & {n for n in re.findall(_NUM, calculo) for n in (n.replace(",", "."),)}:
+    numeros = re.findall(_NUM, calculo) + re.findall(_NUM, juntar_miles(calculo))
+    if not set(limites) & {n.replace(",", ".") for n in numeros}:
         salida.append((
             "error",
             f"El cálculo de {caso.id} no usa el número de la regla ({', '.join(limites)}): compara con ese límite.",
@@ -636,7 +688,7 @@ def problemas_calculo(caso, cita: str | None = None) -> list[Hallazgo]:
     falso = calculo_falso(calculo)
     if falso:
         salida.append(("error", f"El cálculo de {caso.id} es falso: «{falso}». Corrige la cuenta o los datos de la prueba."))
-    salida.extend(problemas_calculo_y_caso(caso, cita if cita is not None else caso.cita, limites))
+    salida.extend(problemas_calculo_y_caso(caso, cita if cita is not None else caso.cita, limites, otras))
     return salida
 
 
@@ -687,7 +739,7 @@ def _veredicto_del_calculo(calculo: str) -> str | None:
 
 def _esperado_por_el_techo(calculo: str, limites: list[str]) -> tuple[str, str] | None:
     """Con una regla de máximo incluido, el valor de la última comparación con el límite dice qué debe pasar."""
-    for c in reversed(list(_COMPARACION.finditer(calculo))):
+    for c in reversed(list(_COMPARACION.finditer(juntar_miles(calculo)))):
         izq, _u1, _signo, der, _u2 = c.groups()
         for valor, limite in ((izq, der), (der, izq)):
             if limite.replace(",", ".") in limites and valor.replace(",", ".") not in limites:
@@ -700,11 +752,16 @@ def _esperado_por_el_techo(calculo: str, limites: list[str]) -> tuple[str, str] 
 _PALABRA_VEREDICTO = {"acepta": "que se acepte", "rechaza": "un rechazo"}
 
 
-def problemas_calculo_y_caso(caso, cita: str, limites: list[str]) -> list[Hallazgo]:
+def problemas_calculo_y_caso(caso, cita: str, limites: list[str], otras: dict | None = None) -> list[Hallazgo]:
     salida: list[Hallazgo] = []
     calculo = (caso.calculo or "").strip()
     entonces = veredicto(caso.entonces)
     datos = f"{caso.dado} {caso.cuando} {caso.entonces}"
+    # T147: «Mismo caso de PR-227 con hora simulada 09:29:59»: los datos de la prueba citada también cuentan.
+    for citada in re.findall(r"\bPR-\d+\b", f"{caso.dado} {caso.cuando}"):
+        otra = (otras or {}).get(citada.upper())
+        if otra is not None and otra is not caso:
+            datos += f" {otra.dado} {otra.cuando}"
     if calculo:
         # La cuenta dice una cosa y el resultado esperado otra.
         del_calculo = _veredicto_del_calculo(calculo)

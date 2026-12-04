@@ -419,8 +419,9 @@ def problemas_pruebas(proyecto: Proyecto) -> list[tuple[str, str]]:
             problemas.append(("error", f"El ID de prueba '{ident}' está repetido."))
 
     # T117: el cálculo del borde y la clase «permiso».
+    por_id = {c.id.upper(): c for c in pruebas.casos}
     for caso in pruebas.casos:
-        problemas.extend(coherencia.problemas_calculo(caso))
+        problemas.extend(coherencia.problemas_calculo(caso, otras=por_id))
         problemas.extend(coherencia.problemas_clase(caso))
     problemas.extend(coherencia.problemas_datos_prueba(proyecto.artefacto(Etapa.DATOS), pruebas.datos_prueba))
     problemas.extend(coherencia.problemas_codigos_de_error(proyecto.artefacto(Etapa.API), pruebas.casos))

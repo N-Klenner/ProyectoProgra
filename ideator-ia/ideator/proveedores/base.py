@@ -13,6 +13,10 @@ class ErrorProveedor(Exception):
     """Falla al comunicarse con el proveedor de IA (conexión, credenciales, respuesta vacía)."""
 
 
+class ErrorRespuestaCortada(ErrorProveedor):
+    """T144: la respuesta llegó al tope de tokens de salida. Quien pidió algo largo puede pedirlo más corto."""
+
+
 class ProveedorLLM(ABC):
     nombre: str = "base"
     # T139: si atiende varias llamadas a la vez (la API de Claude sí; LM Studio con «Parallel 1» las pone en fila).

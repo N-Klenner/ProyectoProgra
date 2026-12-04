@@ -121,3 +121,15 @@ def test_reabrir_vuelve_a_pedir_la_auditoria(orquestador, proyecto_completo, fal
     proyecto_completo.preparacion_en_version = None  # lo que hace reabrir una etapa
     assert necesita_auditoria(proyecto_completo)
     assert estado_revision(proyecto_completo).estado == "sin_auditar"
+
+
+def test_con_puntos_que_faltan_el_chat_no_dice_que_esta_lista(orquestador, proyecto_completo, falso):
+    # T150: Salud Familiar (4-dic): «La especificación está lista.» y, abajo, «Antes de generar falta resolver…».
+    proyecto_completo.agregar_pregunta(etapa=Etapa.DATOS, texto="¿Algo vital?", bloqueante=True)
+    proyecto_completo.agregar_pregunta(etapa=Etapa.API, texto="¿Otra cosa vital?", bloqueante=True)
+    falso.agregar({"mensaje": "La especificación está lista. Los detalles técnicos quedaron como supuestos."})
+    orquestador.preparar(automatica=True)
+    ia = proyecto_completo.mensajes_de(Etapa.REVISION)[-1].contenido
+    assert "está lista" not in ia
+    assert "Los detalles técnicos quedaron como supuestos." in ia
+    assert "Antes de generar falta resolver 2 puntos: aparecen en el panel Documentos." in ia

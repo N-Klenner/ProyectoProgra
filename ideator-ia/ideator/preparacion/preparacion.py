@@ -249,10 +249,20 @@ def _cantidad(n: int, singular: str, plural: str) -> str:
     return f"{'una' if n == 1 else n} {singular if n == 1 else plural}"
 
 
+_DICE_LISTA = re.compile(r"\best[aá]n? lista|\blisto para generar|\bya (se )?puede(s|n)? generar|\bpuedes generar", re.IGNORECASE)
+
+
 def _anotar_en_el_chat(proyecto: Proyecto, automatica: bool, resultado: "ResultadoPreparacion") -> None:
     """Deja el resultado de la auditoría en el chat de la Revisión, como un mensaje de ThinkIT (T116).
     Antes solo aparecía en un recuadro del panel, que desaparecía al recargar la página."""
-    partes = [resultado.mensaje.strip()] if resultado.mensaje.strip() else []
+    estado = estado_revision(proyecto)
+    mensaje = resultado.mensaje.strip()
+    if estado.estado == REVISION_FALTAN:
+        # T150: Salud Familiar (4-dic): el chat decía «La especificación está lista.» y, dos líneas más abajo,
+        # «Antes de generar falta resolver…» con 67 puntos. La IA no ve los pendientes de las etapas: si quedan,
+        # se quita lo que diga que está lista o que ya se puede generar.
+        mensaje = " ".join(f for f in re.split(r"(?<=[.!?])\s+", mensaje) if f and not _DICE_LISTA.search(f))
+    partes = [mensaje] if mensaje else []
     if resultado.preguntas_cerradas:
         partes.append(f"Cerré {_cantidad(len(resultado.preguntas_cerradas), 'pregunta que ya estaba resuelta', 'preguntas que ya estaban resueltas')}.")
     if resultado.supuestos_nuevos:
@@ -260,9 +270,12 @@ def _anotar_en_el_chat(proyecto: Proyecto, automatica: bool, resultado: "Resulta
             f"Anoté {_cantidad(len(resultado.supuestos_nuevos), 'detalle técnico como supuesto', 'detalles técnicos como supuestos')}: "
             "quedan escritos en los documentos y no hace falta que los respondas."
         )
-    estado = estado_revision(proyecto)
     if estado.estado == REVISION_FALTAN:
-        partes.append("Antes de generar falta resolver lo que aparece en el panel Documentos.")
+        n = len(estado.puntos)
+        partes.append(
+            f"Antes de generar falta resolver {_cantidad(n, 'punto', 'puntos')}: "
+            + ("aparece" if n == 1 else "aparecen") + " en el panel Documentos."
+        )
     elif estado.preguntas_sin_responder:
         n = len(estado.preguntas_sin_responder)
         partes.append(

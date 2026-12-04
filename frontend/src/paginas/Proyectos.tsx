@@ -9,7 +9,7 @@ import { Confirmar, Dialogo } from "../componentes/Dialogo";
 import { VerificarCorreo } from "../componentes/VerificarCorreo";
 import { useSesion } from "../auth/sesion";
 import { haceCuanto } from "../lib/formato";
-import { NOMBRE_ROL } from "../lib/textos";
+import { LIMITE_IDEA, NOMBRE_ROL, avisoDeLargo } from "../lib/textos";
 
 export function Proyectos() {
   const cliente = useQueryClient();
@@ -22,6 +22,7 @@ export function Proyectos() {
   const [nombre, setNombre] = useState("");
   const [idea, setIdea] = useState("");
   const [porEliminar, setPorEliminar] = useState<Proyecto | null>(null);
+  const ideaLarga = avisoDeLargo(idea.trim().length, LIMITE_IDEA, "La idea");
 
   const crear = useMutation({
     mutationFn: () => api.crearProyecto(nombre, idea),
@@ -181,16 +182,25 @@ export function Proyectos() {
               }}
               rows={6}
               required
-              maxLength={5000}
+              aria-invalid={ideaLarga ? true : undefined}
+              aria-describedby="idea-ayuda"
               placeholder="Qué quieres construir y qué problema resuelve."
             />
-            <span className="ayuda">ThinkIT parte desde aquí. No te preocupes por los detalles técnicos.</span>
+            {ideaLarga ? (
+              <span id="idea-ayuda" className="ayuda ayuda-error" role="alert">
+                {ideaLarga} Si es un enunciado largo, pega un resumen aquí y cuéntale el resto a ThinkIT en el chat.
+              </span>
+            ) : (
+              <span id="idea-ayuda" className="ayuda">
+                ThinkIT parte desde aquí. No te preocupes por los detalles técnicos. ({idea.trim().length.toLocaleString("es-CL")} de {LIMITE_IDEA.toLocaleString("es-CL")} caracteres)
+              </span>
+            )}
           </div>
           <div className="dialogo-acciones">
             <button type="button" className="boton boton-secundario" onClick={() => setCreando(false)}>
               Cancelar
             </button>
-            <button type="submit" className="boton" disabled={crear.isPending || !nombre.trim() || !idea.trim()}>
+            <button type="submit" className="boton" disabled={crear.isPending || !nombre.trim() || !idea.trim() || Boolean(ideaLarga)}>
               {crear.isPending ? "Creando…" : "Crear proyecto"}
             </button>
           </div>

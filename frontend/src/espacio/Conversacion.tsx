@@ -3,7 +3,7 @@ import type { EtapaDetalle, Mensaje, NotaMensaje, Pregunta, Turno } from "../api
 import { nombreCampo } from "../lib/campos";
 import { formatoFecha } from "../lib/formato";
 import { ListaCambios } from "../paginas/Historial";
-import { DESCRIPCION_AGENTE, NOMBRE_AGENTE } from "../lib/textos";
+import { DESCRIPCION_AGENTE, LIMITE_MENSAJE, NOMBRE_AGENTE, avisoDeLargo } from "../lib/textos";
 import { IndicadorTrabajo, type Actividad } from "./IndicadorTrabajo";
 import { TarjetaPregunta, idTarjeta } from "./TarjetaPregunta";
 
@@ -249,10 +249,13 @@ export function Conversacion({
     cuadro.current?.focus();
   };
 
+  // T150: lo pegado ya no se corta en silencio a 10 000 caracteres: se avisa y no se envía.
+  const mensajeLargo = avisoDeLargo(texto.trim().length, LIMITE_MENSAJE, "El mensaje");
+
   const enviar = async (evento?: FormEvent) => {
     evento?.preventDefault();
     const contenido = texto.trim();
-    if (!contenido || trabajando) return;
+    if (!contenido || trabajando || mensajeLargo) return;
     setTexto("");
     // Con una pregunta como destino, lo escrito queda ligado a ella (T70); si no, es un mensaje libre.
     const resultado = destino && alResponder ? await alResponder(destino.codigo, contenido) : await alEnviar(contenido);
@@ -381,14 +384,19 @@ export function Conversacion({
                 onChange={(e) => setTexto(e.target.value)}
                 onKeyDown={alTeclear}
                 placeholder="Escribe tu mensaje"
-                maxLength={10000}
+                aria-invalid={mensajeLargo ? true : undefined}
                 disabled={Boolean(trabajando)}
                 rows={4}
               />
-              <button type="submit" className="boton redactor-enviar" disabled={Boolean(trabajando) || !texto.trim()}>
+              <button type="submit" className="boton redactor-enviar" disabled={Boolean(trabajando) || !texto.trim() || Boolean(mensajeLargo)}>
                 {destino ? "Responder" : "Enviar"}
               </button>
             </div>
+            {mensajeLargo && (
+              <p className="ayuda ayuda-error" role="alert">
+                {mensajeLargo} Puedes enviarlo en partes, en varios mensajes.
+              </p>
+            )}
             {puedeResponder && respondibles.length > 0 && (
               <div className="redactor-pie pequeno">
                 {/* Qué responde el cuadro, discreto (T106). Una sola pregunta a la vez (T75). */}

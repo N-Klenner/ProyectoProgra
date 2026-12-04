@@ -86,3 +86,15 @@ const ACCIONES_DE_THINKIT: Record<string, string> = {
 export function describirAccion(accion: string): string {
   return ACCIONES[accion] ?? ACCIONES_DE_THINKIT[accion] ?? accion.replaceAll("_", " ");
 }
+
+// T150: largo máximo de la idea y de un mensaje (los mismos topes que valida el backend). El cuadro ya no corta
+// lo pegado en silencio: en el ensayo del 4-dic, pegar el enunciado del caso (100 023 caracteres) dejaba solo
+// los primeros 5000 y no avisaba nada.
+export const LIMITE_IDEA = 5000;
+export const LIMITE_MENSAJE = 10000;
+
+export function avisoDeLargo(largo: number, limite: number, que: string): string | null {
+  if (largo <= limite) return null;
+  const n = (x: number) => x.toLocaleString("es-CL");
+  return `${que} tiene ${n(largo)} caracteres y admite ${n(limite)}. Acórtalo para poder enviarlo.`;
+}

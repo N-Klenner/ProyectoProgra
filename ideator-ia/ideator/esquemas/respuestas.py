@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, create_model, field_validator
+from pydantic import ConfigDict, Field, create_model, field_validator, model_validator
 
 from ideator.esquemas.comunes import Base
 
@@ -96,6 +96,13 @@ class RetiroPregunta(Base):
     motivo: str = Field(default="", description="En una frase simple, por qué ya no aplica.")
 
 
+# T143: campos del proceso que la IA a veces manda como «cambio» (vistos en la corrida Salud Familiar).
+_CAMPOS_DEL_PROCESO = {
+    "pendientes", "preguntas_abiertas", "preguntas", "faltantes", "faltantes_para_aprobar", "cobertura_pendiente",
+    "requisitos_pendientes", "cupo_preguntas_nuevas",
+}
+
+
 class RespuestaTurno(Base):
     # T105: false solo si el mensaje del usuario no tiene ningún sentido posible (teclas al azar). Ver
     # orquestador/entendimiento.py: con false no se registra nada y se responde «Lo siento, no entendí…».
@@ -122,6 +129,29 @@ class RespuestaTurno(Base):
     )
     supuestos_nuevos: list[str] = Field(default_factory=list)
     contradicciones: list[ContradiccionDetectada] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _supuestos_como_cambio(self):
+        """T143: a veces la IA manda los supuestos como un cambio («supuestos_nuevos», «supuestos+»). Ningún
+        artefacto tiene ese campo: se descartaba con «Ojo: no se guardó: Supuestos nuevos» y el supuesto se
+        perdía. Se pasan a supuestos_nuevos, que es donde van."""
+        quedan = []
+        for cambio in self.cambios:
+            nombre = cambio.campo.strip().rstrip("+").strip().lower()
+            if nombre in ("supuestos", "supuestos_nuevos", "supuesto"):
+                valores = cambio.valor if isinstance(cambio.valor, list) else [cambio.valor]
+                for valor in valores:
+                    texto = _como_texto(valor.get("texto", valor) if isinstance(valor, dict) else valor).strip()
+                    if texto and texto not in self.supuestos_nuevos:
+                        self.supuestos_nuevos.append(texto)
+            elif nombre in _CAMPOS_DEL_PROCESO:
+                # Lo que calcula ThinkIT (pendientes, preguntas abiertas…) no es parte del artefacto: no se avisa
+                # «no se guardó» por algo que la IA no tenía que escribir.
+                continue
+            else:
+                quedan.append(cambio)
+        self.cambios = quedan
+        return self
 
 
 class OrientacionDePregunta(Base):
@@ -184,4 +214,18 @@ def crear_modelo_casos() -> type[Base]:
         mensaje=(str, Field(default="", description="Una frase: qué pruebas escribiste.")),
         casos=(list[CasoPrueba], Field(default_factory=list)),
         preguntas_nuevas=(list[PreguntaNueva], Field(default_factory=list)),
+    )
+
+
+def crear_modelo_endpoints() -> type[Base]:
+    """T143: respuesta de una parte de la propuesta de la API: solo los endpoints de algunos requisitos."""
+    from ideator.esquemas.artefactos import Endpoint
+
+    return create_model(  # type: ignore[call-overload]
+        "PropuestaEndpoints",
+        __base__=Base,
+        mensaje=(str, Field(default="", description="Una frase: qué endpoints escribiste.")),
+        endpoints=(list[Endpoint], Field(default_factory=list)),
+        preguntas_nuevas=(list[PreguntaNueva], Field(default_factory=list)),
+        supuestos_nuevos=(list[str], Field(default_factory=list)),
     )
