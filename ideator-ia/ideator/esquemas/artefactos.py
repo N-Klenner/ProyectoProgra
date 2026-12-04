@@ -266,6 +266,19 @@ class ArtefactoApi(Base):
     convenciones: ConvencionesApi = Field(default_factory=ConvencionesApi)
     endpoints: list[Endpoint] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _rutas_relativas_a_la_base(self):
+        """T165 (ensayo 2 Salud Familiar, 4-dic): la propuesta por partes dejó EP-01 a EP-31 como «/perfiles/…» y
+        EP-32 a EP-46 como «/api/v1/perfiles/…», aunque la convención dice que las rutas van relativas a la ruta
+        base. Quien implementa no sabe si existe «/api/v1/api/v1/…». Se quita la base repetida al inicio."""
+        base = (self.convenciones.ruta_base or "").strip().rstrip("/")
+        con_base = [e for e in self.endpoints if base and (e.ruta or "").strip().startswith(base + "/")]
+        # Solo si están mezcladas: si TODAS traen la base, el documento es coherente y se deja como está.
+        if base and base != "/" and 0 < len(con_base) < len(self.endpoints):
+            for endpoint in con_base:
+                endpoint.ruta = endpoint.ruta.strip()[len(base):]
+        return self
+
 
 # ---------------------------------------------------------------------------
 # Etapa 4: Frontend

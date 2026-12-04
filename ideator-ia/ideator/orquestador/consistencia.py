@@ -260,6 +260,18 @@ def _datos(d: ArtefactoDatos) -> list[Problema]:
     return problemas
 
 
+def _rol(nombre: str) -> str:
+    import unicodedata
+
+    sin = unicodedata.normalize("NFKD", nombre or "").encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", sin).replace("cuidador ", "").replace(" del perfil", "").split())
+
+
+def _acepta_todos(roles: list[str], roles_api: set[str]) -> bool:
+    """T160: el endpoint acepta a todos los roles que aparecen en la API (no restringe a nadie)."""
+    return len(roles_api) >= 2 and roles_api <= {_rol(r) for r in roles}
+
+
 def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Problema]:
     problemas = []
     e = Etapa.API
@@ -277,6 +289,7 @@ def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Probl
         problemas.append(Problema("error", e, f"El ID de endpoint '{dup}' está repetido."))
     for dup in _duplicados([f"{ep.metodo} {ep.ruta}" for ep in a.endpoints]):
         problemas.append(Problema("error", e, f"El endpoint '{dup}' está definido dos veces."))
+    roles_api = {_rol(r) for x in a.endpoints for r in x.roles}
     for ep in a.endpoints:
         for entidad in ep.entidades:
             if entidad not in entidades:
@@ -290,7 +303,9 @@ def _api(a: ArtefactoApi, d: ArtefactoDatos, p: ArtefactoProducto) -> list[Probl
         codigos = {r.codigo for r in ep.respuestas}
         if ep.requiere_autenticacion and 401 not in codigos:
             problemas.append(Problema("error", e, f"{ep.id} requiere autenticación pero no documenta 401."))
-        if ep.roles and 403 not in codigos:
+        # T160 (Salud Familiar, 4-dic): EP-32 a EP-42 aceptan a los tres roles del perfil; exigirles un 403 obligaba
+        # a inventar uno. Solo se exige si el endpoint deja fuera a alguno de los roles que usa la API.
+        if ep.roles and 403 not in codigos and not _acepta_todos(ep.roles, roles_api):
             problemas.append(Problema("error", e, f"{ep.id} restringe por roles pero no documenta 403."))
         if not ep.respuestas:
             problemas.append(Problema("error", e, f"{ep.id} no documenta ninguna respuesta."))

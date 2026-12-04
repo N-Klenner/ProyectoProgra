@@ -584,6 +584,9 @@ _MINUTOS = {"h": 60, "hs": 60, "hora": 60, "horas": 60, "min": 1, "minuto": 1, "
             "segundos": 1 / 60, "s": 1 / 60, "dia": 1440, "dias": 1440, "día": 1440, "días": 1440}
 _RECHAZO_DE_PERMISO = re.compile(
     r"\b(401|403)\b|sin permiso|no (tiene|esta|estan) (permiso|autoriz|autentic)|no autoriz|prohib|denegad|no puede acceder|no puede ver|no puede modificar"
+    # T161 (Salud Familiar, 4-dic): un 404 que no revela que el recurso existe, un botón que no aparece o «no
+    # permitido» también prueban un permiso (PR-47, PR-129, PR-151).
+    r"|no permitid|no aparece|no se muestra|no lo ve|no la ve|no los ve|no revela|\b404\b.*(no revela|sin revelar|oculta)"
 )
 
 
@@ -691,6 +694,9 @@ def _comparaciones_de_bytes(texto: str) -> tuple[str, str | None]:
     return _COMPARACION_BYTES.sub(" ", texto), falsa
 
 
+_NEGADA = re.compile(r"\s*(?:→|->|=>|:|es|=)?\s*(?:no\b(?! se (?:acepta|permite))|falso|false|no se cumple)", re.IGNORECASE)
+
+
 def calculo_falso(calculo: str) -> str | None:
     """La primera cuenta falsa que escribió la prueba («20:00 − 18:00 = 3 h», «6 h > 12 h»), o None."""
     resto = _juntar_compuestas(juntar_miles(calculo or ""))
@@ -719,7 +725,11 @@ def calculo_falso(calculo: str) -> str | None:
         a = _reloj(h1, m1, s1)
         d = _minutos(unidad or "h", _numero(valor))
         esperado = a + d if signo == "+" else a - d
-        if abs(esperado - _reloj(h2, m2, s2)) > 1 and abs(esperado - 1440 - _reloj(h2, m2, s2)) > 1:
+        diferencia = esperado - _reloj(h2, m2, s2)
+        # T161: «2025-06-10 14:00 + 7 días = 2025-06-17 14:00» suma días enteros: la hora queda igual.
+        if (unidad or "").lower().startswith("d") and abs(diferencia) % 1440 <= 1:
+            continue
+        if abs(diferencia) > 1 and abs(esperado - 1440 - _reloj(h2, m2, s2)) > 1:
             return c.group(0).strip()
     sin_horas = _SUMA_DE_HORAS.sub(" ", _RESTA_DE_HORAS.sub(" ", resto))
     for c in _COMPARACION_DE_HORAS.finditer(sin_horas):
@@ -736,6 +746,8 @@ def calculo_falso(calculo: str) -> str | None:
     sin_horas = re.sub(_FECHA_DMA, " ", _COMPARACION_DE_FECHAS.sub(" ", sin_horas))
     for c in _COMPARACION.finditer(sin_horas):
         izq, u1, signo, der, u2 = c.groups()
+        if _NEGADA.match(sin_horas[c.end():]):
+            continue  # T161: «8 < 8 → no» dice que la comparación no se cumple (PR-06)
         a, b = _minutos(u1, _numero(izq), u2), _minutos(u2, _numero(der), u1)
         verdadero = {"<": a < b, ">": a > b, "<=": a <= b, "≤": a <= b, ">=": a >= b, "≥": a >= b}[signo]
         if not verdadero:
@@ -762,7 +774,9 @@ def problemas_calculo(caso, cita: str | None = None, otras: dict | None = None) 
         ))
         return salida
     numeros = re.findall(_NUM, calculo) + re.findall(_NUM, juntar_miles(calculo))
-    if not set(limites) & {n.replace(",", ".") for n in numeros}:
+    # T161: la cita «hasta 10 MB y 20 páginas» tiene dos límites; una prueba de las 20 páginas usa el 20 (PR-42).
+    de_la_cita = {n.replace(",", ".") for n in re.findall(_NUM, juntar_miles(cita if cita is not None else caso.cita))}
+    if not (set(limites) | de_la_cita) & {n.replace(",", ".") for n in numeros}:
         salida.append((
             "error",
             f"El cálculo de {caso.id} no usa el número de la regla ({', '.join(limites)}): compara con ese límite.",

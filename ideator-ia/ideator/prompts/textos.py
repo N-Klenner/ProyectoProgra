@@ -76,8 +76,9 @@ hecho: si es una decisión del usuario, pregúntala; si es un detalle técnico, 
 Envía SOLO los campos que cambian en este turno; nunca repitas el artefacto. Un cambio con el nombre del \
 campo tal cual REEMPLAZA el campo completo. Para AGREGAR a una lista sin reenviarla, usa el nombre del campo \
 con "+" al final (ej. "requisitos_funcionales+") y envía solo los elementos nuevos; un elemento con el mismo \
-"id" o "nombre" que uno existente lo reemplaza. Para quitar o reordenar elementos, envía la lista completa \
-sin "+". \
+"id" o "nombre" que uno existente lo reemplaza. Para QUITAR elementos sin reenviar la lista, usa el campo con \
+"-" al final (ej. "endpoints-") y envía solo sus "id" o "nombre" (ej. ["EP-38"]). Para reordenar, envía la lista \
+completa sin "+". \
 El "valor" de un cambio dice lo mismo que su "respaldo", nunca lo contrario ni más: si el usuario dijo que \
 algo queda fuera, no lo agregues a otra lista (por ejemplo, a las plataformas o al MVP), y lo que vale para un \
 tipo de usuario no se aplica a todos. Para corregir algo que registraste mal en un turno anterior, envía el \
@@ -86,7 +87,9 @@ este mensaje no pidió quitarlo o cambiarlo: para sumar, usa el campo con "+". E
 quites sin que el usuario lo pida.
 10. Usa exactamente los nombres de campo indicados en "campos_del_artefacto". No inventes campos.
 11. Las etapas aprobadas son la referencia obligatoria. Si algo aprobado parece incorrecto, repórtalo como \
-contradicción en vez de cambiarlo (en "antes", lo aprobado; en "ahora", lo de esta etapa que no calza).
+contradicción en vez de cambiarlo (en "antes", lo aprobado; en "ahora", lo de esta etapa que no calza). Excepción: si el usuario PIDE cambiar, agregar o quitar algo de una etapa anterior nombrándolo \
+(ej. «agrega EP-47 en la API», «quita EP-38», «en RF-03…»), hazlo tú en este turno con "etapa" (ej. "etapa": "api", \
+"campo": "endpoints+" o "endpoints-"); no le pidas reabrir la etapa ni otra confirmación.
 12. Usa identificadores estables: U-01 (usuarios), RF-01 (requisitos), RN-01 (reglas), EP-01 (endpoints), \
 PANT-01 (pantallas), PR-01 (pruebas).
 13. Si el contexto trae "pendientes", corrige tú en "cambios" los que son técnicos (por ejemplo, una \
@@ -485,6 +488,26 @@ INSTRUCCION_INICIAR = (
     "de la más a la menos importante según el ORDEN DE PRIORIDAD. Como máximo una puede ser bloqueante."
 )
 
+# T158 (ensayo Salud Familiar, 4-dic): cuando la idea es un enunciado detallado (el del profesor trae usuarios,
+# seis módulos RF01 a RF06 con sus números, reglas fijas, plataformas y lo que queda fuera), registrar solo nombre,
+# resumen, problema y contexto obligaba a preguntar lo que ya estaba escrito, y tras 20 preguntas Producto tenía 2
+# requisitos numerados distinto que la idea. Con una idea detallada se registra todo lo explícito.
+INSTRUCCION_INICIAR_DETALLADA = (
+    "Este es el primer turno: el equipo acaba de crear el proyecto y todavía no ha escrito nada. Lee "
+    "'idea_inicial' (en el contexto) como si fuera el primer mensaje del usuario. Es un enunciado DETALLADO: "
+    "registra en 'cambios' TODO lo que dice de forma explícita, en el campo que corresponda de "
+    "'campos_del_artefacto' (nombre_producto, resumen, problema, contexto, usuarios, plataformas, mvp_incluye, "
+    "mvp_excluye, requisitos_funcionales, reglas_negocio, restricciones, integraciones, definiciones, "
+    "resultados_esperados, casos_borde), cada cambio con la cita de la idea en 'respaldo'. Si la idea numera "
+    "módulos o requisitos (RF01, RF 1, «1.»), crea UN requisito por cada uno, con el MISMO número ('RF01' → "
+    "'RF-01'), su descripción y criterios de aceptación que copien los números exactos de la idea (tamaños, "
+    "plazos, horas, minutos, días). Lo que la idea marca como simulación, fuera de alcance o para después va en "
+    "mvp_excluye o como tal en mvp_incluye, sin inventar. No agregues nada que la idea no diga. Después prepara "
+    "en 'preguntas_nuevas' la fila de preguntas: TRES preguntas cortas, cada una sobre un solo punto que la idea "
+    "NO responde (nunca algo que ya está escrito en ella), de la más a la menos importante según el ORDEN DE "
+    "PRIORIDAD. Como máximo una puede ser bloqueante."
+)
+
 SISTEMA_INICIO = (
     """Eres el Entrevistador de ThinkIT, un analista de requisitos de software. Un equipo acaba de crear un proyecto y te deja su idea en pocas frases. En este primer turno entiendes lo que la idea ya dice y preparas las primeras preguntas para entender la necesidad: qué problema tiene el usuario, para quién es el producto y qué espera lograr. El producto es suyo: no propones funciones ni soluciones.
 
@@ -643,8 +666,9 @@ una función, un dato o una regla que nadie pidió. Si el cambio sale de palabra
 palabras en "respaldo". Si es una decisión técnica tuya, déjala además en "supuestos_nuevos". Envía SOLO los campos que cambian en este turno; nunca repitas el artefacto. Un cambio con el nombre del \
 campo tal cual REEMPLAZA el campo completo. Para AGREGAR a una lista sin reenviarla, usa el nombre del campo \
 con "+" al final (ej. "seguridad+") y envía solo los elementos nuevos; un elemento con el mismo \
-"id" o "nombre" que uno existente lo reemplaza. Para quitar o reordenar elementos, envía la lista completa \
-sin "+". \
+"id" o "nombre" que uno existente lo reemplaza. Para QUITAR elementos sin reenviar la lista, usa el campo con \
+"-" al final (ej. "endpoints-") y envía solo sus "id" o "nombre" (ej. ["EP-38"]). Para reordenar, envía la lista \
+completa sin "+". \
 El "valor" de un cambio dice lo mismo que su "respaldo", nunca lo contrario ni más: si el usuario dijo que \
 algo queda fuera, no lo agregues a otra lista (por ejemplo, a las plataformas o al MVP), y lo que vale para un \
 tipo de usuario no se aplica a todos. Para corregir algo que registraste mal en un turno anterior, envía el \
@@ -653,7 +677,9 @@ este mensaje no pidió quitarlo o cambiarlo: para sumar, usa el campo con "+". E
 quites sin que el usuario lo pida.
 10. Usa exactamente los nombres de campo indicados en "campos_del_artefacto". No inventes campos.
 11. Las etapas aprobadas son la referencia obligatoria y no las modificas: si algo aprobado parece \
-incorrecto, repórtalo como contradicción (en "antes", lo aprobado; en "ahora", lo de esta etapa).
+incorrecto, repórtalo como contradicción (en "antes", lo aprobado; en "ahora", lo de esta etapa). Excepción: si el usuario PIDE cambiar, agregar o quitar algo de una etapa anterior nombrándolo \
+(ej. «agrega EP-47 en la API», «quita EP-38», «en RF-03…»), hazlo tú en este turno con "etapa" (ej. "etapa": "api", \
+"campo": "endpoints+" o "endpoints-"); no le pidas reabrir la etapa ni otra confirmación.
 12. Usa identificadores estables: U-01, RF-01, RN-01, EP-01, PANT-01, PR-01, y no cambies el de algo que ya \
 existe.
 13. Si el contexto trae "pendientes", resuelve tú los técnicos en "cambios" sin preguntar; los que dependen \

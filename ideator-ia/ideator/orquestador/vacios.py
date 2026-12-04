@@ -200,8 +200,10 @@ _OTRA_CAUSA = re.compile(
 # de familias distintas.
 _FAMILIAS = {
     "sesion": re.compile(r"sesion|token|autentic|authorization|credencial|vencid|venci\b|expirad|cerrad|login"),
-    "peticion": re.compile(r"json|cuerpo|tipo|formato|entero|numero|valido|invalid|incorrect|obligatori|falta un dato|parametro|campo"),
-    "recurso": re.compile(r"no existe|existe|accesible|pertenece|encontrad|acceso|permiso"),
+    "peticion": re.compile(r"json|cuerpo|tipo|formato|entero|numero|valido|invalid|incorrect|obligatori|falta un dato|parametro|campo"
+                           r"|valor|permitid|negativ|incomplet|falta"),
+    # T160: «El perfil no existe o la cuenta no tiene membresía activa en él» (404 que no revela si existe).
+    "recurso": re.compile(r"no existe|existe|accesible|pertenece|encontrad|acceso|permiso|membresia|miembro"),
 }
 
 
@@ -233,7 +235,8 @@ def respuestas_sin_codigo(api: ArtefactoApi) -> list[Hallazgo]:
         # Solo cuando lo que sigue a «o» nombra otra cosa («… o con ese RUT»); «ocupada o bloqueada» es la misma cosa.
         partes = [p for p in re.split(_OTRA_CAUSA, _norma_frase(r.cuando)) if len(p.split()) >= 2]
         # «como fecha_inicio, horario_tipo o las horas»: una enumeración de ejemplos, no otra causa.
-        enumeracion = len(partes) == 2 and "," in partes[0] and len(partes[1].split()) <= 3
+        # T160: también «Falta la fecha, la finalidad o la forma de la autorización».
+        enumeracion = len(partes) == 2 and "," in partes[0]
         if len(partes) < 2 or enumeracion or _misma_causa(r.codigo_error, partes):
             continue
         claves = [w for w in _palabras(r.codigo_error.replace("_", " ")) if len(w) >= 4 and w not in _PALABRAS_GENERICAS]

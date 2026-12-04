@@ -236,7 +236,9 @@ _ID_PRUEBA = re.compile(r"PR-\d+")
 PARTE_LISTA_COMPLETA = 0.5
 
 
-def combinar_casos(actuales: list, nuevos, reemplazar: bool, texto_usuario: str | None = None) -> list:
+def combinar_casos(
+    actuales: list, nuevos, reemplazar: bool, texto_usuario: str | None = None, protegidas: set[str] | None = None,
+) -> list:
     """Une las pruebas que envió la IA con las que ya había, por ID.
 
     Una prueba con un ID existente reemplaza a la anterior; una con ID nuevo se agrega al final. Las que la IA
@@ -263,6 +265,7 @@ def combinar_casos(actuales: list, nuevos, reemplazar: bool, texto_usuario: str 
         else:
             nombrados = {m.upper() for m in re.findall(r"PR-\d+", texto_usuario or "", re.IGNORECASE)}
             quitar = (nombrados - set(por_id)) if nombrados else set()
+    quitar -= protegidas or set()
     salida, usados = [], set()
     for caso in actuales:
         k = clave(caso)
@@ -300,6 +303,34 @@ class CoberturaElemento:
 def _cubre(cita: str, texto: str) -> bool:
     """True si la cita de una prueba corresponde a ese texto (criterio, regla...)."""
     return esta_respaldado(cita, [normalizar(texto)]) or esta_respaldado(texto, [normalizar(cita)])
+
+
+def _posiciones_respecto_del_limite(casos: list[CasoPrueba], limites: list[str]) -> set[int]:
+    """En qué lado del límite (-1 debajo, 0 justo, 1 encima) cae el valor de las cuentas de las pruebas de borde."""
+    posiciones: set[int] = set()
+    numeros = {float(n) for n in limites if re.fullmatch(r"\d+(?:\.\d+)?", n)}
+    for caso in casos:
+        if caso.clase != "borde":
+            continue
+        for c in coherencia._COMPARACION.finditer(coherencia.juntar_miles(caso.calculo or "")):
+            izq, _u1, _signo, der, _u2 = c.groups()
+            a, b = coherencia._numero(izq), coherencia._numero(der)
+            if b in numeros:
+                posiciones.add((a > b) - (a < b))
+            elif a in numeros:
+                posiciones.add((b > a) - (b < a))
+    return posiciones
+
+
+def _raices(texto: str) -> set[str]:
+    return {p[:5] for p in _palabras_con_contenido(normalizar(texto or ""))}
+
+
+def _trata_de(caso: CasoPrueba, criterio: str) -> bool:
+    """T161: la prueba habla de lo mismo que el criterio (la mitad de sus palabras, por raíz)."""
+    raices = _raices(criterio)
+    texto = _raices(" ".join(x or "" for x in (caso.nombre, caso.dado, caso.cuando, caso.entonces, caso.cita)))
+    return len(raices) >= 2 and len(raices & texto) / len(raices) >= 0.5
 
 
 def _partes_cubiertas(partes: list[str], casos: list[CasoPrueba]) -> list[tuple[str, list[str]]]:
@@ -351,6 +382,9 @@ def lado_que_falta(texto: str, casos: list[CasoPrueba]) -> str | None:
     vistos = {v for c in casos if c.clase == "borde" for v in _veredictos_de(c)}
     if len(vistos) != 1:
         return None
+    if len(_posiciones_respecto_del_limite(casos, coherencia.umbrales(texto))) >= 2:
+        # T161: «5 ≤ 5 → aviso» y «6 > 5 → sin aviso» prueban los dos lados aunque «aviso» no diga acepta/rechaza.
+        return None
     return "rechaza" if vistos == {"acepta"} else "acepta"
 
 
@@ -370,13 +404,33 @@ def cobertura(proyecto: Proyecto) -> list[CoberturaElemento]:
     def de(ident: str) -> list[CasoPrueba]:
         return [c for c in validas if c.origen.strip().upper() == ident.upper()]
 
+    # T161 (Salud Familiar, 4-dic, tarde): 120 de 262 pruebas tenían como origen un endpoint (EP-02 «Inicio de sesión
+    # correcto», EP-03 «Cerrar sesión invalida el token») y no contaban para el requisito que ese endpoint cubre: salían
+    # 14 criterios «sin prueba» que sí estaban probados. Una prueba de un endpoint cuenta para los requisitos de ese
+    # endpoint, y cubre un criterio si habla de lo mismo.
+    try:
+        api = proyecto.artefacto(Etapa.API)
+        requisitos_de = {ep.id.upper(): {r.upper() for r in ep.requisitos} for ep in api.endpoints}
+    except Exception:  # noqa: BLE001 - sin API todavía
+        requisitos_de = {}
+
+    def de_sus_endpoints(ident: str) -> list[CasoPrueba]:
+        return [c for c in validas if ident.upper() in requisitos_de.get(c.origen.strip().upper(), set())]
+
     salida: list[CoberturaElemento] = []
     for rf in producto.requisitos_funcionales:
-        casos = de(rf.id)
+        directos = de(rf.id)
+        indirectos = de_sus_endpoints(rf.id)
+        casos = directos + [c for c in indirectos if c not in directos]
         elemento = CoberturaElemento(rf.id, "requisito", rf.descripcion, [c.id for c in casos], any(c.clase in CLASES_DE_BORDE for c in casos))
         lados: list[str] = []
         for criterio in rf.criterios_aceptacion:
-            cubren = [c for c in casos if _cubre(c.cita, criterio)]
+            cubren = [c for c in directos if _cubre(c.cita, criterio)] + [
+                c for c in indirectos if c not in directos and (_cubre(c.cita, criterio) or _trata_de(c, criterio))]
+            # Una prueba de borde cuya cuenta usa un número del criterio también es de ese límite (PR-40: 10 MB).
+            numeros = set(re.findall(r"\d+", criterio))
+            cubren += [c for c in casos if c not in cubren and c.clase == "borde" and numeros
+                       and numeros & set(re.findall(r"\d+", coherencia.juntar_miles(c.calculo or "")))]
             elemento.criterios.append((criterio, [c.id for c in cubren]))
             if cubren and (lado := lado_que_falta(criterio, cubren)):
                 lados.append(f"{rf.id}, criterio «{criterio}»: {_OTRO_LADO[lado]}.")

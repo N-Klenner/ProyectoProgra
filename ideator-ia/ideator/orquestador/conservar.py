@@ -40,6 +40,27 @@ _PIDE_CAMBIO = re.compile(
 # EP-09 y tres de las cuatro tablas. En esas etapas un elemento solo se quita si el usuario lo nombra (su id o su
 # nombre) y pide quitar algo, o si pide rehacer la lista completa.
 _PIDE_QUITAR = re.compile(r"\b(quit\w*|elimin\w*|borr\w*|sac\w*|retir\w*|sobra\w*|reemplaz\w*|ya no|no va|no van)\b")
+# T162 (Salud Familiar, 4-dic): «Quita EP-38 de la API: es un duplicado de EP-29» borró EP-38 y EP-29, porque bastaba
+# con nombrar un elemento en un mensaje que pide quitar algo. Ahora solo cuenta lo que se nombra en la misma frase que
+# el verbo de quitar y antes de que la frase pase a explicar el motivo o a lo que se queda.
+_FIN_DE_LO_QUE_SE_QUITA = re.compile(
+    r"\b(porque|ya que|pues|por ser|es un|es una|son|duplicad\w*|igual\w*|mismo|misma|en vez|en lugar|"
+    r"deja\w*|manten\w*|conserv\w*|usa|usan|usar|queda\w*|sigue\w*|reemplaz\w* por|por el|por la)\b"
+)
+
+
+def _lo_que_se_pide_quitar(mensaje: str) -> str:
+    """El trozo normalizado de cada frase que va desde «quita/elimina/…» hasta el motivo o el fin de la frase."""
+    trozos = []
+    for frase in re.split(r"[.;:\n()¿?!¡]", mensaje):
+        frase_n = normalizar(frase)
+        for verbo in _PIDE_QUITAR.finditer(frase_n):
+            resto = frase_n[verbo.start():]
+            fin = _FIN_DE_LO_QUE_SE_QUITA.search(resto, len(verbo.group(0)))
+            trozos.append(resto[: fin.start()] if fin else resto)
+    return " ".join(trozos)
+
+
 _PIDE_TODO_DE_NUEVO = re.compile(
     r"\b(los demas|las demas|el resto|todo lo demas|desde cero|de cero|(quita|elimina|borra|reemplaza|rehace|rehaz)\w* todo|"
     r"todos los demas|todas las demas|deja solo|deja solamente|deja unicamente|solo deja)\b"
@@ -48,6 +69,8 @@ _PIDE_TODO_DE_NUEVO = re.compile(
 # Un elemento de texto se considera reenviado (aunque con otras palabras) si comparte esta fracción de sus
 # palabras con contenido con algún elemento nuevo.
 _PARECIDO = 0.6
+# T159: fracción de palabras en común para considerar que un elemento con el mismo id sigue siendo el mismo.
+_MISMO_TEMA = 0.3
 _MAX_AVISO = 120
 
 
@@ -90,6 +113,19 @@ def _mismo_elemento(viejo: dict, nuevo) -> bool:
     return bool(nombre) and nombre == normalizar(str(nuevo.get("nombre") or ""))
 
 
+def _mismo_contenido(anterior: dict, nuevo: dict) -> bool:
+    """El elemento sigue hablando de lo mismo (su nombre o descripción se parece a la anterior)."""
+    a, b = _texto_de(anterior), _texto_de(nuevo)
+    if a == str(anterior) or b == str(nuevo):
+        return True  # sin texto con qué comparar: se trata como el mismo
+    # Más laxo que _PARECIDO: una descripción reescrita del mismo requisito comparte pocas palabras, pero alguna.
+    pa, pb = set(_palabras_con_contenido(normalizar(a))), set(_palabras_con_contenido(normalizar(b)))
+    if not pa or not pb:
+        return True
+    comunes = len(pa & pb)
+    return comunes / min(len(pa), len(pb)) >= _MISMO_TEMA
+
+
 def _sigue(viejo, nuevos: list) -> bool:
     """El elemento `viejo` está en `nuevos`: mismo id o nombre, o (si es texto) con palabras parecidas."""
     clave = _clave(viejo)
@@ -118,7 +154,8 @@ def _en_el_orden_de_antes(viejos: list, salida: list) -> list:
 
 
 def _unir(
-    viejos: list, nuevos: list, mensaje_n: str, ruta: str, mantenidos: list[str], solo_con_clave: bool = False
+    viejos: list, nuevos: list, mensaje_n: str, ruta: str, mantenidos: list[str], solo_con_clave: bool = False,
+    quitar_n: str | None = None,
 ) -> list:
     """`nuevos` más los elementos de `viejos` que la IA no reenvió y que el usuario no mencionó. Dentro de los
     elementos que siguen, hace lo mismo con sus listas (objetivos, criterios...).
@@ -135,8 +172,9 @@ def _unir(
         # si además se pide quitar (T137): «agrega teléfono a vecinos» nombra la tabla, pero no pide borrarla.
         if solo_con_clave:
             referencias = [str(viejo.get(k)) for k in ("id", "nombre") if viejo.get(k)]
-            nombrado = any(f" {normalizar(r)} " in f" {mensaje_n} " or _mencionado(r, mensaje_n) for r in referencias)
-            if _PIDE_QUITAR.search(mensaje_n) and nombrado:
+            zona = mensaje_n if quitar_n is None else quitar_n
+            nombrado = any(f" {normalizar(r)} " in f" {zona} " or _mencionado(r, zona) for r in referencias)
+            if _PIDE_QUITAR.search(zona) and nombrado:
                 continue
         elif _mencionado(_texto_de(viejo), mensaje_n):
             continue
@@ -150,6 +188,12 @@ def _unir(
         clave = _clave(elemento)
         anterior = next((v for v in viejos if isinstance(v, dict) and clave is not None and _clave(v) == clave), None)
         if anterior is None:
+            continue
+        if not _mismo_contenido(anterior, elemento):
+            # T159 (Salud Familiar, 4-dic): la IA renumeró los requisitos (RF-01 era «Historial» y pasó a ser
+            # «Cuenta y perfiles»). Con el mismo id, los criterios de la otra cosa se pegaban al requisito nuevo:
+            # RF-01 quedó con los 4 criterios del historial y RF-02 con los 6 de la cuenta. Si con el mismo id
+            # ahora es otra cosa, no se le pegan las listas de lo anterior.
             continue
         copia = dict(elemento)
         for nombre, valor in anterior.items():
@@ -189,10 +233,11 @@ def mantener_lo_definido(
             # Es un elemento: se agrega o reemplaza al de su mismo id o nombre, como con «campo+».
             salida.append(cambio.model_copy(update={"campo": f"{nombre}{SUFIJO_AGREGAR}", "valor": [valor]}))
             continue
-        if cambio.campo.strip().endswith(SUFIJO_AGREGAR) or not isinstance(actual, list) or not actual or not isinstance(valor, list):
+        if cambio.campo.strip().endswith((SUFIJO_AGREGAR, "-")) or not isinstance(actual, list) or not actual or not isinstance(valor, list):
             salida.append(cambio)
             continue
-        unido = _unir(actual, valor, mensaje_n, nombre, mantenidos, solo_con_clave)
+        quitar_n = _lo_que_se_pide_quitar(texto_propio(mensaje_usuario or "")) if solo_con_clave else None
+        unido = _unir(actual, valor, mensaje_n, nombre, mantenidos, solo_con_clave, quitar_n)
         salida.append(cambio.model_copy(update={"valor": unido}) if unido != valor else cambio)
     return salida, mantenidos
 

@@ -83,6 +83,18 @@ MAX_PREGUNTAS_INICIO = cola.MAX_FILA
 # y tres preguntas); el tope solo corta una respuesta desbocada (por ejemplo, si el modelo razona en voz alta), que
 # a 4,6 tokens por segundo tardaría más de diez minutos con el tope general de 3000.
 MAX_TOKENS_INICIO = 1200
+# T158: con un enunciado detallado el primer turno registra usuarios, módulos con criterios, reglas y alcance: con
+# Claude Haiku son 3000 a 5000 tokens de salida, una sola vez por proyecto.
+MAX_TOKENS_INICIO_DETALLADA = 8000
+# T158: una idea es un «enunciado detallado» si es larga o trae una lista de módulos o requisitos.
+LARGO_IDEA_DETALLADA = 1500
+_LINEA_DE_LISTA = re.compile(r"^\s*(?:RF\s*-?\s*\d+|[-*•]|\d+[.)])\s+\S", re.IGNORECASE | re.MULTILINE)
+
+
+def idea_detallada(idea: str | None) -> bool:
+    """T158: True si la idea es un enunciado detallado (como el del caso Salud Familiar), no unas pocas frases."""
+    texto = (idea or "").strip()
+    return len(texto) >= LARGO_IDEA_DETALLADA or len(_LINEA_DE_LISTA.findall(texto)) >= 3
 # T129: la consulta corta de cobertura de Producto (ver Orquestador._cobertura). Como máximo dos por turno (la
 # segunda solo si la IA dijo que la primera falta ya estaba respondida) y una salida corta: una pregunta con su
 # orientación. Sin reintentos: si falla, sale la pregunta de respaldo.
@@ -220,6 +232,22 @@ _NOMBRADA = {
     Etapa.ARQUITECTURA: ("arquitectura",),
     Etapa.REVISION: (),
 }
+
+
+def _resumir_mantenidos(mantenidos: list[str]) -> list[str]:
+    """T160 (Salud Familiar, 4-dic): al cambiar solo EP-02, la IA mandó «endpoints» con un elemento; T136 mantuvo
+    bien los otros 45, pero el chat mostraba 45 avisos «se mantuvo «…» porque no pediste quitarlo». En las etapas
+    técnicas se resume en uno por campo."""
+    por_campo: dict[str, list[str]] = {}
+    for linea in mantenidos:
+        por_campo.setdefault(linea.split(":", 1)[0], []).append(linea)
+    salida: list[str] = []
+    for campo, lineas in por_campo.items():
+        if len(lineas) <= 3:
+            salida.extend(lineas)
+        else:
+            salida.append(f"{campo}: se mantuvo «{len(lineas)} elementos que no venían en el cambio» porque no pediste quitarlos")
+    return salida
 
 
 def _ids_del_artefacto(datos) -> set[str]:
@@ -439,7 +467,8 @@ class Orquestador:
 
         textos = textos_del_usuario(self.proyecto, mensaje_usuario)
         plan: dict[Etapa, tuple[dict, list[str]]] = {}
-        for destino, lista in grupos.items():
+        # T163: Pruebas va al final, para validar sus orígenes contra lo que este mismo turno cambió en la API.
+        for destino, lista in sorted(grupos.items(), key=lambda par: par[0] == Etapa.PRUEBAS):
             lista, fuera = filtrar_cambios(
                 destino, lista, textos, campos_permitidos, actual=self.proyecto.etapas[destino].artefacto,
             )
@@ -453,10 +482,13 @@ class Orquestador:
                     self.proyecto.etapas[destino].artefacto, lista, mensaje_usuario,
                     solo_con_clave=destino not in ETAPAS_CON_RESPALDO,
                 )
+                if destino not in ETAPAS_CON_RESPALDO:
+                    mantenidos = _resumir_mantenidos(mantenidos)
                 descartados.extend(mantenidos)
             if destino == Etapa.PRUEBAS:
                 lista = self._filtrar_pruebas(
                     lista, textos, prefijo="" if destino == etapa else "pruebas.", descartados=descartados,
+                    catalogo=self._fuentes_con(plan),
                     # T151: solo cuenta lo que escribió el usuario, no el texto de la pregunta que responde
                     # (una contradicción de ThinkIT puede decir «… o quitar la prueba»).
                     reemplazar=origen.pide_quitar(self._texto_propio or mensaje_usuario),
@@ -520,8 +552,24 @@ class Orquestador:
             cambio = cambio.model_copy(update={"campo": f"{adivinado}{SUFIJO_AGREGAR}"})
         return cambio, None
 
+    def _fuentes_con(self, plan: dict) -> dict:
+        """T163 (Salud Familiar, 4-dic): en la Revisión se pidió «vuelve a agregar EP-29 y que PR-110, PR-111 y PR-216
+        tengan origen EP-29». Las pruebas se validaban contra la API de antes del turno: se descartaron por «su
+        origen EP-29 no existe». Ahora el catálogo de orígenes incluye lo que el mismo turno cambió en otras etapas."""
+        antes = {}
+        try:
+            for destino, (nuevo, _campos) in plan.items():
+                if destino != Etapa.PRUEBAS:
+                    antes[destino] = self.proyecto.etapas[destino].artefacto
+                    self.proyecto.etapas[destino].artefacto = nuevo
+            return origen.fuentes(self.proyecto)
+        finally:
+            for destino, artefacto in antes.items():
+                self.proyecto.etapas[destino].artefacto = artefacto
+
     def _filtrar_pruebas(
         self, cambios: list[Cambio], textos: list[str], prefijo: str, descartados: list[str], reemplazar: bool = False,
+        catalogo: dict | None = None,
     ) -> list[Cambio]:
         """Quita de los cambios de "casos" las pruebas sin origen verificable (T94).
 
@@ -529,7 +577,7 @@ class Orquestador:
         de las pruebas se guarda. Cada descarte queda como "casos.PR-03: motivo". Las pruebas que la IA no
         reenvió se mantienen, salvo que el usuario haya pedido quitar alguna (`reemplazar`).
         """
-        catalogo = origen.fuentes(self.proyecto)
+        catalogo = catalogo if catalogo is not None else origen.fuentes(self.proyecto)
         salida = []
         # T148: Salud Familiar (4-dic): la IA mandó las pruebas de RN-07 a RN-09 y las de RN-10 a RN-12 en dos
         # cambios «casos+» del mismo turno. Cada uno se unía a las pruebas de ANTES del turno, así que el segundo
@@ -537,13 +585,15 @@ class Orquestador:
         actuales = self.proyecto.etapas[Etapa.PRUEBAS].artefacto.get("casos") or []
         primero = True
         for cambio in cambios:
-            if campo_base(cambio.campo) != "casos":
+            if campo_base(cambio.campo) != "casos" or cambio.campo.strip().endswith("-"):  # T160: «casos-» quita
                 salida.append(cambio)
                 continue
             cambio = cambio.model_copy(update={"campo": "casos"})  # «casos+» (T115): combinar_casos ya agrega
             valor, fuera = origen.filtrar_casos(cambio.valor, catalogo, textos)
             descartados.extend(f"{prefijo}casos.{motivo}" for motivo in fuera)
-            valor = origen.combinar_casos(actuales, valor, reemplazar and primero, self._texto_propio)
+            # T163: una prueba que se descartó (p. ej. por su origen) no se borra por haberla nombrado el usuario.
+            protegidas = {m.split(":", 1)[0].strip().upper() for m in fuera}
+            valor = origen.combinar_casos(actuales, valor, reemplazar and primero, self._texto_propio, protegidas)
             actuales, primero = valor, False
             salida.append(cambio.model_copy(update={"valor": valor}))
         return salida
@@ -818,12 +868,15 @@ class Orquestador:
         self._sin_orientacion = []
         antes = self._foto()
         # T125: prompt propio y corto (ver construir_inicio y SISTEMA_INICIO): ~1500 tokens en vez de ~4100.
-        sistema, mensajes = construir_inicio(self.proyecto, CAMPOS_INICIO, cola.cupo(self.proyecto, etapa))
+        # T158: con un enunciado detallado se pueden llenar todos los campos de Producto (con su cita de la idea).
+        detallada = idea_detallada(self.proyecto.idea_inicial)
+        campos = None if detallada else CAMPOS_INICIO
+        sistema, mensajes = construir_inicio(self.proyecto, campos, cola.cupo(self.proyecto, etapa))
 
         def validar(respuesta: RespuestaTurno):
             # En el primer turno solo cuenta la idea inicial (la instrucción no la escribió el usuario) y
             # solo se pueden llenar los campos que una idea de pocas frases alcanza a definir (T65).
-            errores, plan = self._preparar_cambios(etapa, respuesta.cambios, None, CAMPOS_INICIO)
+            errores, plan = self._preparar_cambios(etapa, respuesta.cambios, None, campos)
             if not respuesta.preguntas_nuevas:
                 errores.append(
                     "Falta la pregunta: incluye en 'preguntas_nuevas' la pregunta más importante que la idea "
@@ -833,7 +886,7 @@ class Orquestador:
 
         respuesta, plan, reintentos = self._llamar(
             RespuestaTurno, sistema, mensajes, "respuesta_turno", validar, Agente.ENTREVISTADOR,
-            limite=min(self.max_tokens_turno or MAX_TOKENS_INICIO, MAX_TOKENS_INICIO),
+            limite=MAX_TOKENS_INICIO_DETALLADA if detallada else min(self.max_tokens_turno or MAX_TOKENS_INICIO, MAX_TOKENS_INICIO),
         )
         # Pocas preguntas cortas para empezar (T69); en el primer turno no hay nada que resolver ni contradecir.
         respuesta = respuesta.model_copy(

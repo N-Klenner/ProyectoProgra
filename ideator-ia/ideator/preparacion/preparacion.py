@@ -287,7 +287,12 @@ MENSAJE_AUDITORIA_PEDIDA = "[Pedí revisar de nuevo el proyecto]"
 
 
 def _cantidad(n: int, singular: str, plural: str) -> str:
-    return f"{'una' if n == 1 else n} {singular if n == 1 else plural}"
+    # T166: «falta resolver una punto» (ensayo 2 Salud Familiar): el artículo concuerda con el sustantivo.
+    uno = "un" if singular.split()[0] in _MASCULINOS else "una"
+    return f"{uno if n == 1 else n} {singular if n == 1 else plural}"
+
+
+_MASCULINOS = {"punto", "detalle", "pendiente", "supuesto", "endpoint", "requisito", "caso"}
 
 
 # T156: también «está casi lista» (ensayo 4-dic, con 67 puntos pendientes) o «prácticamente lista».

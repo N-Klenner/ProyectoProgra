@@ -17,7 +17,7 @@ from ideator.orquestador.compuertas import pendientes
 from ideator.orquestador.consistencia import verificar_todo
 from ideator.orquestador.traspaso import decisiones_del_cliente
 from ideator.prompts.textos import (
-    ETAPAS, INSTRUCCION_INICIAR, REGLA_ENTENDIDO, SISTEMA_COBERTURA, SISTEMA_INICIO, SISTEMA_PREPARACION,
+    ETAPAS, INSTRUCCION_INICIAR, INSTRUCCION_INICIAR_DETALLADA, REGLA_ENTENDIDO, SISTEMA_COBERTURA, SISTEMA_INICIO, SISTEMA_PREPARACION,
 )
 
 
@@ -319,7 +319,7 @@ def construir_mensajes(
     return mensajes
 
 
-def construir_inicio(proyecto: Proyecto, campos: set[str], cupo: int) -> tuple[str, list[dict]]:
+def construir_inicio(proyecto: Proyecto, campos: set[str] | None, cupo: int) -> tuple[str, list[dict]]:
     """Sistema y mensajes del primer turno (T125), más cortos que los de un turno normal.
 
     El proyecto recién creado no tiene historial, preguntas, supuestos ni etapas aprobadas, así que el contexto
@@ -332,11 +332,13 @@ def construir_inicio(proyecto: Proyecto, campos: set[str], cupo: int) -> tuple[s
         "nombre_proyecto": proyecto.nombre,
         "idea_inicial": proyecto.idea_inicial,
         "etapa_actual": Etapa.PRODUCTO.value,
-        "campos_del_artefacto": {nombre: texto for nombre, texto in descripciones.items() if nombre in campos},
+        # T158: con una idea detallada (`campos` None) van todos los campos de Producto.
+        "campos_del_artefacto": {nombre: texto for nombre, texto in descripciones.items() if campos is None or nombre in campos},
         "cupo_preguntas_nuevas": cupo,
     }
     texto = json.dumps(contexto, ensure_ascii=False, separators=(",", ":"))
-    final = f"CONTEXTO DEL PROYECTO (JSON):\n{texto}\n\nMENSAJE DEL USUARIO:\n{INSTRUCCION_INICIAR}"
+    instruccion = INSTRUCCION_INICIAR if campos is not None else INSTRUCCION_INICIAR_DETALLADA
+    final = f"CONTEXTO DEL PROYECTO (JSON):\n{texto}\n\nMENSAJE DEL USUARIO:\n{instruccion}"
     return SISTEMA_INICIO, [{"role": "user", "content": final}]
 
 

@@ -1,0 +1,523 @@
+{
+ "stack": [
+  {
+   "capa": "App (iOS, Android y web)",
+   "version": "Expo SDK 52 (React Native 0.76.x, React 18.3.1)",
+   "librerias": [
+    "expo-router ~4.0 (navegación entre PANT-01 a PANT-31)",
+    "@tanstack/react-query ~5 (llamadas a la API, caché y reintentos)",
+    "react-hook-form ~7 con zod ~3 (formularios y validación)",
+    "expo-document-picker ~13 (elegir PDF, JPEG o PNG)",
+    "expo-notifications ~0.29 (notificaciones push)",
+    "react-native-qrcode-svg ~6 (código QR del resumen)",
+    "date-fns ~4 con locale es-CL (fechas dd/mm/aaaa y horas de 24 h)",
+    "expo-secure-store ~14 (guardar el token de sesión en el celular)"
+   ],
+   "tecnologia": "React Native + Expo SDK 52 con expo-router, TypeScript y react-native-web"
+  },
+  {
+   "capa": "Backend (API y procesos)",
+   "version": "Python 3.12; FastAPI 0.115",
+   "librerias": [
+    "SQLAlchemy 2.0 (ORM y consultas)",
+    "Alembic 1.13 (migraciones)",
+    "psycopg 3.2 (conexión a PostgreSQL)",
+    "Pydantic 2.9 (validación de entradas y respuestas)",
+    "uvicorn 0.32 (servidor ASGI)",
+    "python-multipart 0.0.12 (subida de archivos)",
+    "argon2-cffi 23.1 (hash de contraseñas)",
+    "pypdf 5.1 (contar páginas de PDF)",
+    "Pillow 11 (validar JPEG y PNG)",
+    "reportlab 4.2 (PDF del resumen médico)",
+    "httpx 0.27 (llamadas al servicio de lectura por IA y a las rutas internas)",
+    "pytz no; se usa zoneinfo de la biblioteca estándar (zona America/Santiago)"
+   ],
+   "tecnologia": "Python + FastAPI"
+  },
+  {
+   "capa": "Base de datos",
+   "version": "16",
+   "librerias": [
+    "Extensión no requerida; sin extensiones (supuesto de la etapa Datos)"
+   ],
+   "tecnologia": "PostgreSQL"
+  },
+  {
+   "capa": "Pruebas",
+   "version": "pytest 8.3; Jest 29; Playwright 1.48",
+   "librerias": [
+    "pytest-cov 5 (cobertura)",
+    "httpx (cliente de pruebas de FastAPI)",
+    "@testing-library/react-native 12 (pantallas de la app)",
+    "factory-boy 3.3 (datos de prueba)"
+   ],
+   "tecnologia": "pytest para la API y Jest con jest-expo para la app; Playwright para los flujos de la web"
+  },
+  {
+   "capa": "Infraestructura",
+   "version": "Docker Engine 26+; Compose v2; Caddy 2.8; imagen base python:3.12-slim; imagen base node:20 LTS",
+   "librerias": [
+    "Caddy: HTTPS automático, reenvío de /api y cabeceras de seguridad",
+    "cron del sistema en la imagen de procesos"
+   ],
+   "tecnologia": "Docker + Docker Compose v2, Caddy para HTTPS"
+  }
+ ],
+ "backend": "API en FastAPI con capas: rutas (HTTP), servicios (reglas de negocio), repositorios (consultas con SQLAlchemy) y esquemas (Pydantic). Procesos programados: un contenedor con cron que ejecuta scripts que llaman a las rutas /api/v1/internal/jobs con un secreto compartido.",
+ "pruebas": [
+  "API (unitarias y funcionales): pytest 8.3 con httpx en la carpeta backend/tests/. Comando: docker compose run --rm api pytest --cov=app. Cubre las 69 unitarias y las funcionales de la etapa Pruebas (RF-01 a RF-06) contra la base salud_familiar_test, que se crea y se vacía sola en cada corrida.",
+  "App (unitarias y componentes): Jest 29 con jest-expo y @testing-library/react-native en frontend/__tests__/. Comando: npm --prefix frontend test.",
+  "Web y flujos de punta a punta: Playwright 1.48 en frontend/e2e/ sobre la web exportada. Comando: npm --prefix frontend run e2e.",
+  "Integración continua: en cada cambio se corren las pruebas de la API, de la app y los flujos de la web; si una falla, no se integra el cambio.",
+  "Datos de prueba: se cargan con factory-boy en cada prueba desde el backend/tests/factories.py; la hora simulada de las pruebas es 10/06/2025 14:00 en America/Santiago.",
+  "No se prueba contra la base de la aplicación: TEST_DATABASE_URL es obligatoria y el arranque de pruebas se niega si apunta a salud_familiar."
+ ],
+ "frontend": "App única con React Native + Expo SDK 52 que compila para iOS, Android y web. La web se exporta como sitio estático y lo sirve el proxy Caddy. Las pantallas siguen PANT-01 a PANT-31; las simulaciones (PANT-26 a PANT-29) llevan el rótulo SIMULACIÓN siempre visible.",
+ "ambientes": [
+  {
+   "nombre": "desarrollo",
+   "descripcion": "Docker Compose en el equipo del desarrollador, con datos ficticios (Carolina, Jorge, Diego, Elena, Valentina). Expo en modo desarrollo."
+  },
+  {
+   "nombre": "pruebas",
+   "descripcion": "Integración continua en cada cambio: base salud_familiar_test que se crea y vacía sola; sin datos reales; sin envío de correo real (se usa un capturador)."
+  },
+  {
+   "nombre": "produccion",
+   "descripcion": "Servidor con HTTPS en el dominio del cliente, con datos reales, respaldos y registros según el despliegue de producción."
+  }
+ ],
+ "seguridad": [
+  "HTTPS obligatorio: Caddy obtiene y renueva el certificado; HTTP redirige a HTTPS; HSTS de 6 meses.",
+  "Secretos fuera del código: contraseñas de base, secreto de procesos programados y clave del servicio de IA solo como variables de entorno del servidor; el archivo .env no se sube al repositorio.",
+  "CORS: la API acepta solo el origen de la web (https://<dominio>) y los orígenes de la app móvil; sin comodín.",
+  "Límites de uso: 5 intentos de inicio fallidos por correo, 15 minutos de bloqueo; límite de 60 solicitudes por minuto por IP en rutas públicas (inicio, registro, recuperación y enlace de resumen).",
+  "Validación de entradas con Pydantic en cada ruta; subida de archivos limitada a 10 MB y 20 páginas, con el tipo validado por su firma (bytes iniciales), no por la extensión.",
+  "Datos sensibles: contraseñas, tokens y hashes nunca aparecen en logs, respuestas de error ni auditoría; los datos de salud no se registran en logs (solo ids).",
+  "Originales privados: el volumen de archivos no se publica por Caddy; solo la API lo lee tras verificar la membresía.",
+  "Cabeceras de seguridad en el proxy: X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer en los enlaces de resumen.",
+  "Rutas /api/v1/internal bloqueadas en el proxy: no llegan desde Internet.",
+  "Contenedores sin privilegios de administrador; la base solo accesible desde la red interna."
+ ],
+ "base_datos": "PostgreSQL 16 con el modelo de la etapa Datos: 22 tablas, todas las fechas de datos como DATE y las horas como TIMESTAMPTZ; restricciones CHECK y claves únicas parciales (una membresía activa por usuario y perfil; una toma por hora programada). Índices por perfil y fecha o estado para historial, tomas, alertas y medicamentos. Las migraciones se gestionan con Alembic. Los originales (PDF, JPEG, PNG) no van en la base: se guardan en un volumen privado y la base guarda solo la ruta (archivo_ruta).",
+ "despliegue": [
+  {
+   "redes": [
+    "red_interna"
+   ],
+   "imagen": "postgres:16",
+   "nombre": "db",
+   "comando": null,
+   "puertos": [
+    "5432 (interno)"
+   ],
+   "volumenes": [
+    "datos_db:/var/lib/postgresql/data"
+   ],
+   "depende_de": [],
+   "health_check": "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"
+  },
+  {
+   "redes": [
+    "red_interna"
+   ],
+   "imagen": "build backend/",
+   "nombre": "api",
+   "comando": "uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=* --workers 1",
+   "puertos": [
+    "8000 (interno)"
+   ],
+   "volumenes": [
+    "archivos_privados:/data/archivos"
+   ],
+   "depende_de": [
+    "db"
+   ],
+   "health_check": "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)\""
+  },
+  {
+   "redes": [
+    "red_interna"
+   ],
+   "imagen": "build backend/",
+   "nombre": "procesos",
+   "comando": "cron -f",
+   "puertos": [],
+   "volumenes": [
+    "archivos_privados:/data/archivos"
+   ],
+   "depende_de": [
+    "api"
+   ],
+   "health_check": null
+  },
+  {
+   "redes": [
+    "red_interna",
+    "red_publica"
+   ],
+   "imagen": "build proxy/",
+   "nombre": "web",
+   "comando": null,
+   "puertos": [
+    "80:80",
+    "443:443"
+   ],
+   "volumenes": [
+    "certificados_caddy:/data"
+   ],
+   "depende_de": [
+    "api"
+   ],
+   "health_check": "wget -q -O /dev/null http://localhost/"
+  }
+ ],
+ "componentes": [
+  {
+   "nombre": "App",
+   "tecnologia": "React Native + Expo (iOS, Android y web desde el mismo código)",
+   "responsabilidad": "Pantallas PANT-01 a PANT-31 y las simulaciones; consume la API; muestra notificaciones push y genera el código QR del resumen."
+  },
+  {
+   "nombre": "API",
+   "tecnologia": "Python 3.12 + FastAPI",
+   "responsabilidad": "Reglas de negocio, autenticación por sesión, autorización por membresía y rol, carga y lectura privada de archivos, lectura por IA, generación de PDF del resumen y documentación de la API."
+  },
+  {
+   "nombre": "Procesos programados",
+   "tecnologia": "Python 3.12 + cron (contenedor propio)",
+   "responsabilidad": "Llama a las rutas internas cada cierto tiempo: avisos de tomas sin confirmar a los 30 minutos, reposición baja, vencimiento de invitaciones y limpieza de cargas pendientes vencidas."
+  },
+  {
+   "nombre": "Base de datos",
+   "tecnologia": "PostgreSQL 16",
+   "responsabilidad": "Guarda todo el modelo de datos de la etapa Datos, con sus restricciones e índices."
+  },
+  {
+   "nombre": "Proxy HTTPS y web",
+   "tecnologia": "Caddy 2 con la web exportada de Expo",
+   "responsabilidad": "Termina HTTPS, sirve la web, reenvía /api a la API y bloquea las rutas internas hacia Internet."
+  }
+ ],
+ "autorizacion": "El backend decide cada permiso en cada ruta: primero exige sesión válida; luego busca una membresía activa de la cuenta en el perfil (membresia_perfil.activa = true); si no existe, responde 404 PERFIL_NO_ENCONTRADO; si existe pero el rol no alcanza, responde 403 ROL_SIN_PERMISO. Roles: administrador (crea perfiles, invita, retira, archiva exámenes, ve auditoría), colaborador (carga, corrige, registra tomas y crea resúmenes; no invita, no retira, no ve auditoría) y titular (como colaborador, más ver auditoría e invitar). El colaborador solo revoca los resúmenes que él creó (RN-04). La app oculta los botones que no corresponden, pero la regla vive siempre en el backend. El médico receptor no tiene cuenta: solo accede con el token del enlace del resumen, de solo lectura.",
+ "comunicacion": "La app y la web hablan con la API por HTTPS en /api/v1, con JSON en UTF-8 y el token en el encabezado Authorization (Bearer). La API habla con PostgreSQL por la red interna de Docker. El servicio de procesos programados llama a la API por la red interna con el encabezado X-Job-Secret; la ruta /api/v1/internal no sale del proxy hacia Internet. La lectura de exámenes y recetas por IA la hace la API llamando a un servicio externo de IA desde el backend; la app nunca lo llama directo. Las notificaciones push salen de la API hacia el servicio de notificaciones de la app.",
+ "autenticacion": "Cuenta con correo y contraseña (RF-01). La contraseña se guarda solo como hash Argon2 (argon2-cffi). Al iniciar sesión se crea una sesión con token opaco aleatorio de 32 bytes; el servidor guarda solo su hash SHA-256 en la tabla sesion y el token se entrega una sola vez. La sesión dura 7 días desde su creación, sin volver a pedir la contraseña, salvo que se cierre antes (P-026). Tras 5 intentos fallidos seguidos con el mismo correo, el correo queda bloqueado 15 minutos (P-027). La recuperación de acceso envía un enlace de un solo uso que vence a los 60 minutos. Inicio de sesión único (SSO) no aplica: no hay proveedor de identidad externo ni cuentas corporativas en el producto. El titular sin cuenta usa la vista simple solo tras aceptar su invitación (P-002).",
+ "justificacion": "La app debe funcionar en iPhone, Android y web con la misma cuenta (plataforma; P-009). Las tomas de hoy con Tomado y Posponer son el uso diario desde el celular (P-003, RF-05). Los avisos a los 30 minutos y la reposición baja (RN-14, RF-05) son trabajos programados que no dependen de la app abierta, lo que encaja con el componente de procesos programados. Los datos son relacionales con integridad fuerte (perfil, membresías, exámenes, recetas, medicamentos, tomas, auditoría; RN-03, RN-06, RN-07, RN-13), por eso PostgreSQL. Los originales privados (RF-02) y el resumen congelado (RF-06) se guardan en la API, sin servicios externos reales (P-004, fuera de alcance).",
+ "observabilidad": [
+  "Logs JSON por línea en la API y en procesos: fecha en UTC, nivel, id de solicitud, ruta, código HTTP y duración; sin datos de salud ni tokens.",
+  "Id de solicitud en cada respuesta (encabezado X-Request-Id) y en los registros de Caddy.",
+  "Health check: GET /health responde 200 con estado de la base; el contenedor db se revisa con pg_isready.",
+  "Métricas básicas: contadores de solicitudes por ruta y código, tiempo de respuesta, avisos enviados, tomas vencidas sin aviso y errores de lectura por IA; se exponen en /metrics solo en la red interna.",
+  "Alertas operativas: revisión diaria de errores 500, de procesos fallidos y de certificados próximos a vencer.",
+  "Auditoría de negocio en la tabla auditoria (no es log técnico)."
+ ],
+ "riesgos_tecnicos": [
+  "Pérdida del contador de intentos fallidos al reiniciar la API: se acepta para el MVP; si ocurre, el bloqueo empieza de cero y se registra en el log.",
+  "La lectura por IA falla o tarda: se muestra el aviso de no legible y se ofrece reintentar o cargar a mano (RF-02, RF-04); el tiempo máximo es 60 segundos.",
+  "Los procesos programados se atrasan o fallan: el contenedor reinicia cron; los avisos se reintentan en la siguiente ejecución sin duplicar (aviso_enviado_en).",
+  "Se envían dos veces una confirmación de toma: la API responde 409 y no duplica datos (RN-09).",
+  "Falla el volumen de archivos: se restaura desde el respaldo nocturno; el peor caso es perder cargas del último día.",
+  "Certificado HTTPS vence o no se renueva: Caddy lo renueva solo; si el dominio no apunta al servidor, no se obtiene. Se revisa el dominio antes de publicar.",
+  "Bloqueo de la app móvil por versión de Expo: se fija Expo SDK 52 y no se actualiza sin probar las pantallas.",
+  "Rutas de EP-47 (auditoría) y EP-48 (invitaciones pendientes) no están en la etapa de API aprobada: deben agregarse reabriendo la etapa API antes de implementar PANT-08 y PANT-31.",
+  "Recuperación de acceso o invitaciones sin correo entregado: se usa el capturador en pruebas y se revisan los rebotes del correo saliente en producción."
+ ],
+ "arquitectura_base": "movil-api-procesos",
+ "variables_entorno": [
+  {
+   "nombre": "POSTGRES_USER",
+   "ejemplo": "salud",
+   "servicio": "db",
+   "descripcion": "Usuario de la base de datos."
+  },
+  {
+   "nombre": "POSTGRES_PASSWORD",
+   "ejemplo": "cambiar-por-clave-larga-no-real",
+   "servicio": "db",
+   "descripcion": "Contraseña de la base de datos."
+  },
+  {
+   "nombre": "POSTGRES_DB",
+   "ejemplo": "salud_familiar",
+   "servicio": "db",
+   "descripcion": "Nombre de la base de la aplicación."
+  },
+  {
+   "nombre": "DATABASE_URL",
+   "ejemplo": "postgresql+psycopg://salud:cambiar-por-clave-larga-no-real@db:5432/salud_familiar",
+   "servicio": "api",
+   "descripcion": "Conexión a la base desde la API (host db, mismos usuario, clave y base)."
+  },
+  {
+   "nombre": "TEST_DATABASE_URL",
+   "ejemplo": "postgresql+psycopg://salud:cambiar-por-clave-larga-no-real@db:5432/salud_familiar_test",
+   "servicio": "api",
+   "descripcion": "Base aparte para pruebas; se crea y se vacía sola."
+  },
+  {
+   "nombre": "ARCHIVOS_DIR",
+   "ejemplo": "/data/archivos",
+   "servicio": "api",
+   "descripcion": "Carpeta privada de originales."
+  },
+  {
+   "nombre": "JOB_SECRET",
+   "ejemplo": "secreto-largo-no-real",
+   "servicio": "api",
+   "descripcion": "Secreto que valida las rutas internas de procesos."
+  },
+  {
+   "nombre": "JOB_SECRET",
+   "ejemplo": "secreto-largo-no-real",
+   "servicio": "procesos",
+   "descripcion": "Mismo secreto para llamar a las rutas internas."
+  },
+  {
+   "nombre": "API_INTERNA_URL",
+   "ejemplo": "http://api:8000/api/v1/internal/jobs",
+   "servicio": "procesos",
+   "descripcion": "Dirección interna de la API para los procesos."
+  },
+  {
+   "nombre": "IA_API_CLAVE",
+   "ejemplo": "clave-no-real",
+   "servicio": "api",
+   "descripcion": "Clave del servicio de lectura por IA."
+  },
+  {
+   "nombre": "CORREO_SMTP_HOST",
+   "ejemplo": "smtp.ejemplo.cl",
+   "servicio": "api",
+   "descripcion": "Servidor de correo para invitaciones y recuperación."
+  },
+  {
+   "nombre": "CORREO_SMTP_USUARIO",
+   "ejemplo": "no-responder@ejemplo.cl",
+   "servicio": "api",
+   "descripcion": "Usuario del correo saliente."
+  },
+  {
+   "nombre": "CORREO_SMTP_CLAVE",
+   "ejemplo": "clave-no-real",
+   "servicio": "api",
+   "descripcion": "Clave del correo saliente."
+  },
+  {
+   "nombre": "DOMINIO_PUBLICO",
+   "ejemplo": "salud.ejemplo.cl",
+   "servicio": "web",
+   "descripcion": "Dominio con HTTPS para la web y la API."
+  },
+  {
+   "nombre": "ZONA_HORARIA",
+   "ejemplo": "America/Santiago",
+   "servicio": "api",
+   "descripcion": "Zona de las reglas de negocio."
+  },
+  {
+   "nombre": "TZ",
+   "ejemplo": "America/Santiago",
+   "servicio": "procesos",
+   "descripcion": "Zona horaria del cron."
+  },
+  {
+   "nombre": "EXPO_PUBLIC_API_URL",
+   "ejemplo": "https://salud.ejemplo.cl/api/v1",
+   "servicio": "web",
+   "descripcion": "Dirección de la API que usa la app al compilar."
+  }
+ ],
+ "detalle_componentes": [
+  {
+   "nombre": "API",
+   "decisiones": [
+    "Capas: routers (solo HTTP y validación de entrada), services (reglas de negocio), repositories (SQLAlchemy), schemas (Pydantic). Un router no hace consultas directas.",
+    "Errores: excepciones de dominio con código de error y estado HTTP definidos en la etapa API; un manejador global las convierte en {error, mensaje, detalles}. Cualquier excepción no prevista responde 500 ERROR_INTERNO sin detalle, y se registra en el log con id de correlación.",
+    "Validaciones: correo en minúsculas, máximo 254; contraseña de 8 o más caracteres; fecha de nacimiento de 18 años o más (cálculo con la zona America/Santiago); intervalo de 1 a 168 horas; unidades mayores o iguales a 0; fecha de examen no futura.",
+    "Archivos: se acepta PDF, JPEG o PNG; el tamaño máximo es 10 485 760 bytes; se cuentan páginas (PDF con pypdf; imagen cuenta 1); más de 20 páginas responde 422; el archivo se guarda con nombre aleatorio en el volumen privado, nunca con el nombre original.",
+    "Lectura por IA: se llama con un tiempo máximo de 60 segundos; si falla o no entrega datos, se devuelve lectura no legible y aviso; nada se guarda como confirmado sin revisión (RN-05).",
+    "CORS: solo el origen web y los esquemas de la app móvil; métodos GET, POST, PUT, PATCH y DELETE.",
+    "Límites de uso: 60 solicitudes por minuto por IP en rutas públicas; respuesta 429 con código DEMASIADAS_SOLICITUDES.",
+    "IP real: Caddy reemplaza el encabezado X-Forwarded-For con la IP del cliente que ve (header_up X-Forwarded-For {remote_host}); la API toma la primera dirección de ese encabezado para los límites de uso y el bloqueo por intentos. Uvicorn corre con --proxy-headers y --forwarded-allow-ips limitado a la red de Docker.",
+    "Zona horaria: todas las horas se guardan en UTC (TIMESTAMPTZ); las fechas de negocio se calculan en America/Santiago leyendo zona_horaria del perfil.",
+    "Bloqueo por intentos: contador en memoria del proceso de la API (un solo proceso), por correo; se reinicia al reiniciar el servicio (riesgo aceptado para el MVP).",
+    "Caché: sin caché compartida; la app usa caché de consultas con React Query de corta duración.",
+    "Vencimientos: sesión, recuperación (60 min), invitación (48 h) y enlace de resumen (exactamente 24 h desde creado_en) se comparan con la hora del servidor en UTC.",
+    "Resumen médico: el PDF se genera con reportlab desde contenido_json congelado; el enlace muestra el mismo aviso genérico para vencido, revocado o inexistente (EP-44)."
+   ]
+  },
+  {
+   "nombre": "App",
+   "decisiones": [
+    "Navegación con expo-router; al iniciar sesión con un solo perfil se abre PANT-21 (Tomas de hoy); con dos o más, PANT-05.",
+    "Token en expo-secure-store en el celular; en la web, en almacenamiento de sesión del navegador (no en almacenamiento local permanente).",
+    "Formato: fechas dd/mm/aaaa, horas de 24 h, montos en CLP con punto de miles, distancias en km con un decimal; textos en español de Chile.",
+    "Errores: el mensaje mostrado sale del campo mensaje de la API; si no hay conexión, muestra Reintentar.",
+    "Simulaciones: PANT-26 a PANT-29 no llaman a ningún servicio externo; muestran datos fijos rotulados como SIMULACIÓN.",
+    "Carga sin conexión: el archivo se guarda como carga pendiente en la app solo para reintentar la subida; el estado definitivo sale de la API (EP-13 y EP-15).",
+    "Notificaciones push: la app pide permiso al iniciar sesión y registra el token de notificación en la API."
+   ]
+  },
+  {
+   "nombre": "Procesos programados",
+   "decisiones": [
+    "Zona: TZ=America/Santiago en el contenedor.",
+    "Avisos a 30 minutos (EP-45): cada 5 minutos. Si falla, se reintenta en la siguiente ejecución; la ruta es idempotente (aviso_enviado_en).",
+    "Reposición baja (EP-46): todos los días a las 08:00. Si falla, se reintenta al día siguiente y se registra el error.",
+    "Invitaciones vencidas: cada hora marca como vencida toda invitación pendiente de más de 48 horas.",
+    "Limpieza de cargas pendientes (examen con estado pendiente_carga y carga_vence_en vencida): todos los días a las 03:00; borra el archivo y el registro (única excepción a no borrar, RF-02, P-011).",
+    "Si una ejecución se atrasa, la siguiente no se encima: el script usa un candado en la base para no correr dos veces a la vez.",
+    "El proceso no se expone: no tiene puerto publicado ni health check; sus registros salen por la salida estándar del contenedor."
+   ]
+  }
+ ],
+ "despliegue_produccion": [
+  "Dónde corre: un servidor Linux con Docker y Docker Compose, con IP pública y un dominio propio apuntando a él (pendiente de confirmar por el cliente).",
+  "HTTPS: Caddy obtiene el certificado automáticamente para el dominio; el puerto 80 queda abierto solo para el desafío de certificado y la redirección.",
+  "Construcción: proxy/Dockerfile hace la exportación web de la app (expo export --platform web) y copia el resultado en la imagen de Caddy; backend/Dockerfile instala dependencias fijadas en requirements.txt.",
+  "Móvil: las versiones para iPhone y Android se publican por las tiendas usando el build de Expo, apuntando a la URL de la API de producción.",
+  "Actualización: docker compose pull && docker compose up -d; antes se corre la migración con docker compose run --rm api alembic upgrade head.",
+  "Respaldos: copia diaria de la base con pg_dump a un volumen de respaldo fuera del contenedor, guardando 14 días; copia del volumen archivos_privados todas las noches, guardando 14 días; prueba de restauración mensual.",
+  "Registros: rotación de logs de Docker a 10 MB por archivo y 5 archivos.",
+  "Secretos: el archivo .env de producción vive solo en el servidor, con permisos restringidos."
+ ],
+ "estructura_repositorio": [
+  {
+   "ruta": "backend/",
+   "proposito": "API y procesos programados (imagen propia)."
+  },
+  {
+   "ruta": "backend/Dockerfile",
+   "proposito": "Imagen de Python 3.12 para la API y los procesos."
+  },
+  {
+   "ruta": "backend/requirements.txt",
+   "proposito": "Versiones fijas de las librerías de la API."
+  },
+  {
+   "ruta": "backend/app/",
+   "proposito": "Código de la API."
+  },
+  {
+   "ruta": "backend/app/main.py",
+   "proposito": "Entrada de la API FastAPI y ruta /health."
+  },
+  {
+   "ruta": "backend/app/routers/",
+   "proposito": "Rutas HTTP por área (auth, perfiles, examenes, recetas, medicamentos, tomas, alertas, resumenes, internal)."
+  },
+  {
+   "ruta": "backend/app/services/",
+   "proposito": "Reglas de negocio."
+  },
+  {
+   "ruta": "backend/app/repositories/",
+   "proposito": "Consultas con SQLAlchemy."
+  },
+  {
+   "ruta": "backend/app/schemas/",
+   "proposito": "Esquemas Pydantic de entrada y salida."
+  },
+  {
+   "ruta": "backend/app/models/",
+   "proposito": "Modelos SQLAlchemy de las entidades de la etapa Datos."
+  },
+  {
+   "ruta": "backend/app/core/",
+   "proposito": "Configuración, sesiones, seguridad (hash y tokens), errores y zona horaria."
+  },
+  {
+   "ruta": "backend/app/integraciones/ia.py",
+   "proposito": "Cliente del servicio de lectura por IA."
+  },
+  {
+   "ruta": "backend/app/archivos.py",
+   "proposito": "Validación de tipo, tamaño y páginas, y guardado privado."
+  },
+  {
+   "ruta": "backend/app/resumen_pdf.py",
+   "proposito": "Generación del PDF del resumen médico."
+  },
+  {
+   "ruta": "backend/migrations/",
+   "proposito": "Migraciones de Alembic."
+  },
+  {
+   "ruta": "backend/procesos/",
+   "proposito": "Scripts del cron: avisos, reposición, invitaciones y limpieza."
+  },
+  {
+   "ruta": "backend/procesos/crontab",
+   "proposito": "Horarios de los procesos programados."
+  },
+  {
+   "ruta": "backend/tests/",
+   "proposito": "Pruebas unitarias y funcionales de la API."
+  },
+  {
+   "ruta": "backend/tests/factories.py",
+   "proposito": "Datos de prueba ficticios."
+  },
+  {
+   "ruta": "proxy/",
+   "proposito": "Imagen del proxy HTTPS y la web."
+  },
+  {
+   "ruta": "proxy/Dockerfile",
+   "proposito": "Exporta la web de Expo y la sirve con Caddy."
+  },
+  {
+   "ruta": "proxy/Caddyfile",
+   "proposito": "HTTPS, reenvío de /api, bloqueo de /api/v1/internal y cabeceras."
+  },
+  {
+   "ruta": "frontend/",
+   "proposito": "App para iOS, Android y web (Expo)."
+  },
+  {
+   "ruta": "frontend/package.json",
+   "proposito": "Dependencias fijadas de la app (Expo SDK 52)."
+  },
+  {
+   "ruta": "frontend/app/",
+   "proposito": "Pantallas y rutas de expo-router."
+  },
+  {
+   "ruta": "frontend/src/api/",
+   "proposito": "Cliente de la API y tipos."
+  },
+  {
+   "ruta": "frontend/src/componentes/",
+   "proposito": "Componentes compartidos (botones de toma, aviso de simulación, formatos)."
+  },
+  {
+   "ruta": "frontend/__tests__/",
+   "proposito": "Pruebas de la app con Jest."
+  },
+  {
+   "ruta": "frontend/e2e/",
+   "proposito": "Flujos de la web con Playwright."
+  },
+  {
+   "ruta": "docker-compose.yml",
+   "proposito": "Servicios db, api, procesos y web con sus volúmenes y redes."
+  },
+  {
+   "ruta": ".env.ejemplo",
+   "proposito": "Variables de entorno de ejemplo, sin secretos reales."
+  },
+  {
+   "ruta": ".github/workflows/ci.yml",
+   "proposito": "Integración continua: pruebas de API, app y web en cada cambio."
+  },
+  {
+   "ruta": "README.md",
+   "proposito": "Cómo levantar desarrollo y pruebas."
+  }
+ ],
+ "alternativas_descartadas": [
+  "Web monolítica con React, FastAPI y PostgreSQL: no cubre la app móvil para iPhone y Android que pide la idea.",
+  "Microservicios con API gateway, bus de eventos y caché: el MVP es pequeño y el equipo reducido; agrega complejidad operativa sin requisito que lo justifique.",
+  "Serverless con backend como servicio: la generación de PDF, la lectura de archivos y los procesos de aviso necesitan lógica propia en el servidor que esa opción no cubre bien; además, la base y la autenticación quedarían en un proveedor externo sin que el cliente lo haya pedido."
+ ]
+}

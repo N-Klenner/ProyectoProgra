@@ -292,12 +292,53 @@ def _variable_de(variable, servicio: str, arq: ArtefactoArquitectura) -> bool:
     return servicio.lower() in partes
 
 
+# T164 (ensayos Salud Familiar 04-12): los mismos 4 arreglos a mano en el compose, en los dos ensayos.
+_URL_DE_LA_API_EN_LA_WEB = re.compile(r"^(EXPO_PUBLIC|VITE|NEXT_PUBLIC|REACT_APP)_\w*(API|BACKEND)\w*(URL|BASE)\w*$", re.IGNORECASE)
+_DOMINIO = re.compile(r"^(\w+_)?(DOMINIO|DOMAIN|SITE_ADDRESS|HOSTNAME_PUBLICO)(_\w+)?$", re.IGNORECASE)
+
+
+def _valor_de_desarrollo(nombre: str, ejemplo: str) -> str:
+    """El valor de desarrollo de una variable, para que `docker compose up` funcione en el equipo.
+
+    - La dirección de la API que usa la web (EXPO_PUBLIC_API_URL, VITE_API_URL…) es la ruta relativa
+      («/api/v1»): la sección 14 pide rutas relativas y la web la sirve el mismo proxy que reenvía /api.
+    - El dominio público («salud.ejemplo.cl» o «http://localhost (desarrollo) o … (producción)») pasa a
+      «http://localhost»: con un dominio de ejemplo el proxy intenta pedir un certificado y no arranca."""
+    valor = (ejemplo or "").strip()
+    if _URL_DE_LA_API_EN_LA_WEB.match(nombre):
+        m = re.match(r"https?://[^/\s]+(/\S*)?", valor)
+        if m:
+            return (m.group(1) or "/").rstrip("/") or "/"
+    if _DOMINIO.match(nombre) and valor and not valor.startswith((":", "http://localhost", "localhost")):
+        return "http://localhost"
+    return valor
+
+
 def _valor_por_defecto(nombre: str, ejemplo: str) -> str:
     """«${NOMBRE:-ejemplo}»: el valor de `.env` o del sistema si existe; si no, el de desarrollo."""
-    valor = (ejemplo or "").strip().replace("$", "$$")
+    valor = _valor_de_desarrollo(nombre, ejemplo).replace("$", "$$")
     if "}" in valor or "\n" in valor:
         valor = ""
     return "${" + nombre + ":-" + valor + "}"
+
+
+_CARPETA_WEB = re.compile(r"^(frontend|web|app|cliente|client|mobile|movil)/?$", re.IGNORECASE)
+
+
+def _arma_la_web(servicio, arq: ArtefactoArquitectura, ruta: str) -> bool:
+    """T164: el servicio con puertos públicos que se construye desde una carpeta que no es la de la app (proxy/) y
+    ningún otro servicio construye la app: su Dockerfile tiene que copiar frontend/, que está fuera de su carpeta."""
+    carpeta = ruta.strip().strip("./").rstrip("/")
+    if not carpeta or "/" in carpeta or _CARPETA_WEB.match(carpeta):
+        return False
+    if not any(":" in p.split()[0] for p in puertos_publicados(servicio.puertos)):
+        return False
+    for otro in arq.despliegue:
+        destino = otro.imagen.split(maxsplit=1)[1].strip().strip("./").rstrip("/") if " " in otro.imagen else ""
+        if otro is not servicio and otro.imagen.lower().startswith("build") and _CARPETA_WEB.match(destino):
+            return False
+    texto = " ".join(str(x) for x in (arq.despliegue_produccion or [])) + " " + str(arq.estructura_repositorio or "")
+    return bool(re.search(r"expo export|npm run build|vite build|exporta\w* (la )?web|build de la (app|web)", texto, re.IGNORECASE))
 
 
 def docker_compose(arq: ArtefactoArquitectura) -> str:
@@ -309,7 +350,11 @@ def docker_compose(arq: ArtefactoArquitectura) -> str:
         if s.imagen.lower().startswith("build"):
             ruta = s.imagen.split(maxsplit=1)[1].strip() if " " in s.imagen else "."
             carpeta, _, archivo = ruta.rpartition("/")
-            if archivo.lower().startswith("dockerfile"):
+            if not archivo.lower().startswith("dockerfile") and _arma_la_web(s, arq, ruta):
+                # T164: el proxy exporta la web desde frontend/, que queda fuera de su carpeta: se construye desde
+                # la raíz con su Dockerfile.
+                lineas.append(f"    build: {{ context: ., dockerfile: {ruta.strip('./').rstrip('/')}/Dockerfile }}")
+            elif archivo.lower().startswith("dockerfile"):
                 lineas.append(f"    build: {{ context: {carpeta or '.'}, dockerfile: {archivo} }}")
             else:
                 lineas.append(f"    build: {ruta}")
@@ -340,7 +385,10 @@ def docker_compose(arq: ArtefactoArquitectura) -> str:
                 lineas.append("    depends_on: [" + ", ".join(s.depende_de) + "]")
         if s.health_check:
             lineas.append("    healthcheck:")
-            lineas.append(f"      test: [\"CMD-SHELL\", {_yaml_texto(s.health_check)}]")
+            # T164: «pg_isready -U $POSTGRES_USER» lo reemplaza Compose al leer el archivo (queda vacío y el
+            # health check falla): con «$$» la variable la lee el contenedor.
+            prueba = re.sub(r"(?<!\$)\$(?=[A-Za-z_{])", "$$", s.health_check)
+            lineas.append(f"      test: [\"CMD-SHELL\", {_yaml_texto(prueba)}]")
             lineas.append("      interval: 10s")
             lineas.append("      timeout: 5s")
             lineas.append("      retries: 5")

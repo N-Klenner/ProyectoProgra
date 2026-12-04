@@ -284,12 +284,16 @@ def _ajustar_formas(datos: dict, error: ValidationError) -> list[str]:
 # sumarle una línea tomaba minutos. Un elemento con el mismo id, nombre o capa que uno existente lo reemplaza
 # (así se corrige uno solo); un texto que ya está no se repite; lo demás se agrega al final.
 SUFIJO_AGREGAR = "+"
+# T160 (ensayo Salud Familiar, 4-dic): para QUITAR elementos de una lista sin reenviarla entera. En Frontend se pidió
+# quitar EP-38 (duplicado de EP-29) y la IA no pudo: tenía que reenviar los 48 endpoints. «endpoints-» con
+# ["EP-38"] quita los elementos con ese id o nombre (o ese texto, en una lista de textos).
+SUFIJO_QUITAR = "-"
 _CLAVES_ELEMENTO = ("id", "nombre", "capa", "tema", "termino", "ruta")
 
 
 def campo_base(campo: str) -> str:
     """El nombre del campo sin el «+» de agregar (T115): «seguridad+» → «seguridad»."""
-    return campo.strip().rstrip(SUFIJO_AGREGAR).strip()
+    return campo.strip().rstrip(SUFIJO_AGREGAR + SUFIJO_QUITAR).strip()
 
 
 def _clave(elemento) -> str | None:
@@ -320,6 +324,32 @@ def agregar_a_lista(actual, nuevos) -> list:
             posiciones[clave] = len(lista)
         lista.append(elemento)
     return lista
+
+
+def quitar_de_lista(actual, quitar) -> tuple[list, list[str]]:
+    """(lista sin los elementos nombrados en `quitar`, los nombres que no se encontraron)."""
+    lista = list(actual) if isinstance(actual, list) else []
+    if not isinstance(quitar, list):
+        quitar = [quitar]
+    nombres = []
+    for q in quitar:
+        if isinstance(q, dict):
+            q = next((q[k] for k in _CLAVES_ELEMENTO if isinstance(q.get(k), str) and q[k].strip()), None)
+        if isinstance(q, str) and q.strip():
+            nombres.append(" ".join(q.lower().split()))
+    encontrados: set[str] = set()
+
+    def coincide(elemento) -> bool:
+        if isinstance(elemento, dict):
+            valores = {" ".join(str(elemento[k]).lower().split()) for k in _CLAVES_ELEMENTO if elemento.get(k)}
+        else:
+            valores = {" ".join(str(elemento).lower().split())}
+        hit = valores & set(nombres)
+        encontrados.update(hit)
+        return bool(hit)
+
+    salida = [e for e in lista if not coincide(e)]
+    return salida, [n for n in nombres if n not in encontrados]
 
 
 def aplicar_uno_por_uno(
@@ -405,6 +435,7 @@ def aplicar_cambios(
 
     for cambio in _desenvolver(cambios, validos):
         agregar = cambio.campo.strip().endswith(SUFIJO_AGREGAR)
+        quitar = cambio.campo.strip().endswith(SUFIJO_QUITAR)
         partes = [p for p in campo_base(cambio.campo).split(".") if p]
         if not partes or partes[0] not in validos:
             errores.append(
@@ -425,7 +456,15 @@ def aplicar_cambios(
             # T113: una lista de pasos que ya trae «1.», «2.»… se guarda sin esos números (ver numeracion.py).
             valor = sin_numeracion(_decodificar_si_es_json(cambio.valor))
             existente = destino.get(partes[-1])
-            if agregar and (isinstance(existente, list) or (existente is None and isinstance(valor, list))):
+            if quitar:
+                if not isinstance(existente, list):
+                    errores.append(f"'{campo_base(cambio.campo)}' no es una lista: no se puede quitar elementos.")
+                    continue
+                valor, faltan = quitar_de_lista(existente, valor)
+                if len(valor) == len(existente):
+                    errores.append(f"No se encontró en '{campo_base(cambio.campo)}': {', '.join(faltan) or 'nada que quitar'}.")
+                    continue
+            elif agregar and (isinstance(existente, list) or (existente is None and isinstance(valor, list))):
                 valor = agregar_a_lista(existente, valor)  # en un campo que no es lista, «+» reemplaza
             destino[partes[-1]] = valor
             nombre = campo_base(cambio.campo)
