@@ -13,7 +13,7 @@ from ideator.orquestador import Orquestador, vacios
 from ideator.orquestador.orquestador import _nombra_columna
 from ideator.proveedores import ProveedorFalso
 
-from tests.test_t173_valor_de_otro_objeto import _estado_examen, en_api
+from test_t173_valor_de_otro_objeto import _estado_examen, en_api
 
 DATOS = json.loads((Path(__file__).parent / "datos" / "salud_familiar_0512_api.json").read_text(encoding="utf-8"))
 
