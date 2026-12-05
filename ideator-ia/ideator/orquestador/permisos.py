@@ -36,9 +36,23 @@ _VERBOS: dict[str, str] = {
     "revocar": "retirar", "revoca": "retirar",
     "archivar": "archivar", "archiva": "archivar",
     "ver": "ver", "ve": "ver", "consultar": "ver", "consulta": "ver", "leer": "ver", "descargar": "ver",
+    # T178 (ensayo 5): «solo el titular y el administrador invitan o retiran cuidadores» (P-014) no se leía.
+    "cargan": "crear", "suben": "crear", "crean": "crear", "agregan": "crear", "ingresan": "crear",
+    "registran": "registrar", "corrigen": "corregir", "editan": "corregir", "modifican": "corregir",
+    "actualizan": "corregir", "revisan": "corregir", "configuran": "configurar", "gestionan": "configurar",
+    "administran": "configurar", "confirman": "confirmar", "invitan": "invitar", "retiran": "retirar",
+    "quitan": "retirar", "eliminan": "retirar", "borran": "retirar", "descartan": "retirar", "revocan": "retirar",
+    "archivan": "archivar", "ven": "ver", "consultan": "ver", "leen": "ver", "descargan": "ver",
 }
+# T178: rutas cuyo segmento nombra a las personas del perfil aunque no haya una tabla con ese nombre
+# («/perfiles/{id}/miembros/{usuario_id}» guarda en perfil_usuario).
+_OBJETOS_DE_PERSONAS = {"miembro", "invitacion", "cuidador", "integrante"}
+# T178: «la autorización del titular», «invita a Jorge como titular», «para el titular»: el rol es el complemento,
+# no quien hace la acción. Así P-001 y P-005 (crear el perfil «registrando la autorización del titular») pedían
+# agregar el titular a EP-06.
+_ROL_COMPLEMENTO = r"(?:\b(?:del|de|al|a|para|como|con|sin|por|sobre|hacia)\s+(?:(?:el|la|los|las|un|una|su|sus)\s+)?)"
 # Palabras de la respuesta que nombran una cosa con otro nombre que el de la ruta.
-_SINONIMOS = {"cuidador": ("miembro", "invitacion"), "apoyo": ("miembro", "invitacion"), "integrante": ("miembro", "invitacion"),
+_SINONIMOS = {"colaborador": ("miembro",), "cuidador": ("miembro", "invitacion"), "apoyo": ("miembro", "invitacion"), "integrante": ("miembro", "invitacion"),
               "persona": ("miembro", "invitacion"), "examen": ("examen", "documento")}
 _ACCIONES_DE_LECTURA = ("lectura", "leer", "reintent")
 _RELLENO = {"el", "la", "los", "las", "de", "del", "sus", "su", "y", "o", "e", "u", "a", "al", "un", "una", "unos", "unas",
@@ -68,7 +82,19 @@ def _clave_de_rol(rol: str) -> str:
 
 
 def _roles_en(frase: str, roles: list[str]) -> set[str]:
-    nombrados = {rol for rol in roles if re.search(rf"\b{re.escape(_clave_de_rol(rol))}(?:es|s)?\b", frase)}
+    nombrados = set()
+    # T178: un rol nombrado después del primer verbo es a quién se le hace la acción («el titular solo puede
+    # quitar colaboradores»), no quién la hace.
+    primer_verbo = next((m.start() for m in re.finditer(r"[a-z]+", frase) if m.group(0) in _VERBOS), len(frase))
+    for rol in roles:
+        clave = re.escape(_clave_de_rol(rol))
+        for m in re.finditer(rf"\b{clave}(?:es|s)?\b", frase[:primer_verbo]):
+            # T178: se descarta la mención que es complemento («del titular»), también con «cuidador» delante.
+            antes = frase[: m.start()]
+            if re.search(rf"{_ROL_COMPLEMENTO}(?:cuidador(?:es)?\s+)?$", antes):
+                continue
+            nombrados.add(rol)
+            break
     if re.search(r"\b(?:los|las) (?:tres|dos|cuatro)\b|\btodos los roles\b|\bcualquier miembro\b", frase):
         nombrados |= set(roles) if len(nombrados) <= 1 else nombrados
     return nombrados
@@ -86,6 +112,7 @@ def _acciones(frase: str) -> list[tuple[str, str]]:
             for c in cosas:
                 pares.append((v, c))
 
+    anterior = ""
     for palabra in palabras:
         if palabra in _VERBOS:
             if cosas:
@@ -93,7 +120,11 @@ def _acciones(frase: str) -> list[tuple[str, str]]:
                 verbos, cosas = [], []
             verbos.append(_VERBOS[palabra])
         elif verbos and palabra not in _RELLENO and len(palabra) > 2:
-            cosas.append(_singular(palabra))
+            # T178 (ensayo 5): «revocar cualquier resumen del perfil» (P-011) se leía como revocar el perfil y
+            # cayó sobre EP-12 (quitar miembro). Lo que va tras «del/de» después de una cosa la describe.
+            if not (cosas and anterior in ("del", "de")):
+                cosas.append(_singular(palabra))
+        anterior = palabra
     if verbos and cosas:
         cerrar()
     return pares
@@ -114,7 +145,7 @@ def _objeto_y_accion(ruta: str, fichas: set[str]) -> tuple[str, str]:
     segmentos = [s for s in segmentos if s not in ("api", "v1", "v2")]
     for posicion in range(len(segmentos) - 1, -1, -1):
         partes = re.split(r"[-_]", _sin_tildes(segmentos[posicion]))
-        if _singular(partes[0]) in fichas:
+        if _singular(partes[0]) in fichas or _singular(partes[0]) in _OBJETOS_DE_PERSONAS:
             resto = "-".join(partes[1:])
             return _singular(partes[0]), "/".join(([resto] if resto else []) + segmentos[posicion + 1:])
     return "", "/".join(segmentos[-1:])

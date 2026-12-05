@@ -107,8 +107,18 @@ def valores_fuera(datos: ArtefactoDatos, api: ArtefactoApi) -> list[tuple[str, s
             dueñas = _entidades_del_objeto(padre, list(ep.entidades))
             encontrados.append((clave, valor, [c for c in columnas[clave] if c[0] in dueñas]))
         textos = [r.cuando for r in ep.respuestas if r.codigo < 400] + [ep.descripcion]
+        # T178 (ensayo 5 Salud Familiar, 5-dic): EP-17 decía «La lectura se completó (estado 'propuesto')» y su
+        # ejemplo traía "estado_revision": "propuesto", que documento acepta. Como la frase dice «estado» a secas,
+        # se cruzó con examen.estado y se pidió agregar 'propuesto' ahí. En el texto libre, un valor que alguna
+        # columna de las entidades del endpoint ya acepta no es un valor fuera de la restricción.
+        aceptados_en_alguna = set()
+        for nombre in ep.entidades:
+            entidad = entidades.get(nombre)
+            for atributo in (entidad.atributos if entidad else []):
+                aceptados_en_alguna |= valores_permitidos(entidad, atributo) or set()
         for texto in textos:
-            encontrados += [(clave, valor, columnas[clave]) for clave, valor in _valores_en_texto(texto, claves)]
+            encontrados += [(clave, valor, columnas[clave]) for clave, valor in _valores_en_texto(texto, claves)
+                            if valor not in aceptados_en_alguna]
         for clave, valor, candidatas in encontrados:
             if not candidatas or not _IDENTIFICADOR.match(valor) or any(valor in permitidos for _, permitidos in candidatas):
                 continue

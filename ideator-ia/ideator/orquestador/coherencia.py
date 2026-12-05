@@ -815,8 +815,13 @@ def problemas_calculo(caso, cita: str | None = None, otras: dict | None = None) 
         return salida
     calculo = (caso.calculo or "").strip()
     if not calculo:
+        # T177 (ensayo 5 Salud Familiar, 5-dic): 10 pendientes «no trae el cálculo» en pruebas cuyo «Dado» ya dice el
+        # valor del borde («contraseña 'abcdefg' (7 caracteres)», «PDF de 10485761 bytes»). Bloqueaban la Revisión
+        # sin que hubiera nada que corregir. Si los datos de la prueba traen un número o una fecha, la cuenta solo
+        # falta escrita: queda como advertencia. Sin ningún número, sigue siendo un error.
+        con_valor = bool(re.search(r"\d", f"{caso.dado or ''} {caso.cuando or ''}"))
         salida.append((
-            "error",
+            "advertencia" if con_valor else "error",
             f"{caso.id} prueba el límite de una regla con número ({', '.join(limites)}) pero no trae el cálculo: "
             "escribe la cuenta del borde con sus datos, por ejemplo «20:00 − 14:00 = 6 h; 6 h < 12 h → visible».",
         ))
@@ -936,10 +941,14 @@ def problemas_calculo_y_caso(caso, cita: str, limites: list[str], otras: dict | 
         for m in re.finditer(r"=\s*(\d{4}-\d{2}-\d{2})?\s*(\d{1,2}:\d{2})?", calculo):
             derivados.update(x for x in m.groups() if x)
         dma = {f"{d.zfill(2)}/{m.zfill(2)}/{a}" for d, m, a in re.findall(_FECHA_DMA, datos)}
+        # T177 (ensayo 5, PR-19): «2025-03-10 − 2007-03-11 = 17 años (cumple 18 el 2025-03-11)». El cumpleaños de
+        # otro año sale de la fecha de nacimiento del «Dado»: una fecha con el mismo día y mes que una de los datos
+        # es un aniversario de esa fecha, no un dato inventado.
+        dias_y_meses = {f[5:] for f in _FECHA.findall(datos)} | {f"{x[3:5]}-{x[:2]}" for x in dma}
 
         def en_datos_fecha(f: str) -> bool:
             a, m, d = f.split("-")
-            return f in datos or f in derivados or f"{d}/{m}/{a}" in dma
+            return f in datos or f in derivados or f"{d}/{m}/{a}" in dma or f"{m}-{d}" in dias_y_meses
 
         def en_datos_hora(h: str) -> bool:
             h2 = f"{int(h.split(':')[0]):02d}:{h.split(':')[1]}"

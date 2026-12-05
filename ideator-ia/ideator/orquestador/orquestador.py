@@ -211,6 +211,11 @@ def nombres_no_guardados(descartados: list[str]) -> list[str]:
             continue
         if "casos" in partes and partes[-1] != "casos":
             nombre = f"la prueba {partes[-1]}"
+            # T179 (ensayo 5): el motivo dice qué hacer («la cita no aparece en RN-08»); sin él se pidió lo mismo
+            # 3 veces y la respuesta fue «Esto todavía no quedó guardado».
+            motivo = detalle.split(":", 1)[1].strip() if ":" in detalle else ""
+            if motivo and len(motivo) <= 160:
+                nombre = f"{nombre} ({motivo})"
         else:
             nombre = nombre_campo(partes[-1] if partes[-1] in ARTEFACTOS_CAMPOS else partes[0])
         if nombre not in salida:
@@ -791,6 +796,10 @@ class Orquestador:
             self.proyecto.registrar("afirmacion_acotada", f"no se guardó: {', '.join(no_guardados)[:200]}", etapa)
         elif quitadas:
             self.proyecto.registrar("afirmacion_quitada", f"no se registró nada: {' '.join(quitadas)[:200]}", etapa)
+            # T179: si lo que la IA dijo haber hecho se descartó (no solo «no hubo cambios»), se dice qué y por qué.
+            con_motivo = [n for n in no_guardados if n.endswith(")")]
+            if con_motivo:
+                texto = f"{texto.rstrip()}\n\nNo se guardó: {', '.join(con_motivo)}."
         else:
             return
         for mensaje in reversed(self.proyecto.mensajes):

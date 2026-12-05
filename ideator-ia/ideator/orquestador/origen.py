@@ -73,6 +73,21 @@ _CORTE_DE_PARTE = re.compile(
 )
 
 
+# T177 (ensayo 5 Salud Familiar, 5-dic): RN-08 «Cada cuidador (administrador o colaborador) tiene su propia cuenta con
+# correo y contraseña» no tiene límite ni condición, pero se exigía «una de borde o de error». La prueba de error que
+# se pidió por chat se descartaba porque su resultado (409 por correo repetido) no está en el texto de RN-08: punto
+# muerto, y la Revisión no podía generar. Solo una regla con un número o una condición tiene un borde que probar.
+_CONDICION = re.compile(
+    r"\d|\b(?:si|cuando|mientras|solo|solamente|unicamente|excepto|salvo|antes|despues|hasta|desde|maximo|minimo|"
+    r"mas de|menos de|no puede|no pueden|no se|nunca|ningun\w*|vence|expira|caduca|limite|al menos|como mucho|"
+    r"siempre que|a menos|sin|orden|primer\w*|ultim\w*|prioridad\w*)\b",
+)
+
+
+def regla_con_condicion(descripcion: str) -> bool:
+    return bool(_CONDICION.search(normalizar(descripcion or "")))
+
+
 def partes_de_regla(texto: str) -> list[str]:
     """Las partes verificables de una regla, en orden. Una regla simple devuelve una sola parte (ella misma)."""
     partes: list[str] = []
@@ -454,7 +469,7 @@ def cobertura(proyecto: Proyecto) -> list[CoberturaElemento]:
             elemento.faltas.extend(
                 f"{rn.id}: la parte «{parte}» no tiene prueba." for parte, ids in elemento.criterios if not ids
             )
-            if not elemento.con_borde:
+            if not elemento.con_borde and regla_con_condicion(rn.descripcion):
                 elemento.faltas.append(
                     f"{rn.id} solo tiene pruebas del caso en que la regla se cumple: falta una de borde o de error "
                     "(justo en el límite, o cuando la condición no se cumple)."

@@ -106,7 +106,13 @@ _AFIRMA_REGISTRO = re.compile(
     r"ajustado|reconstruido|rehecho|completado|incluido|sumado|definido|reescrito|renombrado|reorganizado|"
     r"unido|separado|movido|creado|incorporado|dejado|puesto)|"
     r"(queda|quedo|quedan|quedaron|ya esta|ya estan) (corregid|cambiad|actualizad|guardad|definid|incluid|"
-    r"eliminad|restaurad|agregad|anadid)\w*)\b"
+    r"eliminad|restaurad|agregad|anadid)\w*|"
+    # T179 (ensayo 5 Salud Familiar, 5-dic): «…y se agregó una prueba de borde para las cuentas de cuidador» con
+    # la prueba descartada (su origen no se pudo verificar). La forma impersonal no estaba en la lista, así que
+    # el mensaje no llevaba el aviso de lo que no se guardó.
+    r"se (agrego|agregaron|anadio|anadieron|incluyo|incluyeron|corrigio|corrigieron|quito|quitaron|cambio|"
+    r"cambiaron|ajusto|ajustaron|registro|registraron|creo|crearon|elimino|eliminaron|actualizo|actualizaron|"
+    r"modifico|modificaron|reemplazo|reemplazaron|completo|completaron|sumo|sumaron|guardo|guardaron))\b"
 )
 
 
