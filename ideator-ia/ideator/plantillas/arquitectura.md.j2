@@ -160,7 +160,9 @@ Esto es lo mínimo para que el programa funcione sin arreglos. Hazlo en este ord
 - La web llama a la API con rutas relativas que empiezan con `{{ arranque.proxy.ruta_base }}` (nunca con `localhost`, que dentro de un contenedor es el mismo contenedor). El servicio `{{ arranque.proxy.web }}` reenvía `{{ arranque.proxy.ruta_base }}/` a `http://{{ arranque.proxy.api }}:{{ arranque.proxy.puerto }}` sin quitar el prefijo, y sirve `index.html` para cualquier otra ruta de la web.
 {% endif %}
 {% for c in arranque.credenciales %}
-- En `{{ c.conjunto }}` (tabla `{{ c.entidad }}`), {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: al cargar esos datos guarda la contraseña `{{ arranque.clave_demo }}` procesada como lo exige la sección 6. Así se puede entrar a la demo y las pruebas pueden iniciar sesión.
+{% if c.tipo == "token" %}- En `{{ c.conjunto }}` (tabla `{{ c.entidad }}`), {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: el token en claro de cada fila es el texto del marcador{% if c.ejemplo %} (por ejemplo `{{ c.ejemplo }}`){% endif %}; al cargar esos datos guarda su hash como lo exige la sección 6. Cada fila queda con un token distinto y las pruebas lo pueden usar.
+{% else %}- En `{{ c.conjunto }}` (tabla `{{ c.entidad }}`), {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: al cargar esos datos guarda la contraseña `{{ arranque.clave_demo }}` procesada como lo exige la sección 6. Así se puede entrar a la demo y las pruebas pueden iniciar sesión.
+{% endif %}
 {% endfor %}
 
 **Prueba mínima**
@@ -176,7 +178,7 @@ Esto es lo mínimo para que el programa funcione sin arreglos. Hazlo en este ord
 {% else %}
 3. La aplicación cliente abre y se conecta a la API.
 {% endif %}
-{% set entrar = arranque.credenciales | selectattr("valores") | list %}
+{% set entrar = arranque.credenciales | selectattr("valores") | rejectattr("tipo", "equalto", "token") | list %}
 {% if entrar %}
 4. Se puede entrar con {% for c in entrar %}{% for v in c.valores %}`{{ v }}`{{ ", " if not loop.last }}{% endfor %}{{ "; " if not loop.last }}{% endfor %} y la contraseña `{{ arranque.clave_demo }}`.
 {% else %}

@@ -225,7 +225,7 @@ def _normalizar(texto: str) -> str:
 # T155: cómo nombra el usuario una etapa anterior («en la API», «en el modelo de datos»).
 _NOMBRADA = {
     Etapa.PRODUCTO: ("producto", "especificacion del producto"),
-    Etapa.DATOS: ("modelo de datos", "base de datos", "tabla"),
+    Etapa.DATOS: ("modelo de datos", "base de datos", "tabla", "en datos", "etapa datos", "etapa de datos"),  # T173
     Etapa.API: ("api", "backend", "endpoint", "endpoints"),
     Etapa.FRONTEND: ("frontend", "pantalla", "pantallas"),
     Etapa.PRUEBAS: ("pruebas",),
@@ -242,11 +242,18 @@ def _singular(segmento: str) -> str:
     return segmento[:-1] if segmento.endswith("s") else segmento
 
 
-def clave_de_ruta(ruta: str) -> str:
+def clave_de_ruta(ruta: str, base: str | None = None) -> str:
     """T168 (ensayo 3 Salud Familiar, 4-dic): dos partes de la propuesta de la API escribieron el inicio de sesión como
     POST /auth/sesion (EP-02) y POST /auth/sesiones (EP-23). Se comparan las rutas en singular y sin nombres de
     parámetros, así un endpoint repetido se junta en uno."""
-    limpia = re.sub(r"\{[^}]*\}", "{}", (ruta or "").strip().rstrip("/").lower())
+    limpia = (ruta or "").strip().rstrip("/").lower()
+    # T173 (ensayo 4 Salud Familiar, 5-dic): una parte escribió «/api/v1/especialidades» y otra «/especialidades».
+    # Se juntaban antes de quitar la ruta base (T165), así que GET /especialidades quedó dos veces (EP-14 y EP-24),
+    # igual que GET /perfiles/{perfil_id}/examenes/{examen_id} (EP-16 y EP-22). Se compara sin la ruta base.
+    base = (base or "").strip().rstrip("/").lower()
+    if base and base != "/" and limpia.startswith(base + "/"):
+        limpia = limpia[len(base):]
+    limpia = re.sub(r"\{[^}]*\}", "{}", limpia)
     return "/".join(_singular(x) for x in limpia.split("/"))
 
 
@@ -264,6 +271,15 @@ def _resumir_mantenidos(mantenidos: list[str]) -> list[str]:
         else:
             salida.append(f"{campo}: se mantuvo «{len(lineas)} elementos que no venían en el cambio» porque no pediste quitarlos")
     return salida
+
+
+def _nombra_columna(texto: str, datos: dict | None) -> bool:
+    """T173: el texto nombra «entidad.columna» de un modelo de datos (examen.estado)."""
+    columnas = {
+        (str(e.get("nombre", "")).lower(), str(a.get("nombre", "")).lower())
+        for e in (datos or {}).get("entidades") or [] for a in e.get("atributos") or []
+    }
+    return any((m.group(1).lower(), m.group(2).lower()) in columnas for m in re.finditer(r"\b(\w+)\.(\w+)\b", texto or ""))
 
 
 def _ids_del_artefacto(datos) -> set[str]:
@@ -544,6 +560,9 @@ class Orquestador:
         sencillo = _normalizar(texto)
         if any(re.search(rf"\b{n}\b", sencillo) for n in _NOMBRADA[destino]):
             return destino
+        # T173 (ensayo 4): «quita 'vigente' de examen.estado» nombra una columna de Datos como entidad.columna.
+        if destino == Etapa.DATOS and _nombra_columna(texto, self.proyecto.etapas[destino].artefacto):
+            return destino
         return None
 
     def _normalizar_cambio(self, etapa: Etapa, cambio: Cambio) -> tuple[Cambio, str | None]:
@@ -694,18 +713,26 @@ class Orquestador:
             api = ArtefactoApi.model_validate(api_artefacto)
         except ValidationError:
             return
-        sencillo = _normalizar(texto)
         nuevo = copy.deepcopy(datos_estado.artefacto)
-        agregados = []
-        for _, entidad, columna, valor in vacios.valores_fuera(datos, api):
-            if not re.search(rf"\b{re.escape(valor)}\b", sencillo):
-                continue
-            if not re.search(rf"\b(datos|{re.escape(columna)}|{re.escape(entidad)})\b", sencillo):
-                continue
-            if vacios.agregar_valor_permitido(nuevo, entidad, columna, valor):
-                agregados.append(f"{entidad}.{columna} = '{valor}'")
-        if agregados:
-            self.proyecto.guardar_artefacto(Etapa.DATOS, nuevo, f"Valores permitidos: {', '.join(agregados)}")
+        cambios_hechos = []
+        # T173 (ensayo 4): «En Datos, quita 'vigente' de examen.estado» se aplica sin pasar por la IA.
+        for entidad, columna, valor in vacios.valores_a_quitar(datos, texto):
+            if vacios.quitar_valor_permitido(nuevo, entidad, columna, valor):
+                cambios_hechos.append(f"{entidad}.{columna} sin '{valor}'")
+        # T173 (ensayo 4): solo agrega si una frase lo PIDE («agrega», «permite»…) y no pide quitarlo. Antes bastaba
+        # nombrar el valor y la columna: «la respuesta no tiene examen.estado: cambia "estado": "vigente"…» agregó
+        # 'vigente' a examen.estado, y al pedir quitarlo lo volvía a agregar en el mismo turno.
+        pedidos = _normalizar(" ".join(vacios.frases_que_piden(texto, quitar=False)))
+        if pedidos:
+            for _, entidad, columna, valor in vacios.valores_fuera(datos, api):
+                if not re.search(rf"\b{re.escape(valor)}\b", pedidos):
+                    continue
+                if not re.search(rf"\b(datos|{re.escape(columna)}|{re.escape(entidad)})\b", pedidos):
+                    continue
+                if vacios.agregar_valor_permitido(nuevo, entidad, columna, valor):
+                    cambios_hechos.append(f"{entidad}.{columna} = '{valor}'")
+        if cambios_hechos:
+            self.proyecto.guardar_artefacto(Etapa.DATOS, nuevo, f"Valores permitidos: {', '.join(cambios_hechos)}")
 
     def _roles_pedidos(self, etapa: Etapa, texto: str | None) -> None:
         """T171 (ensayo 3 Salud Familiar, 4-dic): P-018 dio al titular «cargar y corregir exámenes y recetas, configurar
@@ -1258,7 +1285,7 @@ class Orquestador:
             for ep in respuesta.endpoints:
                 datos = ep.model_dump(mode="json")
                 id_local = _id_ep(datos.get("id"))
-                clave = (datos["metodo"], clave_de_ruta(datos["ruta"]))
+                clave = (str(datos["metodo"]).upper(), clave_de_ruta(datos["ruta"], convenciones.get("ruta_base")))
                 if clave in por_ruta:
                     existente = por_ruta[clave]
                     existente["requisitos"] += [r for r in datos.get("requisitos") or [] if r not in existente["requisitos"]]

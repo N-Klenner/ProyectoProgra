@@ -593,6 +593,8 @@ _RECHAZO_DE_PERMISO = re.compile(
     # T161 (Salud Familiar, 4-dic): un 404 que no revela que el recurso existe, un botón que no aparece o «no
     # permitido» también prueban un permiso (PR-47, PR-129, PR-151).
     r"|no permitid|no aparece|no se muestra|no lo ve|no la ve|no los ve|no revela|\b404\b.*(no revela|sin revelar|oculta)"
+    # T174 (ensayo 4): «404 sin datos del perfil 1» a quien no es miembro (la convención responde 404 para no revelarlo).
+    r"|\b404\b.*\bsin (datos|acceso)\b|\b404\b.*\bno tiene acceso\b"
 )
 
 
@@ -610,12 +612,20 @@ _RANGO_NUMERICO = re.compile(
 
 _FORMATO_DE_RELOJ = re.compile(r"\b(?:formato|reloj|sistema)\s+(?:de\s+)?(?:12|24)\s*(?:h|hrs?|horas)\b|\b(?:12|24)\s*(?:h|horas)\s*\((?:formato|reloj)", re.IGNORECASE)
 
+# T174 (ensayo 4 Salud Familiar, 5-dic): «Botón Posponer de 10 minutos» dice cuánto corre la toma, no un límite que
+# se pueda pasar: se pedía «una que se rechace al pasarlo por poco» y, al agregarla, «compara con el límite 10».
+_DURACION_DE_ACCION = re.compile(
+    r"\b(?:pospon\w*|postergar?\w*|aplaza\w*|pausa\w*|repetir|repite|snooze)\s+(?:de|por|en|a)?\s*\d+\s*(?:min\w*|h|hrs?|horas?)\b",
+    re.IGNORECASE,
+)
+
 
 def umbrales(texto: str) -> list[str]:
     """Los números de una regla que fijan un límite (con unidad o con «más de», «menos de», «hasta»…)."""
     salida: list[str] = []
     # T167 (ensayo 3 Salud Familiar): «horas en formato de 24 h» describe el reloj, no fija un límite (PR-87).
     texto = _FORMATO_DE_RELOJ.sub(" ", texto or "")
+    texto = _DURACION_DE_ACCION.sub(" ", texto)  # T174
     for coincidencia in _RANGO_NUMERICO.finditer(texto or ""):
         for numero in coincidencia.groups():
             if numero.replace(",", ".") not in salida:
@@ -837,7 +847,7 @@ _RECHAZO = re.compile(
     # T154 (Salud Familiar, 4-dic): «Resultado: vencida; no se puede aceptar» se leía como «acepta» (por «aceptar»).
     # Una aceptación negada («no se puede aceptar», «no debe aceptarse») es un rechazo, y lo vencido o caducado también.
     r"\bno (?:se )?(?:puede|podra|debe|deberia|pueden|podran|deben)(?: ser)? (?:acept|crea|permit|guard|registr|usa|utiliz)\w*"
-    r"|\b(?:vencid|expirad|caducad|revocad)[oa]s?\b|\bno (?:esta |sigue |queda )?vigentes?\b"
+    r"|\b(?:vencid|expirad|caducad|revocad)[oa]s?\b|\bno (?:esta |sigue |queda |es |son )?vigentes?\b"
     r"|\b4\d\d\b|rechaz|no se (crea|permite|acepta|guarda|registra|agenda|reserva)|no (permite|acepta|deja)|deneg"
     # T141: «bloquea»/«bloqueado», no el sustantivo «bloque» (un bloque horario). Caso real (02-12): «el bloque cabe
     # en el horario» se leía como rechazo, y «No es válido» como aceptación.
@@ -935,8 +945,10 @@ def problemas_calculo_y_caso(caso, cita: str, limites: list[str], otras: dict | 
             h2 = f"{int(h.split(':')[0]):02d}:{h.split(':')[1]}"
             return h in datos or h2 in datos or h in derivados or h2 in derivados
 
-        sueltas = [f for f in _FECHA.findall(calculo) if not en_datos_fecha(f)]
-        sueltas += [h for h in _HORA_SUELTA.findall(_FECHA.sub(" ", calculo)) if not en_datos_hora(h)]
+        # T174 (ensayo 4): «09:00 + 10 min = 09:10 (no 09:20)» nombra un resultado descartado, no un dato.
+        cuenta = re.sub(r"\((?:no|y no|pero no|ni)\s[^)]*\)", " ", calculo, flags=re.IGNORECASE)
+        sueltas = [f for f in _FECHA.findall(cuenta) if not en_datos_fecha(f)]
+        sueltas += [h for h in _HORA_SUELTA.findall(_FECHA.sub(" ", cuenta)) if not en_datos_hora(h)]
         if sueltas:
             salida.append((
                 "error",

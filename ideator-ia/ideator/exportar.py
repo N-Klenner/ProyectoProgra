@@ -463,6 +463,7 @@ def docker_compose(arq: ArtefactoArquitectura) -> str:
 _CLAVE_SECRETA = re.compile(r"hash|clave|password|passwd|contrasena|contraseña|secret|pin\b", re.IGNORECASE)
 _CLAVE_INGRESO = re.compile(r"usuario|correo|email|e_mail|mail|login|username|user\b|rut|telefono", re.IGNORECASE)
 CLAVE_DEMO = "demo1234"
+_ES_TOKEN = re.compile(r"token|enlace|codigo|code|nonce", re.IGNORECASE)
 
 
 def _puerto_contenedor(servicio) -> str | None:
@@ -493,12 +494,25 @@ def credenciales_demo(pruebas) -> list[dict]:
         secretas = [c for c in claves if _CLAVE_SECRETA.search(c)]
         if not secretas:
             continue
+        # T176 (ensayo 4 Salud Familiar, 5-dic): «token_hash» de invitaciones, recuperaciones y enlaces se trataba
+        # como una contraseña: «guarda la contraseña demo1234» en cada fila (todas con el mismo hash en una columna
+        # UNIQUE) y §14 mandaba a «entrar» con correo_destino, ids y usuario_id. Un token no es una contraseña: su
+        # valor en claro es el texto del marcador, distinto en cada fila, y no sirve para iniciar sesión.
+        tokens = [c for c in secretas if _ES_TOKEN.search(c)]
+        if tokens and len(tokens) == len(secretas):
+            salida.append({
+                "conjunto": conjunto.nombre, "entidad": conjunto.entidad, "campos": secretas, "tipo": "token",
+                "ingreso": None, "valores": [],
+                "ejemplo": next((str(f.get(tokens[0])) for f in filas if f.get(tokens[0])), None),
+            })
+            continue
         ingreso = next((c for c in claves if _CLAVE_INGRESO.search(c) and c not in secretas), None)
         ingreso = ingreso or next((c for c in claves if "nombre" in c.lower() and c not in secretas), None)
         salida.append({
             "conjunto": conjunto.nombre,
             "entidad": conjunto.entidad,
             "campos": secretas,
+            "tipo": "contrasena",
             "ingreso": ingreso,
             "valores": [str(f.get(ingreso)) for f in filas if ingreso and f.get(ingreso) not in (None, "")][:6],
         })

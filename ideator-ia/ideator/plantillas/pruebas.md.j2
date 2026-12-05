@@ -63,7 +63,9 @@ No hay pruebas con origen verificado.
 ## 4. Datos de prueba
 
 {% for c in arranque.credenciales %}
-> En `{{ c.conjunto }}`, {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: al cargar los datos se guarda la contraseña `{{ arranque.clave_demo }}`, procesada como dice `arquitectura.md`. Las pruebas que inician sesión usan esa contraseña.
+{% if c.tipo == "token" %}> En `{{ c.conjunto }}`, {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: el token en claro de cada fila es el texto del marcador{% if c.ejemplo %} (por ejemplo `{{ c.ejemplo }}`){% endif %}; al cargar los datos se guarda su hash, como dice `arquitectura.md`. Las pruebas que usan el enlace envían ese texto como token.
+{% else %}> En `{{ c.conjunto }}`, {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: al cargar los datos se guarda la contraseña `{{ arranque.clave_demo }}`, procesada como dice `arquitectura.md`. Las pruebas que inician sesión usan esa contraseña.
+{% endif %}
 
 {% endfor %}
 {% for d in pruebas.datos_prueba %}

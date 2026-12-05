@@ -28,26 +28,47 @@ from ideator.orquestador.coherencia import Hallazgo, _norma, valores_permitidos
 _IDENTIFICADOR = re.compile(r"^[a-z0-9_]+$")
 
 
-def _valores_json(texto: str | None, claves: set[str]) -> list[tuple[str, str]]:
-    """(clave, valor) de cada texto JSON cuya clave es una de las columnas buscadas."""
+def _valores_json(texto: str | None, claves: set[str]) -> list[tuple[str, str, str | None]]:
+    """(clave, valor, padre) de cada texto JSON cuya clave es una de las columnas buscadas. `padre` es la clave del
+    objeto (o de la lista de objetos) que contiene el valor; None si está en el objeto de más afuera (T173)."""
     try:
         datos = json.loads(texto or "")
     except ValueError:
         return []
-    salida: list[tuple[str, str]] = []
+    salida: list[tuple[str, str, str | None]] = []
 
-    def recorrer(nodo) -> None:
+    def recorrer(nodo, padre: str | None) -> None:
         if isinstance(nodo, dict):
             for k, v in nodo.items():
                 if k in claves and isinstance(v, str):
-                    salida.append((k, v))
-                recorrer(v)
+                    salida.append((k, v, padre))
+                recorrer(v, k if isinstance(v, (dict, list)) else padre)
         elif isinstance(nodo, list):
             for x in nodo:
-                recorrer(x)
+                recorrer(x, padre)
 
-    recorrer(datos)
+    recorrer(datos, None)
     return salida
+
+
+def _singular(nombre: str) -> str:
+    nombre = (nombre or "").lower()
+    if nombre.endswith("es") and len(nombre) > 4 and nombre[-3] in "nrldz":
+        return nombre[:-2]
+    return nombre[:-1] if nombre.endswith("s") else nombre
+
+
+def _entidades_del_objeto(padre: str | None, entidades_ep: list[str]) -> list[str]:
+    """T173 (ensayo 4 Salud Familiar, 5-dic): EP-42 (crear resumen) respondía {"estado": "vigente", …}: un estado
+    calculado del resumen, que no tiene esa columna. Como el endpoint también toca «examen», ThinkIT lo cruzó con
+    examen.estado y pidió agregar 'vigente'. Un valor del objeto de más afuera es de la entidad principal del
+    endpoint (la primera); uno anidado, de la entidad que nombra su clave («examenes»: [...] → examen). Si la clave
+    no nombra una entidad del endpoint (`items`, `datos`…), también se toma la principal."""
+    if padre:
+        nombradas = [e for e in entidades_ep if _singular(e) == _singular(padre) or e.lower() == padre.lower()]
+        if nombradas:
+            return nombradas
+    return entidades_ep[:1]
 
 
 def _valores_en_texto(texto: str, claves: set[str]) -> list[tuple[str, str]]:
@@ -77,16 +98,21 @@ def valores_fuera(datos: ArtefactoDatos, api: ArtefactoApi) -> list[tuple[str, s
         if not columnas:
             continue
         claves = set(columnas)
-        encontrados = _valores_json(ep.cuerpo_ejemplo, claves)
+        en_json = _valores_json(ep.cuerpo_ejemplo, claves)
         for r in ep.respuestas:
             if r.codigo < 400:
-                encontrados += _valores_json(r.ejemplo, claves)
-                encontrados += _valores_en_texto(r.cuando, claves)
-        encontrados += _valores_en_texto(ep.descripcion, claves)
-        for clave, valor in encontrados:
-            if not _IDENTIFICADOR.match(valor) or any(valor in permitidos for _, permitidos in columnas[clave]):
+                en_json += _valores_json(r.ejemplo, claves)
+        encontrados: list[tuple[str, str, list[tuple[str, set[str]]]]] = []
+        for clave, valor, padre in en_json:  # T173: solo la entidad a la que pertenece ese objeto
+            dueñas = _entidades_del_objeto(padre, list(ep.entidades))
+            encontrados.append((clave, valor, [c for c in columnas[clave] if c[0] in dueñas]))
+        textos = [r.cuando for r in ep.respuestas if r.codigo < 400] + [ep.descripcion]
+        for texto in textos:
+            encontrados += [(clave, valor, columnas[clave]) for clave, valor in _valores_en_texto(texto, claves)]
+        for clave, valor, candidatas in encontrados:
+            if not candidatas or not _IDENTIFICADOR.match(valor) or any(valor in permitidos for _, permitidos in candidatas):
                 continue
-            entidad, _ = columnas[clave][0]
+            entidad, _ = candidatas[0]
             if (f"{entidad}.{clave}", valor) in vistos:
                 continue
             vistos.add((f"{entidad}.{clave}", valor))
@@ -119,6 +145,75 @@ def agregar_valor_permitido(datos: dict, entidad: str, columna: str, valor: str)
             if a.get("nombre") == columna and a.get("descripcion"):
                 a["descripcion"] = sumar(a["descripcion"], False)
     return cambio
+
+
+def quitar_valor_permitido(datos: dict, entidad: str, columna: str, valor: str) -> bool:
+    """T173 (ensayo 4 Salud Familiar, 5-dic): «En Datos, quita 'vigente' de examen.estado» desde la API se descartaba
+    con «solo se modifica la etapa actual» aunque la IA decía «Ahora quedan…». ThinkIT lo quita sin pasar por la IA:
+    de la descripción del atributo y de las restricciones que enumeran sus valores. True si cambió algo."""
+    cambio = False
+    patron = re.compile(rf"\s*,\s*'{re.escape(valor)}'|'{re.escape(valor)}'\s*,\s*|\s+(?:o|y)\s+'{re.escape(valor)}'")
+    for e in datos.get("entidades") or []:
+        if e.get("nombre") != entidad:
+            continue
+        def sacar(texto: str, exigir_columna: bool) -> str:
+            nonlocal cambio
+            if exigir_columna and not re.search(rf"\b{re.escape(columna)}\b", texto):
+                return texto
+            if f"'{valor}'" not in texto or len(re.findall(r"'[^']*'", texto)) < 2:
+                return texto
+            nuevo = patron.sub("", texto, count=1)
+            # «'a', 'b' o 'c'» sin 'c' queda «'a', 'b'»: el último par vuelve a llevar «o».
+            nuevo = re.sub(r"'([^']*)', '([^']*)'(\.?)$", r"'\1' o '\2'\3", nuevo) if not exigir_columna and " o '" not in nuevo else nuevo
+            if nuevo != texto:
+                cambio = True
+            return nuevo
+        e["restricciones"] = [sacar(r, True) for r in e.get("restricciones") or []]
+        for a in e.get("atributos") or []:
+            if a.get("nombre") == columna and a.get("descripcion"):
+                a["descripcion"] = sacar(a["descripcion"], False)
+    return cambio
+
+
+_VERBO_AGREGAR = re.compile(r"\b(?:agrega\w*|agregue\w*|añad\w+|anad\w+|suma|sumar|incluye|incluir|permite|permitir|acepta|aceptar|admite)\b")
+_VERBO_QUITAR = re.compile(r"\b(?:quita\w*|quite\w*|saca\w*|saque\w*|elimina\w*|elimine\w*|borra\w*|borre\w*)\b")
+
+
+def frases_que_piden(texto: str, quitar: bool) -> list[str]:
+    """T173: las frases del mensaje que piden agregar (o quitar) algo. Una frase con «quita» nunca cuenta como
+    pedido de agregar, y una que solo nombra el valor («la respuesta no tiene examen.estado») no pide nada."""
+    salida = []
+    for frase in re.split(r"(?<=[.;!?])\s+|\n+", texto or ""):
+        baja = frase.lower()
+        if quitar and _VERBO_QUITAR.search(baja):
+            salida.append(frase)
+        elif not quitar and _VERBO_AGREGAR.search(baja) and not _VERBO_QUITAR.search(baja):
+            salida.append(frase)
+    return salida
+
+
+def valores_a_quitar(datos: ArtefactoDatos, texto: str) -> list[tuple[str, str, str]]:
+    """(entidad, columna, valor) de «quita 'x' de entidad.columna» o «en la tabla entidad, quita 'x' de columna»."""
+    entidades = {e.nombre.lower(): e for e in datos.entidades}
+    salida: list[tuple[str, str, str]] = []
+    for frase in frases_que_piden(texto, quitar=True):
+        valores = re.findall(r"['‘«\"]([a-z0-9_]{2,40})['’»\"]", frase)
+        if not valores:
+            continue
+        pares = [(m.group(1).lower(), m.group(2).lower()) for m in re.finditer(r"\b(\w+)\.(\w+)\b", frase)]
+        if not pares:
+            tabla = re.search(r"\b(?:tabla|entidad)\s+(\w+)", frase.lower())
+            if tabla and tabla.group(1) in entidades:
+                pares = [(tabla.group(1), a.nombre.lower()) for a in entidades[tabla.group(1)].atributos
+                         if re.search(rf"\b{re.escape(a.nombre.lower())}\b", frase.lower()) and a.nombre.lower() != tabla.group(1)]
+        for entidad, columna in pares:
+            e = entidades.get(entidad)
+            if e is None or not any(a.nombre.lower() == columna for a in e.atributos):
+                continue
+            atributo = next(a for a in e.atributos if a.nombre.lower() == columna)
+            permitidos = valores_permitidos(e, atributo) or set()
+            salida += [(e.nombre, atributo.nombre, v) for v in valores if v in permitidos and (e.nombre, atributo.nombre, v) not in salida]
+    return salida
 
 
 def valores_fuera_de_restriccion(datos: ArtefactoDatos, api: ArtefactoApi) -> list[Hallazgo]:

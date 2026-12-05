@@ -65,6 +65,13 @@ _RUTA_DE_ACCION = re.compile(
     r"/(?:internal|interno|internos|jobs?|tareas|procesos|cron)/|"
     r"(?:logout|signout|sign-out|cierre|cerrar|salir|refresh|renovar|reintentar\w*|ejecutar|sincronizar|limpieza\w*)(?:[-/?]|$)"
 )
+# T175 (ensayo 4 Salud Familiar, 5-dic): PATCH /alertas/{alerta_id}/leida (EP-38) marca un estado y no lleva cuerpo,
+# pero salía como pregunta bloqueante en la Revisión. Un POST/PUT/PATCH cuyo último tramo es un estado en participio
+# («leida», «leido», «visto», «archivado», «tomada»…) sobre un recurso nombrado en la ruta es una acción sin cuerpo.
+_RUTA_DE_ESTADO = re.compile(
+    r"/\{[^}]+\}/(?:leid|vist|tomad|archivad|confirmad|completad|terminad|aceptad|rechazad|cancelad|recibid|entregad|"
+    r"atendid|usad|revisad|cerrad|abiert|publicad|pagad|resuelt|marcad|notificad)[oa]s?$"
+)
 _SIN_CUERPO = re.compile(r"\bsin cuerpo\b|\bno (?:lleva|tiene|recibe|necesita|requiere) cuerpo\b|\bcuerpo vacio\b")
 
 
@@ -116,6 +123,8 @@ def vacios_estructurales(proyecto: Proyecto) -> list[Vacio]:
             accion_sin_cuerpo = True
         if _SIN_CUERPO.search(_simple(ep.descripcion)):
             accion_sin_cuerpo = True
+        if ep.metodo in ("POST", "PUT", "PATCH") and _RUTA_DE_ESTADO.search((ep.ruta or "").strip().rstrip("/").lower()):
+            accion_sin_cuerpo = True  # T175
         # T156: el equipo respondió la pregunta de la Revisión con «no lleva cuerpo» (P-026 a P-029 en el ensayo):
         # ThinkIT decía «Listo: queda documentado» pero, si la IA no lo escribía en el endpoint, el bloqueo seguía.
         if ep.id in respondidos_sin_cuerpo:
