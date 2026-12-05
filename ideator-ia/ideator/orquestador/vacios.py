@@ -59,12 +59,12 @@ def _valores_en_texto(texto: str, claves: set[str]) -> list[tuple[str, str]]:
     return salida
 
 
-def valores_fuera_de_restriccion(datos: ArtefactoDatos, api: ArtefactoApi) -> list[Hallazgo]:
+def valores_fuera(datos: ArtefactoDatos, api: ArtefactoApi) -> list[tuple[str, str, str, str]]:
+    """(endpoint, entidad, columna, valor) de cada valor que la API usa y Datos no permite (T142, T168)."""
     entidades = {e.nombre: e for e in datos.entidades}
-    salida: list[Hallazgo] = []
+    salida: list[tuple[str, str, str, str]] = []
     vistos: set[tuple[str, str]] = set()
     for ep in api.endpoints:
-        # columna → [(entidad, valores permitidos)] de las entidades que usa el endpoint
         columnas: dict[str, list[tuple[str, set[str]]]] = {}
         for nombre in ep.entidades:
             entidad = entidades.get(nombre)
@@ -86,17 +86,57 @@ def valores_fuera_de_restriccion(datos: ArtefactoDatos, api: ArtefactoApi) -> li
         for clave, valor in encontrados:
             if not _IDENTIFICADOR.match(valor) or any(valor in permitidos for _, permitidos in columnas[clave]):
                 continue
-            entidad, permitidos = columnas[clave][0]
+            entidad, _ = columnas[clave][0]
             if (f"{entidad}.{clave}", valor) in vistos:
                 continue
             vistos.add((f"{entidad}.{clave}", valor))
-            salida.append((
-                "error",
-                f"{ep.id} deja «{clave}» en '{valor}', pero en Datos «{entidad}.{clave}» solo acepta "
-                f"{', '.join(repr(v) for v in sorted(permitidos))}: la base rechazaría ese valor. Agrega '{valor}' a la "
-                "restricción de Datos (reabre la etapa Datos) o usa uno de los valores permitidos.",
-            ))
+            salida.append((ep.id, entidad, clave, valor))
     return salida
+
+
+def agregar_valor_permitido(datos: dict, entidad: str, columna: str, valor: str) -> bool:
+    """T168 (ensayo 3 Salud Familiar): agrega `valor` a la lista de valores permitidos de entidad.columna, en la
+    descripción del atributo y en las restricciones que la enumeran. True si cambió algo."""
+    cambio = False
+    for e in datos.get("entidades") or []:
+        if e.get("nombre") != entidad:
+            continue
+        def sumar(texto: str, exigir_columna: bool) -> str:
+            nonlocal cambio
+            partes = re.split(r"(?<=[.;\n])", texto)
+            for i, frase in enumerate(partes):
+                if exigir_columna and not re.search(rf"\b{re.escape(columna)}\b", frase):
+                    continue
+                citas = list(re.finditer(r"'([^']*)'", frase))
+                if len(citas) >= 2 and f"'{valor}'" not in frase:
+                    u = citas[-1]
+                    partes[i] = frase[:u.end()] + f", '{valor}'" + frase[u.end():]
+                    cambio = True
+                    break
+            return "".join(partes)
+        e["restricciones"] = [sumar(r, True) for r in e.get("restricciones") or []]
+        for a in e.get("atributos") or []:
+            if a.get("nombre") == columna and a.get("descripcion"):
+                a["descripcion"] = sumar(a["descripcion"], False)
+    return cambio
+
+
+def valores_fuera_de_restriccion(datos: ArtefactoDatos, api: ArtefactoApi) -> list[Hallazgo]:
+    return [(
+        "error",
+        f"{ep} deja «{columna}» en '{valor}', pero en Datos «{entidad}.{columna}» solo acepta "
+        f"{', '.join(repr(v) for v in sorted(_permitidos(datos, entidad, columna)))}: la base rechazaría ese valor. "
+        f"Escribe «En Datos, agrega '{valor}' a {entidad}.{columna}» o usa uno de los valores permitidos.",
+    ) for ep, entidad, columna, valor in valores_fuera(datos, api)]
+
+
+def _permitidos(datos: ArtefactoDatos, entidad: str, columna: str) -> set[str]:
+    for e in datos.entidades:
+        if e.nombre == entidad:
+            for a in e.atributos:
+                if a.nombre == columna:
+                    return valores_permitidos(e, a) or set()
+    return set()
 
 
 # ---------------------------------------------------------------------------

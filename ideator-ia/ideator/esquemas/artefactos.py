@@ -157,6 +157,30 @@ class Entidad(Base):
     indices: list[Indice] = Field(default_factory=list)
     restricciones: list[str] = Field(default_factory=list, description="Ej. 'CHECK (precio > 0)', 'UNIQUE (a, b)'.")
 
+    @model_validator(mode="after")
+    def _largo_alcanza_para_los_valores(self):
+        """T172 (ensayo 3, error del DDL): horario_toma.tipo era VARCHAR(10) con valores 'fijo_diario' o 'intervalo';
+        'fijo_diario' tiene 11 caracteres y el INSERT fallaba («value too long for type character varying(10)»).
+        Si una columna de texto con largo fijo enumera sus valores (en su descripción «Valores: 'a' o 'b'» o en un
+        CHECK «col IN ('a', 'b')»), el largo se amplía hasta el valor más largo."""
+        for a in self.atributos:
+            m = _TEXTO_CON_LARGO.fullmatch((a.tipo or "").strip())
+            if not m:
+                continue
+            valores = []
+            if a.descripcion and re.search(r"valores?", a.descripcion, re.I):
+                valores += re.findall(r"'([^']*)'", a.descripcion)
+            for r in self.restricciones:
+                for lista in re.findall(rf"\b{re.escape(a.nombre)}\s+IN\s*\(([^)]*)\)", r, re.I):
+                    valores += re.findall(r"'([^']*)'", lista)
+            largo = max((len(v) for v in valores), default=0)
+            if largo > int(m.group(2)):
+                a.tipo = f"{m.group(1)}({largo})"
+        return self
+
+
+_TEXTO_CON_LARGO = re.compile(r"((?:VARCHAR|CHARACTER VARYING|CHAR|CHARACTER))\s*\(\s*(\d+)\s*\)", re.I)
+
 
 class Relacion(Base):
     origen: str = Field(description="Entidad del lado 1 (o la primera en N:M).")

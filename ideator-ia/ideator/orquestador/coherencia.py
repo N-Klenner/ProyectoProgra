@@ -312,7 +312,10 @@ _METODO = (
     r"(?:google|apple|facebook|microsoft|outlook|github|gitlab|twitter|instagram|linkedin|redes? sociales?|sso|"
     r"oauth|openid|proveedor(?:es)? externos?|biometri\w*|huellas?(?: digital)?|face ?id|touch ?id|"
     r"reconocimiento facial|clave ?unica|codigos? (?:por|de|via) (?:sms|correo)|sms|otp|enlaces? magicos?|magic link|"
-    r"doble factor|dos factores|2fa|mfa)"
+    r"doble factor|dos factores|2fa|mfa|"
+    # T167 (ensayo 3 Salud Familiar): «Inicio de sesión con cuentas de otras empresas» u «otras cuentas».
+    r"(?:cuentas? )?de (?:otras? |terceros?|externos?)(?:empresas?|servicios?|plataformas?|proveedores?|aplicaciones?|apps?|sitios?)?|"
+    r"terceros?|cuentas? (?:externas?|ajenas?)|otras? cuentas?)"
 )
 _FORMA_DE_ENTRAR = re.compile(
     r"\b(?:inicio de sesion|iniciar sesion|login|log in|ingreso|ingresar|acceso|acceder|entrar|registro|registrarse|"
@@ -579,7 +582,10 @@ _COMPARACION_DE_HORAS = re.compile(rf"{_HORA}\s*(<=|>=|≤|≥|<|>)\s*{_HORA}")
 _COMPARACION = re.compile(rf"(?<![\d.,/])(?<!\sy\s)({_NUM})\s*({_UNIDAD})?\s*(<=|>=|≤|≥|<|>)\s*({_NUM})(?![\d/])\s*({_UNIDAD})?", re.IGNORECASE)
 # T147: fechas dd/mm/aaaa («03/12/2025 < 04/12/2025»). Antes se leía «2025 < 04».
 _FECHA_DMA = r"(\d{1,2})/(\d{1,2})/(\d{4})"
-_COMPARACION_DE_FECHAS = re.compile(rf"{_FECHA_DMA}(?:\s+\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?\s*(<=|>=|≤|≥|<|>|=)\s*{_FECHA_DMA}")
+# T167: con hora en los dos lados («03/06/2025 08:59 < 03/06/2025 09:00») se comparan fecha y hora.
+_COMPARACION_DE_FECHAS = re.compile(
+    rf"{_FECHA_DMA}(?:\s+(\d{{1,2}}):(\d{{2}})(?::\d{{2}})?)?\s*(<=|>=|≤|≥|<|>|=)\s*{_FECHA_DMA}(?:\s+(\d{{1,2}}):(\d{{2}})(?::\d{{2}})?)?"
+)
 _MINUTOS = {"h": 60, "hs": 60, "hora": 60, "horas": 60, "min": 1, "minuto": 1, "minutos": 1, "seg": 1 / 60, "segundo": 1 / 60,
             "segundos": 1 / 60, "s": 1 / 60, "dia": 1440, "dias": 1440, "día": 1440, "días": 1440}
 _RECHAZO_DE_PERMISO = re.compile(
@@ -602,9 +608,14 @@ _RANGO_NUMERICO = re.compile(
 )
 
 
+_FORMATO_DE_RELOJ = re.compile(r"\b(?:formato|reloj|sistema)\s+(?:de\s+)?(?:12|24)\s*(?:h|hrs?|horas)\b|\b(?:12|24)\s*(?:h|horas)\s*\((?:formato|reloj)", re.IGNORECASE)
+
+
 def umbrales(texto: str) -> list[str]:
     """Los números de una regla que fijan un límite (con unidad o con «más de», «menos de», «hasta»…)."""
     salida: list[str] = []
+    # T167 (ensayo 3 Salud Familiar): «horas en formato de 24 h» describe el reloj, no fija un límite (PR-87).
+    texto = _FORMATO_DE_RELOJ.sub(" ", texto or "")
     for coincidencia in _RANGO_NUMERICO.finditer(texto or ""):
         for numero in coincidencia.groups():
             if numero.replace(",", ".") not in salida:
@@ -697,6 +708,23 @@ def _comparaciones_de_bytes(texto: str) -> tuple[str, str | None]:
 _NEGADA = re.compile(r"\s*(?:→|->|=>|:|es|=)?\s*(?:no\b(?! se (?:acepta|permite))|falso|false|no se cumple)", re.IGNORECASE)
 
 
+def _dias_entre(f1: str | None, f2: str | None) -> int | None:
+    from datetime import date
+
+    def leer(f):
+        f = (f or "").strip()
+        m = re.match(r"(\d{4})-(\d{2})-(\d{2})$", f) or None
+        if m:
+            return date(int(m[1]), int(m[2]), int(m[3]))
+        m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})$", f)
+        return date(int(m[3]), int(m[2]), int(m[1])) if m else None
+    try:
+        a, b = leer(f1), leer(f2)
+    except ValueError:
+        return None
+    return (b - a).days if a and b else None
+
+
 def calculo_falso(calculo: str) -> str | None:
     """La primera cuenta falsa que escribió la prueba («20:00 − 18:00 = 3 h», «6 h > 12 h»), o None."""
     resto = _juntar_compuestas(juntar_miles(calculo or ""))
@@ -726,6 +754,14 @@ def calculo_falso(calculo: str) -> str | None:
         d = _minutos(unidad or "h", _numero(valor))
         esperado = a + d if signo == "+" else a - d
         diferencia = esperado - _reloj(h2, m2, s2)
+        # T167 (ensayo 3 Salud Familiar): «2025-06-01 09:00 + 48 h = 2025-06-03 09:00» pasa dos días: con fechas
+        # se cuentan los días; sin fechas, una vuelta entera del reloj (24 h, 48 h…) también calza.
+        dias = _dias_entre(_f1, _f2)
+        if dias is not None:
+            if abs(diferencia - dias * 1440) <= 1:
+                continue
+        elif abs(diferencia) % 1440 <= 1 or 1440 - abs(diferencia) % 1440 <= 1:
+            continue
         # T161: «2025-06-10 14:00 + 7 días = 2025-06-17 14:00» suma días enteros: la hora queda igual.
         if (unidad or "").lower().startswith("d") and abs(diferencia) % 1440 <= 1:
             continue
@@ -739,8 +775,10 @@ def calculo_falso(calculo: str) -> str | None:
             return c.group(0).strip()
     sin_horas = _COMPARACION_DE_HORAS.sub(" ", sin_horas)
     for c in _COMPARACION_DE_FECHAS.finditer(sin_horas):
-        d1, m1, a1, signo, d2, m2, a2 = c.groups()
+        d1, m1, a1, hh1, mm1, signo, d2, m2, a2, hh2, mm2 = c.groups()
         x, y = (int(a1), int(m1), int(d1)), (int(a2), int(m2), int(d2))
+        if hh1 is not None and hh2 is not None:
+            x, y = (*x, int(hh1), int(mm1)), (*y, int(hh2), int(mm2))
         if not {"<": x < y, ">": x > y, "<=": x <= y, "≤": x <= y, ">=": x >= y, "≥": x >= y, "=": x == y}[signo]:
             return c.group(0).strip()
     sin_horas = re.sub(_FECHA_DMA, " ", _COMPARACION_DE_FECHAS.sub(" ", sin_horas))
@@ -882,8 +920,23 @@ def problemas_calculo_y_caso(caso, cita: str, limites: list[str], otras: dict | 
                     f"«Entonces» espera {_PALABRA_VEREDICTO[entonces]}. Corrige el resultado esperado o los datos.",
                 ))
         # Las fechas y horas de la cuenta tienen que salir de los datos de la prueba.
-        sueltas = [f for f in _FECHA.findall(calculo) if f not in datos]
-        sueltas += [h for h in _HORA_SUELTA.findall(_FECHA.sub(" ", calculo)) if h not in datos and f"{int(h.split(':')[0]):02d}:{h.split(':')[1]}" not in datos]
+        # T167 (ensayo 3 Salud Familiar): el «Dado» puede traer la fecha como dd/mm/aaaa y la cuenta como
+        # aaaa-mm-dd; y lo que sale de la cuenta («11:29 + 30 min = 11:59») no tiene que estar en el «Dado».
+        derivados = set()
+        for m in re.finditer(r"=\s*(\d{4}-\d{2}-\d{2})?\s*(\d{1,2}:\d{2})?", calculo):
+            derivados.update(x for x in m.groups() if x)
+        dma = {f"{d.zfill(2)}/{m.zfill(2)}/{a}" for d, m, a in re.findall(_FECHA_DMA, datos)}
+
+        def en_datos_fecha(f: str) -> bool:
+            a, m, d = f.split("-")
+            return f in datos or f in derivados or f"{d}/{m}/{a}" in dma
+
+        def en_datos_hora(h: str) -> bool:
+            h2 = f"{int(h.split(':')[0]):02d}:{h.split(':')[1]}"
+            return h in datos or h2 in datos or h in derivados or h2 in derivados
+
+        sueltas = [f for f in _FECHA.findall(calculo) if not en_datos_fecha(f)]
+        sueltas += [h for h in _HORA_SUELTA.findall(_FECHA.sub(" ", calculo)) if not en_datos_hora(h)]
         if sueltas:
             salida.append((
                 "error",

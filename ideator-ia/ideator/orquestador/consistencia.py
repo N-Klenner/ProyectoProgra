@@ -22,7 +22,7 @@ from ideator.esquemas.artefactos import (
 )
 from ideator.esquemas.comunes import ORDEN_ETAPAS, Etapa
 from ideator.esquemas.proyecto import Proyecto
-from ideator.orquestador import coherencia, pantallas, vacios
+from ideator.orquestador import coherencia, pantallas, permisos, vacios
 
 
 @dataclass
@@ -450,6 +450,7 @@ def _verificar_etapa(proyecto: Proyecto, etapa: Etapa) -> list[Problema]:
             + _hallazgos(etapa, pantallas.problemas_api_sin_lectura(api))  # T137 (error 10)
             + _hallazgos(etapa, vacios.valores_fuera_de_restriccion(datos, api))  # T142
             + _hallazgos(etapa, vacios.respuestas_sin_codigo(api))  # T142
+            + _hallazgos(etapa, permisos.permisos_sin_aplicar(proyecto.preguntas, api, datos))  # T171
         )
     if etapa == Etapa.FRONTEND:
         frontend = proyecto.artefacto(Etapa.FRONTEND)
@@ -501,6 +502,7 @@ def _cruces_t142(proyecto: Proyecto) -> list[tuple[str, str]]:
         + [h for h in vacios.respuestas_sin_codigo(api) if h[0] == "error"]
         + coherencia.problemas_codigos_de_error(api, pruebas.casos)
         + vacios.registros_vencidos(datos, pruebas.casos, pruebas.datos_prueba)
+        + permisos.permisos_sin_aplicar(proyecto.preguntas, api, datos)  # T171
     )
 
 

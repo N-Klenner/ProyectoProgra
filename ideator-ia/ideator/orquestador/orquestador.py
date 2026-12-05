@@ -43,7 +43,7 @@ from ideator.esquemas.proyecto import Proyecto, VersionArtefacto
 from ideator.esquemas.respuestas import (
     Cambio, RespuestaCobertura, RespuestaTurno, crear_modelo_casos, crear_modelo_endpoints, crear_modelo_propuesta,
 )
-from ideator.orquestador import agentes, campos, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen, repetidas
+from ideator.orquestador import agentes, campos, cobertura, cola, completitud, conservar, contradicciones, entendimiento, origen, permisos, repetidas, vacios
 from ideator.orquestador.aplicar import (
     SUFIJO_AGREGAR,
     _decodificar_si_es_json,
@@ -232,6 +232,22 @@ _NOMBRADA = {
     Etapa.ARQUITECTURA: ("arquitectura",),
     Etapa.REVISION: (),
 }
+
+
+def _singular(segmento: str) -> str:
+    if segmento.startswith("{") or len(segmento) <= 4:
+        return segmento
+    if segmento.endswith("es") and segmento[-3] in "nrldz":
+        return segmento[:-2]
+    return segmento[:-1] if segmento.endswith("s") else segmento
+
+
+def clave_de_ruta(ruta: str) -> str:
+    """T168 (ensayo 3 Salud Familiar, 4-dic): dos partes de la propuesta de la API escribieron el inicio de sesión como
+    POST /auth/sesion (EP-02) y POST /auth/sesiones (EP-23). Se comparan las rutas en singular y sin nombres de
+    parámetros, así un endpoint repetido se junta en uno."""
+    limpia = re.sub(r"\{[^}]*\}", "{}", (ruta or "").strip().rstrip("/").lower())
+    return "/".join(_singular(x) for x in limpia.split("/"))
 
 
 def _resumir_mantenidos(mantenidos: list[str]) -> list[str]:
@@ -654,10 +670,67 @@ class Orquestador:
         if no_entendido(respuesta):
             return self._no_entendido(etapa, mensaje_usuario, agente, reintentos, "ia")
         resultado = self._registrar(etapa, mensaje_usuario, respuesta, plan, reintentos, agente)
+        self._valores_pedidos(etapa, propio)
+        self._roles_pedidos(etapa, propio)
         if self._respondiendo is None:  # al responder una pregunta, se completa después de cerrarla
             self._completar_fila(etapa, resultado)
             self._cerrar_turno(antes, resultado, etapa)
         return resultado
+
+    def _valores_pedidos(self, etapa: Etapa, texto: str | None) -> None:
+        """T168 (ensayo 3 Salud Familiar, 4-dic): en la API, EP-50 deja examen.estado en 'archivado' y Datos no lo
+        permite. El usuario escribió «En Datos, agrega 'archivado' a los valores permitidos de examen.estado», pero la
+        IA respondió que había que reabrir Datos. Si el usuario nombra el valor (y Datos o la columna) mientras la API
+        lo usa y Datos no lo permite, ThinkIT lo agrega a Datos sin pasar por la IA."""
+        datos_estado = self.proyecto.etapas[Etapa.DATOS]
+        orden = list(Etapa)
+        if not texto or orden.index(etapa) <= orden.index(Etapa.DATOS) or not datos_estado.artefacto:
+            return
+        api_artefacto = self.proyecto.etapas[Etapa.API].artefacto
+        if not api_artefacto:
+            return
+        try:
+            datos = ARTEFACTOS[Etapa.DATOS].model_validate(datos_estado.artefacto)
+            api = ArtefactoApi.model_validate(api_artefacto)
+        except ValidationError:
+            return
+        sencillo = _normalizar(texto)
+        nuevo = copy.deepcopy(datos_estado.artefacto)
+        agregados = []
+        for _, entidad, columna, valor in vacios.valores_fuera(datos, api):
+            if not re.search(rf"\b{re.escape(valor)}\b", sencillo):
+                continue
+            if not re.search(rf"\b(datos|{re.escape(columna)}|{re.escape(entidad)})\b", sencillo):
+                continue
+            if vacios.agregar_valor_permitido(nuevo, entidad, columna, valor):
+                agregados.append(f"{entidad}.{columna} = '{valor}'")
+        if agregados:
+            self.proyecto.guardar_artefacto(Etapa.DATOS, nuevo, f"Valores permitidos: {', '.join(agregados)}")
+
+    def _roles_pedidos(self, etapa: Etapa, texto: str | None) -> None:
+        """T171 (ensayo 3 Salud Familiar, 4-dic): P-018 dio al titular «cargar y corregir exámenes y recetas, configurar
+        medicamentos y registrar tomas», pero la IA lo agregó solo a dos endpoints. Al responder una pregunta (o al
+        escribir «Agrega <rol> a los roles de EP-18, EP-19…») ThinkIT agrega el rol a los endpoints que hacen eso."""
+        orden = list(Etapa)
+        api_estado = self.proyecto.etapas[Etapa.API]
+        if not texto or orden.index(etapa) < orden.index(Etapa.API) or not api_estado.artefacto:
+            return
+        try:
+            api = ArtefactoApi.model_validate(api_estado.artefacto)
+            datos_artefacto = self.proyecto.etapas[Etapa.DATOS].artefacto
+            datos = ARTEFACTOS[Etapa.DATOS].model_validate(datos_artefacto) if datos_artefacto else None
+        except ValidationError:
+            return
+        faltan = permisos.roles_pedidos(texto, api)
+        if self._respondiendo is not None:
+            for ep_id, roles in permisos.permisos_de_respuesta(texto, api, datos).items():
+                faltan.setdefault(ep_id, set()).update(roles)
+        if not faltan:
+            return
+        nuevo = copy.deepcopy(api_estado.artefacto)
+        hechos = permisos.agregar_roles(nuevo, faltan)
+        if hechos:
+            self.proyecto.guardar_artefacto(Etapa.API, nuevo, f"Roles: {'; '.join(hechos)}")
 
     def _cerrar_turno(self, antes: dict[Etapa, dict], resultado: ResultadoTurno, etapa: Etapa) -> None:
         """Lo último de todo turno (también la propuesta, T137): el mensaje no afirma lo que no quedó guardado, se
@@ -1171,6 +1244,7 @@ class Orquestador:
         preguntas = list(base.preguntas_nuevas)
         supuestos = list(base.supuestos_nuevos)
         fallidos: list[str] = []
+        locales: list[tuple[list[dict], dict[str, dict]]] = []  # T170: los EP de cada parte y su ID local
         for grupo, parte in zip(grupos, partes):
             if isinstance(parte, Exception):
                 fallidos.extend(grupo)
@@ -1179,18 +1253,33 @@ class Orquestador:
             reintentos = max(reintentos, intentos)
             preguntas.extend(respuesta.preguntas_nuevas)
             supuestos.extend(x for x in respuesta.supuestos_nuevos if x not in supuestos)
+            de_la_parte: list[dict] = []
+            por_id_local: dict[str, dict] = {}
             for ep in respuesta.endpoints:
                 datos = ep.model_dump(mode="json")
-                clave = (datos["metodo"], re.sub(r"\{[^}]*\}", "{}", datos["ruta"].rstrip("/").lower()))
+                id_local = _id_ep(datos.get("id"))
+                clave = (datos["metodo"], clave_de_ruta(datos["ruta"]))
                 if clave in por_ruta:
                     existente = por_ruta[clave]
                     existente["requisitos"] += [r for r in datos.get("requisitos") or [] if r not in existente["requisitos"]]
+                    if id_local:
+                        por_id_local.setdefault(id_local, existente)
                     continue
                 datos["requisitos"] = list(datos.get("requisitos") or [])
                 por_ruta[clave] = datos
                 endpoints.append(datos)
+                de_la_parte.append(datos)
+                if id_local:
+                    por_id_local.setdefault(id_local, datos)
+            locales.append((de_la_parte, por_id_local))
         for numero, ep in enumerate(endpoints, start=1):
             ep["id"] = f"EP-{numero:02d}"
+        # T170 (ensayo 3): cada parte numera sus endpoints desde EP-01, y sus descripciones citan esos números
+        # («se confirma con EP-13», «para revocar, usa EP-14»). Al renumerar, esas citas apuntaban a otro endpoint.
+        for de_la_parte, por_id_local in locales:
+            mapa = {local: ep["id"] for local, ep in por_id_local.items()}
+            for ep in de_la_parte:
+                _renumerar_citas(ep, mapa)
         artefacto = {"convenciones": convenciones, "endpoints": endpoints}
         descartados: list[str] = []
         if etapa in ETAPAS_CONSERVADAS:
@@ -1608,3 +1697,28 @@ class Orquestador:
         rutas = exportar(self.proyecto, carpeta)
         self.proyecto.registrar("documentos_generados", ", ".join(str(r) for r in rutas), Etapa.REVISION)
         return rutas
+
+
+_CITA_EP = re.compile(r"\bEP-(\d{1,3})\b")
+
+
+def _id_ep(valor) -> str:
+    """«EP-3», «ep-03» o «EP-003» → «EP-03» (T170)."""
+    coincidencia = _CITA_EP.fullmatch(str(valor or "").strip().upper())
+    return f"EP-{int(coincidencia.group(1)):02d}" if coincidencia else ""
+
+
+def _renumerar_citas(valor, mapa: dict[str, str]):
+    """Cambia, en todos los textos de un endpoint (menos su «id»), las citas EP-xx locales por las finales (T170)."""
+    if not mapa:
+        return valor
+    if isinstance(valor, dict):
+        for clave, contenido in list(valor.items()):
+            if clave != "id":
+                valor[clave] = _renumerar_citas(contenido, mapa)
+        return valor
+    if isinstance(valor, list):
+        return [_renumerar_citas(x, mapa) for x in valor]
+    if isinstance(valor, str):
+        return _CITA_EP.sub(lambda m: mapa.get(f"EP-{int(m.group(1)):02d}", m.group(0)), valor)
+    return valor
