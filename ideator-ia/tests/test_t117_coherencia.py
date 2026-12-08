@@ -225,7 +225,7 @@ def test_las_pruebas_del_proyecto_se_revisan_en_la_etapa(proyecto_completo):
 
 def test_el_documento_de_pruebas_muestra_el_calculo(proyecto_completo):
     texto = renderizar(proyecto_completo)["pruebas.md"]
-    assert "**Cálculo del borde:** 'pa' tiene 2 caracteres; 2 < 3 → no sugiere" in texto
+    assert "<br>**Cálculo:** 'pa' tiene 2 caracteres; 2 < 3 → no sugiere |" in texto  # T185: dentro de la tabla
     assert "ninguna prueba es inventada" not in texto
     assert "gana la especificación" in texto
 
@@ -356,7 +356,7 @@ def test_una_respuesta_real_es_una_decision_y_va_al_anexo(proyecto_completo):
     pregunta.respuesta = "No, reservar es gratis."
     spec = renderizar(proyecto_completo)["especificacion-producto.md"]
     assert "¿Se cobra por reservar? → No, reservar es gratis." in spec
-    assert f"## 16. Respuestas del equipo" in spec
+    assert f"## 16. Decisiones del equipo" in spec  # T180
     assert f"**{pregunta.id}** · ¿Se cobra por reservar? → No, reservar es gratis." in spec
     assert "Los códigos P-0xx" in spec
 
@@ -368,7 +368,9 @@ def test_el_supuesto_de_una_pregunta_no_repite_la_pregunta():
 
 def test_la_especificacion_dice_que_gana_la_decision_final(proyecto_completo):
     spec = renderizar(proyecto_completo)["especificacion-producto.md"]
-    assert "gana la decisión de la sección 15" in spec
+    # T180: la regla se invirtió. Antes «gana la sección 15» (los supuestos) y ahí quedaban los obsoletos.
+    assert "gana la decisión de la sección 15" not in spec
+    assert "Un supuesto nunca anula el cuerpo ni una decisión" in spec
     assert "adaptador con los datos de ejemplo" in spec
 
 

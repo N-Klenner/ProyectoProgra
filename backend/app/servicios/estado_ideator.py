@@ -134,11 +134,17 @@ def cargar(db: Session, proyecto: Proyecto, estado: EstadoIdeator, max_mensajes:
                 {
                     "id": p.codigo, "etapa": p.etapa, "texto": p.texto, "opciones": p.opciones or [],
                     "bloqueante": p.bloqueante, "campo_afectado": p.campo_afectado, "motivo": p.motivo,
-                    "sugerencia": p.sugerencia, "origen": p.origen, "estado": p.estado, "respuesta": p.respuesta, "creada_en": p.creada_en,
+                    "sugerencia": p.sugerencia, "origen": p.origen, "estado": p.estado, "respuesta": p.respuesta, "decision": p.decision, "creada_en": p.creada_en,
                 }
                 for p in preguntas
             ],
-            "supuestos": [{"id": s.codigo, "etapa": s.etapa, "texto": s.texto, "creado_en": s.creado_en} for s in supuestos],
+            "supuestos": [
+                {
+                    "id": s.codigo, "etapa": s.etapa, "texto": s.texto, "creado_en": s.creado_en,
+                    "vigente": s.vigente is not False, "reemplazado_por": s.reemplazado_por,
+                }
+                for s in supuestos
+            ],
             "mensajes": [
                 {"rol": m.rol, "etapa": m.etapa, "contenido": m.contenido, "agente": m.agente, "nota": m.nota, "creado_en": m.creado_en}
                 for m in mensajes
@@ -204,10 +210,12 @@ def guardar(
                 opciones=pregunta.opciones, bloqueante=pregunta.bloqueante, campo_afectado=pregunta.campo_afectado,
                 motivo=pregunta.motivo, sugerencia=pregunta.sugerencia, origen=pregunta.origen,
                 estado=pregunta.estado.value,
-                respuesta=pregunta.respuesta, creada_en=pregunta.creada_en,
+                respuesta=pregunta.respuesta, decision=pregunta.decision, creada_en=pregunta.creada_en,
             ))
             continue
         previa = previas.get(pregunta.id)
+        if previa and previa.decision != pregunta.decision:
+            fila.decision = pregunta.decision  # T180
         if previa and (previa.estado, previa.respuesta, previa.bloqueante) != (
             pregunta.estado, pregunta.respuesta, pregunta.bloqueante,
         ):
@@ -219,8 +227,18 @@ def guardar(
     for supuesto in despues.supuestos[len(antes.supuestos):]:
         db.add(Supuesto(
             proyecto_id=proyecto_id, codigo=supuesto.id, etapa=supuesto.etapa.value, texto=supuesto.texto,
+            vigente=supuesto.vigente, reemplazado_por=supuesto.reemplazado_por,
             creado_por=actor_id, creado_en=supuesto.creado_en,
         ))
+    # T180: los supuestos que se retiraron en esta operación (vigente o reemplazo cambiaron).
+    previos_s = {s.id: s for s in antes.supuestos}
+    retirados = {
+        s.id: s for s in despues.supuestos
+        if s.id in previos_s and (previos_s[s.id].vigente, previos_s[s.id].reemplazado_por) != (s.vigente, s.reemplazado_por)
+    }
+    if retirados:
+        for fila in db.scalars(select(Supuesto).where(Supuesto.proyecto_id == proyecto_id, Supuesto.codigo.in_(list(retirados)))):
+            fila.vigente, fila.reemplazado_por = retirados[fila.codigo].vigente, retirados[fila.codigo].reemplazado_por
 
     for mensaje in despues.mensajes[len(antes.mensajes):]:
         db.add(Mensaje(

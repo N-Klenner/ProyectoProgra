@@ -94,6 +94,9 @@ class Pregunta(Base):
     origen: Literal["ia", "contradiccion", "preparacion"] = "ia"
     estado: EstadoPregunta = EstadoPregunta.ABIERTA
     respuesta: str | None = None
+    # T180: la decisión en una frase autocontenida (la escribe la IA al registrar la respuesta). La sección 16 de la
+    # especificación muestra esto y no la respuesta del chat («yo no pedí eso», «Hoy dice…»).
+    decision: str | None = None
     creada_en: datetime = Field(default_factory=ahora)
 
 
@@ -101,6 +104,10 @@ class Supuesto(Base):
     id: str
     etapa: Etapa
     texto: str
+    # T180: un supuesto se retira (la IA lo pone en «supuestos_retirados», el equipo lo descarta, otro supuesto lo
+    # reemplaza o una propuesta completa rehace la etapa). Uno retirado no va al contexto de la IA ni a los .md.
+    vigente: bool = True
+    reemplazado_por: str | None = None
     creado_en: datetime = Field(default_factory=ahora)
 
 

@@ -32,7 +32,8 @@ class _CortaLaPrimera(ProveedorFalso):
 
 
 def test_la_base_pide_datos_acotados():
-    assert "como máximo 5 registros" in INSTRUCCION_PROPONER_BASE_PRUEBAS
+    # T182: 3 a 5 por entidad, y hasta 15 si la especificación trae sus propios datos (el caso pide 8 exámenes).
+    assert "3 a 5 registros por entidad" in INSTRUCCION_PROPONER_BASE_PRUEBAS and "hasta 15" in INSTRUCCION_PROPONER_BASE_PRUEBAS
     assert "como máximo 3 registros" in INSTRUCCION_PROPONER_BASE_PRUEBAS_CORTA
 
 

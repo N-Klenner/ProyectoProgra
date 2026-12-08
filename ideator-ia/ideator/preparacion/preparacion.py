@@ -182,7 +182,8 @@ def cerrar_con_supuestos(proyecto: Proyecto) -> list[Supuesto]:
         if pregunta.estado != EstadoPregunta.ABIERTA or pregunta.bloqueante:
             continue
         texto = supuesto_de_pregunta(pregunta.texto, pregunta.sugerencia, pregunta.opciones)
-        nuevos.append(proyecto.agregar_supuesto(Etapa.REVISION, texto))
+        if supuesto := proyecto.agregar_supuesto(Etapa.REVISION, texto):
+            nuevos.append(supuesto)
         pregunta.estado = EstadoPregunta.DESCARTADA
         pregunta.respuesta = f"Sin respuesta al generar. {texto[texto.find('Se asume:'):]}"[:1000]
         proyecto.registrar("pregunta_como_supuesto", f"{pregunta.id}: {texto[:200]}", Etapa.REVISION)
@@ -440,9 +441,10 @@ def revisar_con_ia(orquestador: "Orquestador", automatica: bool = False) -> Resu
 
     def suponer(texto: str, motivo: str) -> None:
         texto = " ".join(texto.split())
-        if not texto or any(_mismo(texto, s.texto) for s in proyecto.supuestos):
+        if not texto or any(_mismo(texto, s.texto) for s in proyecto.supuestos_vigentes()):
             return
-        supuestos.append(proyecto.agregar_supuesto(Etapa.REVISION, texto))
+        if supuesto := proyecto.agregar_supuesto(Etapa.REVISION, texto):
+            supuestos.append(supuesto)
         proyecto.registrar("vacio_como_supuesto", f"{motivo}: {texto[:200]}", Etapa.REVISION)
 
     for texto in respuesta.supuestos:

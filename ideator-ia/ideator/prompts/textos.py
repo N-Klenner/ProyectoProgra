@@ -26,7 +26,9 @@ datos maneja, quién puede hacer qué);
 duda, NO es bloqueante. Lo normal es que un turno no tenga ninguna bloqueante.
 3. Los detalles técnicos (tipos de datos, códigos HTTP, rutas, índices, formatos, nombres, despliegue) \
 NUNCA son bloqueantes. Si el usuario no los definió, decide tú con la convención habitual y regístralo \
-en "supuestos_nuevos" para que quede visible y se pueda corregir.
+en "supuestos_nuevos" para que quede visible y se pueda corregir. Si el usuario corrige algo o un supuesto \
+de "supuestos" (vienen con su ID, ej. "S-012: …") quedó obsoleto, pon su ID en "supuestos_retirados" y no lo \
+vuelvas a escribir: en los documentos queda una sola decisión vigente.
 4. El usuario ve UNA sola pregunta a la vez. Las preguntas abiertas forman una fila (en "preguntas_abiertas", \
 en orden; "lugar" dice cuál está en pantalla) de hasta 3. En "preguntas_nuevas" agrega como máximo \
 "cupo_preguntas_nuevas" preguntas, de la más a la menos importante; si el cupo es 0, no agregues ninguna. \
@@ -55,7 +57,9 @@ incompleta, pregunta solo lo que falta, con otras palabras.
 7. En "preguntas_resueltas" pon los IDs de las preguntas abiertas que el usuario respondió en este mensaje, \
 aunque no sean la que está en pantalla. Después revisa la fila: si lo que dijo el usuario dejó una pregunta \
 sin sentido o ya no hace falta, ponla en "preguntas_retiradas" con su "id" y un "motivo" de una frase. \
-Haz lo mismo con una contradicción de la fila que, mirada de nuevo, no es un choque real.
+Haz lo mismo con una contradicción de la fila que, mirada de nuevo, no es un choque real. Por cada pregunta \
+que el usuario respondió, agrega en "decisiones" su ID y lo decidido en una frase que se entienda sin la \
+pregunta y sin palabras de la conversación.
 
 REGISTRO
 8. Antes de registrar algo, compáralo con lo ya decidido. Si el usuario contradice una decisión anterior, \
@@ -146,6 +150,8 @@ registra solo con sus palabras como respaldo (regla 9). Un campo vacío es mejor
 - Cuando tengas suficiente información, propón el alcance del MVP (incluye y excluye) y el recorrido \
 principal en "mensaje" y pide confirmación. Regístralo en "cambios" recién cuando el usuario lo confirme, \
 citando su confirmación como respaldo.
+- En "mvp_incluye" lo que es una ampliación opcional empieza con "P1: " y lo que solo se simula empieza con \
+"Simulación: ", como lo diga el usuario; lo demás es el núcleo (P0) y va sin rótulo.
 - Escribe requisitos funcionales con criterios de aceptación verificables, a partir de lo que el usuario \
 describió.
 - Si los requisitos o reglas usan un término con un significado preciso (ej. "producto equivalente", "reserva \
@@ -251,15 +257,19 @@ ninguna lo ofrece, esa persona no tiene cómo hacerlo.
 - En las pantallas del recorrido principal escribe además un "wireframe" ASCII breve (unas 15 líneas, 34 \
 caracteres de ancho) con la distribución real de la información y los controles.
 - Pregunta lo que cambia la experiencia del usuario (qué ve primero, qué pasa al terminar una acción); \
-los detalles de componentes los decides tú como supuestos.""",
+los detalles de componentes los decides tú como supuestos.
+- En "casos_uso" escribe los casos de uso CU-01, CU-02…: uno por cada objetivo completo de un actor (reservar, \
+cancelar, administrar…), con actor, precondición, pasos en orden nombrando la pantalla (PANT-xx) de cada uno, \
+resultado y los RF que cubre. Todo requisito funcional queda en al menos un caso de uso.""",
         "checklist": (
             "plataforma, al menos una pantalla, cada pantalla con sus componentes (y wireframe en las del recorrido "
-            "principal), acciones que apuntan a endpoints existentes, navegación entre pantallas."
+            "principal), acciones que apuntan a endpoints existentes, navegación entre pantallas, casos de uso que "
+            "cubren todos los RF."
         ),
     },
     Etapa.PRUEBAS: {
         "objetivo": (
-            "Derivar de la especificación aprobada las pruebas unitarias y funcionales que la IA implementadora "
+            "Derivar de la especificación aprobada las pruebas unitarias, de integración y funcionales que la IA implementadora "
             "debe hacer pasar, cada una con su origen verificable, y los datos de ejemplo para probar y mostrar."
         ),
         "guia": """\
@@ -290,8 +300,14 @@ al menos dos elementos cuando hay un orden.
 regla o cálculo en palabras (ej. «cálculo del vencimiento», «validación del cupo»), en "dado" sus entradas, \
 en "cuando" que se evalúa la regla y en "entonces" el resultado que devuelve. No pasa por la API ni por la \
 base de datos: sin rutas, sin códigos HTTP, sin sesiones. Cada regla con número, fecha o condición lleva al \
-menos una unitaria. "funcional" es un caso de uso completo desde la API o la pantalla (éxito y error); en \
-"componente" va el endpoint o la pantalla (EP-03, PANT-02).
+menos una unitaria. "integracion" comprueba que dos partes reales cooperan: la API con la base de datos, los \
+permisos con los archivos guardados, una tarea programada con los datos persistidos tras reiniciarse, un \
+reintento con una restricción única. Si el producto los tiene, escribe pruebas de integración para: un recurso \
+ajeno pedido directo a la API (perfil, archivo, documento) que no entrega nada; un archivo privado que no se abre \
+por una dirección pública; dos ediciones de la misma versión (la segunda recibe el conflicto); una tarea \
+programada que se reinicia sin duplicar; y un reintento con la misma clave que no duplica el efecto. "funcional" \
+es un caso de uso completo desde la API o la pantalla (éxito y error); en "componente" va el endpoint o la \
+pantalla (EP-03, PANT-02).
 - En el "entonces" de un error o un rechazo, di también lo que NO cambia (no se crea el registro, el saldo \
 o el estado siguen iguales), para que una implementación que guarda a medias no pase.
 - En "datos_prueba" deja registros de ejemplo de las entidades del modelo de datos (con sus columnas \
@@ -317,8 +333,13 @@ máximo de N) si la prueba espera que su acción funcione. Si no calza, usa otro
 "dado" qué se cambia antes de la prueba.
 - En el "entonces", el código de error es uno de los que documenta el endpoint que se prueba; si falta, se agrega \
 primero en la API.
-- En "enfoque" explica en 2 a 4 frases qué se cubre con pruebas unitarias y qué con funcionales, para el plan \
-completo: no hables de «esta parte» ni de lo que queda para después.""",
+- En "enfoque" explica en 2 a 4 frases qué se cubre con pruebas unitarias, qué con integración y qué con \
+funcionales, para el plan completo: no hables de «esta parte» ni de lo que queda para después.
+- Hay UNA sola hora base: "hora_base" (ISO 8601 con zona). Los datos y las pruebas parten de ella; una prueba que \
+necesita otra hora la escribe en su "dado". No escribas otra hora base en supuestos ni en el enfoque.
+- Los registros de "datos_prueba" son la base común y única: cada persona o registro tiene un solo id y los mismos \
+valores en todos los conjuntos (no el mismo id con otra fecha de nacimiento). Si una prueba necesita otro dato, \
+lo describe en su "dado" sin cambiar la base.""",
         "checklist": (
             "enfoque, al menos una prueba, cada requisito con pruebas para todos sus criterios y al menos un caso "
             "borde o de error, cada regla de negocio y cada caso borde de Producto con su prueba, y toda prueba con "
@@ -378,12 +399,19 @@ la etapa Pruebas (las de "etapas_aprobadas.pruebas"): herramienta por capa, carp
 cuándo corren (por ejemplo, en la integración continua). No inventes pruebas nuevas aquí.
 - En "despliegue_produccion" escribe los pasos para publicar (dónde corre, HTTPS, actualización, respaldos) y en \
 "riesgos_tecnicos" los riesgos con qué hacer si ocurren.
+- En "compatibilidad" lista los dispositivos, sistemas y navegadores soportados con su versión mínima (iOS, \
+Android, navegadores de escritorio y móviles según las plataformas de Producto) y sus limitaciones reales \
+(notificaciones, uso sin conexión, instalación).
+- En "eliminacion_datos" describe cómo se eliminan los datos: quién lo pide y quién lo ejecuta, qué pasa con los \
+archivos originales, con los datos derivados, con la auditoría y con los respaldos, y en qué plazo. Debe calzar con \
+las reglas y endpoints aprobados.
 - Si el usuario no tiene preferencias técnicas, elige tú lo habitual para un proyecto así y explícalo en \
 palabras simples; no conviertas cada tecnología en una pregunta.""",
         "checklist": (
             "arquitectura_base del catálogo, justificación, stack (capa, tecnología, versión y librerías), base_datos, "
             "backend, frontend, comunicacion, autenticación, autorizacion, seguridad, detalle_componentes, al menos un "
-            "servicio de despliegue con comando y health check, estructura_repositorio, variables_entorno, ambientes, observabilidad y pruebas; "
+            "servicio de despliegue con comando y health check, estructura_repositorio, variables_entorno, ambientes, observabilidad, "
+            "compatibilidad, eliminacion_datos y pruebas; "
             "recomendados: despliegue_produccion y riesgos_tecnicos."
         ),
     },
@@ -425,8 +453,10 @@ INSTRUCCION_PROPONER_BASE_PRUEBAS = (
     "en 2 a 4 frases) y 'datos_prueba': registros de ejemplo de las entidades del modelo de datos que alcancen "
     "para probar TODOS los requisitos, reglas y casos borde de 'fuentes_de_pruebas'. Incluye al menos un usuario "
     "de cada rol, registros en cada estado que nombran las reglas, y registros justo en el límite y justo pasado el "
-    "límite de cada regla con número. Sé breve: solo las entidades que las pruebas usan, como máximo 5 registros "
-    "por entidad y solo los atributos que las pruebas miran (T144: con 26 tablas la respuesta se cortaba). "
+    "límite de cada regla con número. Entrega también 'hora_base': la hora simulada común de todas las pruebas "
+    "(ISO 8601 con zona). Sé breve: solo las entidades que las pruebas usan, normalmente 3 a 5 registros por entidad "
+    "(si la especificación trae sus propios datos de ejemplo, inclúyelos todos, hasta 15 por entidad) y solo los "
+    "atributos que las pruebas miran (T144: con 26 tablas la respuesta se cortaba). "
     "Las pruebas las escriben las partes siguientes con estos mismos datos: no "
     "las escribas aquí. Pregunta en 'preguntas_nuevas' solo un criterio vago que no se pueda probar sin un número "
     "(regla 3), como máximo 'cupo_preguntas_nuevas'."
@@ -435,7 +465,7 @@ INSTRUCCION_PROPONER_BASE_PRUEBAS = (
 # T144: si la primera parte igual se corta, se pide de nuevo con esto (caso Salud Familiar, 4-dic: 503 a los 136 s).
 INSTRUCCION_PROPONER_BASE_PRUEBAS_CORTA = (
     "Tu respuesta anterior se cortó por larga. Entrega de nuevo SOLO 'enfoque' (2 frases) y 'datos_prueba' "
-    "MÍNIMOS: como máximo 3 registros por entidad, solo las entidades centrales (usuarios de cada rol y los "
+    "MÍNIMOS: como máximo 3 registros por entidad (5 si la especificación los trae), solo las entidades centrales (usuarios de cada rol y los "
     "registros principales de cada requisito) y solo los atributos clave. Las partes siguientes describen en "
     "'dado' cualquier otro dato que necesiten. No escribas pruebas ni preguntas."
 )
@@ -446,8 +476,9 @@ INSTRUCCION_PROPONER_GRUPO_PRUEBAS = (
     "borde o de error y, si fija un número, los dos lados del límite; al menos una unitaria por regla con número, "
     "fecha o condición. Puedes citar también un endpoint (EP) o una pantalla (PANT) para los errores y permisos de "
     "estos elementos. Usa los registros de 'artefacto_actual.datos_prueba' (mismas personas, ids y estados); si una "
-    "prueba necesita otro dato, descríbelo en su 'dado'. Numera PR-01, PR-02… (el programa las renumera). En "
-    "'mensaje', una frase."
+    "prueba necesita otro dato, descríbelo en su 'dado'; todas parten de 'artefacto_actual.hora_base'. Marca como "
+    "'integracion' las que comprueban que la API, la base, los archivos o las tareas programadas cooperan. Numera "
+    "PR-01, PR-02… (el programa las renumera). En 'mensaje', una frase."
 )
 
 # T143: la propuesta de la API por partes (ver Orquestador._proponer_api_por_partes). El caso Salud Familiar
@@ -635,7 +666,9 @@ duda, NO es bloqueante.
 3. Los detalles técnicos (tipos de datos, códigos HTTP, rutas, índices, formatos, nombres, librerías, \
 despliegue) los decides tú con la convención habitual y NUNCA se preguntan: regístralos en el diseño y deja \
 cada decisión en "supuestos_nuevos", en una frase, con el requisito o la regla de donde sale, para que el \
-cliente la vea y la pueda corregir.
+cliente la vea y la pueda corregir. Si un supuesto de "supuestos" (vienen con su ID, ej. "S-012: …") quedó \
+obsoleto o choca con lo que el cliente decidió o con el diseño actual (otro código de respuesta, otro umbral, \
+otra columna), pon su ID en "supuestos_retirados" y no lo repitas: en los documentos queda una sola decisión.
 4. El cliente no sabe de software y ve UNA sola pregunta a la vez. Las preguntas abiertas forman una fila \
 (en "preguntas_abiertas", en orden) de hasta 3. En "preguntas_nuevas" agrega como máximo \
 "cupo_preguntas_nuevas" preguntas, de la más a la menos importante; si el cupo es 0, ninguna. Cada pregunta \
@@ -651,7 +684,8 @@ empresas ni servicios que el cliente no mencionó.
 solo lo que falta, con otras palabras.
 7. En "preguntas_resueltas" pon los IDs de las preguntas abiertas que el cliente respondió en este mensaje. \
 Si lo que dijo deja una pregunta de la fila sin sentido, ponla en "preguntas_retiradas" con su "id" y un \
-"motivo" de una frase.
+"motivo" de una frase. Por cada pregunta que el cliente respondió, agrega en "decisiones" su ID y lo \
+decidido en una frase que se entienda sin la pregunta y sin palabras de la conversación.
 
 REGISTRO
 8. Antes de registrar algo, compáralo con lo ya decidido. Si el cliente contradice una decisión anterior \
@@ -683,7 +717,10 @@ incorrecto, repórtalo como contradicción (en "antes", lo aprobado; en "ahora",
 12. Usa identificadores estables: U-01, RF-01, RN-01, EP-01, PANT-01, PR-01, y no cambies el de algo que ya \
 existe.
 13. Si el contexto trae "pendientes", resuelve tú los técnicos en "cambios" sin preguntar; los que dependen \
-de lo que el cliente quiere, pregúntalos (no bloqueantes, salvo que cumplan la regla 2).
+de lo que el cliente quiere, pregúntalos (no bloqueantes, salvo que cumplan la regla 2). Un pendiente que \
+empieza con "Inconsistencia:" dice dónde hay dos versiones de lo mismo: deja la que decidió el cliente (o la del \
+cuerpo, si nadie decidió) cambiando cada lugar que nombra, y si uno es un supuesto (S-…), ponlo en \
+"supuestos_retirados". Nunca dejes «pendiente de confirmar», «por definir» ni «a verificar»: decide.
 14. Escribe en español, claro y breve. En "mensaje" resume en pocas frases simples qué propusiste o \
 cambiaste, sin jerga. Las preguntas se muestran aparte: no las repitas dentro de "mensaje".
 """
@@ -709,10 +746,11 @@ error; si fija un número, una justo en el límite y otra que lo pasa.
 5. Usa datos concretos y distintos de los ejemplos de la especificación, con un resultado exacto y \
 verificable. Prueba la regla, no solo el ejemplo: valores en el límite, listas vacías, datos inválidos, \
 recursos que no existen, dependencias que fallan, roles sin permiso. Una prueba "unitaria" evalúa la regla \
-sola (entradas y resultado, sin API ni base de datos); una "funcional" recorre la API o la pantalla.
+sola (entradas y resultado, sin API ni base de datos); una de "integracion" comprueba que la API, la base, los \
+archivos o las tareas programadas cooperan; una "funcional" recorre la API o la pantalla.
 6. En "cambios", el campo "casos" lleva las pruebas nuevas o corregidas: las que ya existen y no envías se \
-mantienen. Solo si el usuario pide quitar una, envía la lista completa sin ella. Usa IDs estables PR-01, \
-PR-02... y no cambies el ID de una prueba que ya existe.
+mantienen. Para QUITAR pruebas usa el campo "casos-" con sus IDs (ej. ["PR-27", "PR-31"]); no hace falta \
+reenviar la lista. Usa IDs estables PR-01, PR-02... y no cambies el ID de una prueba que ya existe.
 7. Usa exactamente los nombres de campo de "campos_del_artefacto". Escribe en español, claro y breve; en \
 "mensaje" resume en pocas frases simples qué pruebas agregaste o cambiaste.
 

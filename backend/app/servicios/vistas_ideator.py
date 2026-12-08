@@ -66,7 +66,7 @@ def pregunta_desde_fila(p: Pregunta, respondida_por: str | None) -> PreguntaSali
 
 
 def supuesto_desde_ia(s: SupuestoIA) -> SupuestoSalida:
-    return SupuestoSalida(codigo=s.id, etapa=s.etapa.value, texto=s.texto, creado_en=s.creado_en)
+    return SupuestoSalida(codigo=s.id, etapa=s.etapa.value, texto=s.texto, vigente=s.vigente, creado_en=s.creado_en)
 
 
 def listar_preguntas(
@@ -120,7 +120,7 @@ def resumen(db: Session, ia: ProyectoIA, estado: EstadoIdeator, bloqueo_segundos
         etapas=etapas,
         version_contenido=ia.version_global,
         preparacion_al_dia=auditoria_hecha(ia),  # T87: responder sus preguntas no la invalida
-        supuestos=len(ia.supuestos),
+        supuestos=len(ia.supuestos_vigentes()),  # T180
         listo_para_generar=not problemas,
         problemas_para_generar=problemas,
         ocupado=ocupado,
@@ -181,7 +181,7 @@ def detalle(db: Session, ia: ProyectoIA, proyecto_id: uuid.UUID, etapa: EtapaIA)
         es_actual=es_actual,
         artefacto=ia.etapas[etapa].artefacto,
         preguntas=listar_preguntas(db, proyecto_id, etapa=etapa.value),
-        supuestos=[supuesto_desde_ia(s) for s in ia.supuestos if s.etapa == etapa],
+        supuestos=[supuesto_desde_ia(s) for s in ia.supuestos_vigentes(etapa)],  # T180: los retirados no se muestran
         consistencia=[ProblemaSalida(severidad=p.severidad, descripcion=p.descripcion) for p in verificar_etapa(ia, etapa)],
         faltantes_para_aprobar=faltantes,
         pendientes=faltas,

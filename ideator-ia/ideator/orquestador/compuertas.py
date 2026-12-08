@@ -69,6 +69,55 @@ def valor_campo(artefacto: dict, ruta: str):
     return actual
 
 
+# T182: el caso Salud Familiar exige pruebas unitarias, de integración y funcionales, y la corrida terminó con 199
+# unitarias, 285 funcionales y 0 de integración (las que cruzaban componentes estaban rotuladas como funcionales).
+TEXTO_SIN_INTEGRACION = (
+    "No hay pruebas de integración: marca como «integracion» (o agrega) las que comprueban que la API, la base de "
+    "datos, los archivos o las tareas programadas cooperan (recurso ajeno pedido directo a la API, archivo privado, "
+    "dos ediciones de la misma versión, reinicio de una tarea programada, reintento sin duplicar)."
+)
+TEXTO_SIN_HORA_BASE = "Falta la hora base de las pruebas: una sola hora simulada (ISO 8601 con zona) de la que parten todas."
+MIN_PRUEBAS_PARA_INTEGRACION = 10
+
+
+def faltas_de_integracion(proyecto: Proyecto) -> list[str]:
+    pruebas = proyecto.artefacto(Etapa.PRUEBAS)
+    faltas: list[str] = []
+    if len(pruebas.casos) >= MIN_PRUEBAS_PARA_INTEGRACION and not any(c.tipo == "integracion" for c in pruebas.casos):
+        faltas.append(TEXTO_SIN_INTEGRACION)
+    if pruebas.casos and not (pruebas.hora_base or "").strip():
+        faltas.append(TEXTO_SIN_HORA_BASE)
+    return faltas
+
+
+# T184: el caso pide casos de uso (CU) ligados a los requisitos, y en la arquitectura los dispositivos y navegadores
+# compatibles y el proceso de eliminación de datos. Son pendientes comunes: el equipo puede darlos por cumplidos.
+TEXTO_SIN_CASOS_USO = (
+    "Faltan los casos de uso (CU-01, CU-02…): actor, precondición, pasos por pantalla, resultado y los RF que cubre."
+)
+TEXTO_SIN_COMPATIBILIDAD = (
+    "Falta la compatibilidad: dispositivos, sistemas y navegadores soportados con su versión mínima y sus limitaciones."
+)
+TEXTO_SIN_ELIMINACION = (
+    "Falta la eliminación de datos: quién la pide y la ejecuta, qué pasa con los originales, los datos derivados, la "
+    "auditoría y los respaldos, y en qué plazo."
+)
+
+
+def faltas_de_casos_uso(proyecto: Proyecto) -> list[str]:
+    requisitos = [rf.id for rf in proyecto.artefacto(Etapa.PRODUCTO).requisitos_funcionales]
+    casos = proyecto.artefacto(Etapa.FRONTEND).casos_uso
+    if not requisitos:
+        return []
+    if not casos:
+        return [TEXTO_SIN_CASOS_USO]
+    cubiertos = {r.strip().upper() for c in casos for r in c.requisitos}
+    sueltos = [r for r in requisitos if r.upper() not in cubiertos]
+    if sueltos:
+        return [f"Requisitos sin caso de uso: {', '.join(sueltos)}. Agrégalos a un CU existente o crea uno nuevo."]
+    return []
+
+
 def faltan_para_documentos(proyecto: Proyecto, etapa: Etapa) -> list[str]:
     """Textos de los datos que necesitan los documentos y que la etapa todavía no tiene."""
     artefacto = proyecto.etapas[etapa].artefacto
@@ -130,6 +179,7 @@ def checklist(proyecto: Proyecto, etapa: Etapa) -> list[str]:
             # T79: el boceto de cada pantalla se dibuja con sus componentes; sin ellos queda vacío.
             if not pantalla.componentes and not pantalla.wireframe:
                 faltas.append(f"{pantalla.id} no tiene componentes: sin ellos su boceto queda vacío.")
+        faltas.extend(faltas_de_casos_uso(proyecto))
     elif etapa == Etapa.PRUEBAS:
         # T94: cobertura. Cada requisito con pruebas para todos sus criterios y al menos un caso borde o de
         # error (no solo el ejemplo feliz), y cada regla y caso borde de Producto con su prueba.
@@ -139,6 +189,7 @@ def checklist(proyecto: Proyecto, etapa: Etapa) -> list[str]:
             faltas.append("Falta el enfoque: qué se cubre con pruebas unitarias y qué con funcionales.")
         if proyecto.artefacto(etapa).casos:
             faltas.extend(faltas_de_cobertura(proyecto))
+        faltas.extend(faltas_de_integracion(proyecto))
     elif etapa == Etapa.ARQUITECTURA:
         ar = proyecto.artefacto(etapa)
         if not ar.arquitectura_base:
@@ -151,6 +202,10 @@ def checklist(proyecto: Proyecto, etapa: Etapa) -> list[str]:
             faltas.append("Faltan los servicios de despliegue.")
         if not ar.observabilidad:
             faltas.append("Falta la observabilidad.")
+        if not ar.compatibilidad:
+            faltas.append(TEXTO_SIN_COMPATIBILIDAD)
+        if not ar.eliminacion_datos:
+            faltas.append(TEXTO_SIN_ELIMINACION)
     faltas.extend(faltan_para_documentos(proyecto, etapa))
     return faltas
 
@@ -182,6 +237,11 @@ def pendientes(proyecto: Proyecto, etapa: Etapa) -> list[str]:
         return []
     faltas = checklist(proyecto, etapa)
     faltas.extend(p.descripcion for p in verificar_etapa(proyecto, etapa) if p.severidad == "error")
+    # T181: lo que dejaría dos respuestas para lo mismo en los .md (decisiones abiertas, umbrales con dos sentidos,
+    # códigos HTTP que chocan, columnas que la API recibe y la base no tiene). Ver orquestador/vigencia.py.
+    from ideator.orquestador.vigencia import pendientes_de
+
+    faltas.extend(t for t in pendientes_de(proyecto, etapa) if t not in faltas)
     return faltas
 
 

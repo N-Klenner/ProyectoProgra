@@ -10,7 +10,8 @@
 - No cambies el resultado esperado de una prueba para que pase. Si una prueba contradice la especificación, gana la especificación y lo registras en el README.
 - Los datos de la sección 4 sirven para correr las pruebas, para la demo y para lo que la app muestre en listas o gráficos. Son ejemplos: no agregan reglas.
 - Los datos de la sección 4 son la base común. Cuando el «Dado» de una prueba cambia o agrega datos (otra hora, otra distancia, otra sucursal), esa prueba prepara esos datos por su cuenta y no altera la base de las demás.
-- Si una prueba fija la hora («hora simulada…»), el programa obtiene la hora actual en una sola función que las pruebas puedan reemplazar; no se usa la hora real.
+- Hay una sola hora base{% if pruebas.hora_base %}: **{{ pruebas.hora_base }}**{% endif %}. El programa obtiene la hora actual en una sola función que las pruebas reemplazan por esa hora; una prueba que necesita otra la fija en su «Dado». Ninguna prueba espera minutos u horas reales.
+- Cada prueba es de un tipo: **unitaria** (una regla o un cálculo aislado, sin API ni base), **integración** (dos partes reales que cooperan: API y base de datos, permisos y archivos, tareas programadas y datos guardados, reintentos y restricciones únicas) o **funcional** (un caso de uso completo por la API o la pantalla). Las de integración corren contra una base real de pruebas, no contra dobles en memoria.
 - Las pruebas que usan base de datos corren sobre una base distinta de la de desarrollo (por ejemplo `<nombre>_test`) que las propias pruebas vacían y cargan; nunca contra la base de la app.
 
 ## 1. Enfoque
@@ -39,28 +40,34 @@
 
 ## 3. Pruebas
 
-{% for caso in pruebas_verificadas %}
-### {{ caso.id }} · {{ caso.nombre }}
+{% if pruebas_verificadas %}
+{{ pruebas_verificadas | selectattr("tipo", "equalto", "unitaria") | list | length }} unitarias, {{ pruebas_verificadas | selectattr("tipo", "equalto", "integracion") | list | length }} de integración y {{ pruebas_verificadas | selectattr("tipo", "equalto", "funcional") | list | length }} funcionales.
 
-- **Tipo:** {{ caso.tipo }} · **Clase:** {{ caso.clase }}{% if caso.componente %} · **Qué se prueba:** {{ caso.componente }}{% endif %}
-
-- **Origen:** {{ caso.origen }}{% if origenes[caso.id].tipo %} ({{ origenes[caso.id].tipo }}{% if origenes[caso.id].nivel == "usuario" %}, decidido por el equipo{% else %}, del diseño aprobado{% endif %}){% endif %} · «{{ caso.cita }}»
-- **Dado:** {{ caso.dado }}
-{% if caso.calculo %}
-- **Cálculo del borde:** {{ caso.calculo }}
 {% endif %}
-- **Cuando:** {{ caso.cuando }}
-- **Entonces:** {{ caso.entonces }}
+
+{% if pruebas_verificadas %}
+Cada fila es una prueba: **Dado** prepara los datos (de la sección 4), **Cuando** es la acción y **Entonces** lo que se comprueba. La columna Origen dice qué verifica y copia el texto que la justifica.
+
+| ID | Prueba | Tipo · clase | Origen | Dado | Cuando | Entonces |
+| --- | --- | --- | --- | --- | --- | --- |
+{% for caso in pruebas_verificadas %}
+| {{ caso.id }} | {{ caso.nombre | celda }}{% if caso.componente %} ({{ caso.componente | celda }}){% endif %} | {{ {"integracion": "integración"}.get(caso.tipo, caso.tipo) }} · {{ caso.clase }} | {{ caso.origen | celda }}{% if origenes[caso.id].nivel == "usuario" %} (equipo){% endif %}: «{{ caso.cita | celda }}» | {{ caso.dado | celda }}{% if caso.calculo %}<br>**Cálculo:** {{ caso.calculo | celda }}{% endif %} | {{ caso.cuando | celda }} | {{ caso.entonces | celda }} |
+{% endfor %}
 
 {% else %}
 No hay pruebas con origen verificado.
 
-{% endfor %}
+{% endif %}
 {% if pruebas_sin_origen %}
 > Quedaron fuera {{ pruebas_sin_origen | length }} pruebas sin origen verificable: {{ pruebas_sin_origen | join(", ") }}.
 
 {% endif %}
 ## 4. Datos de prueba
+
+{% if pruebas.hora_base %}
+**Hora base de todas las pruebas:** {{ pruebas.hora_base }}. Estos datos son la única base común: cada registro tiene un solo id y los mismos valores en toda la suite, y se cargan igual antes de cada ejecución.
+
+{% endif %}
 
 {% for c in arranque.credenciales %}
 {% if c.tipo == "token" %}> En `{{ c.conjunto }}`, {{ c.campos | map("tojson") | join(", ") | replace('"', "`") }} {{ "es un marcador" if c.campos | length == 1 else "son marcadores" }}: el token en claro de cada fila es el texto del marcador{% if c.ejemplo %} (por ejemplo `{{ c.ejemplo }}`){% endif %}; al cargar los datos se guarda su hash, como dice `arquitectura.md`. Las pruebas que usan el enlace envían ese texto como token.

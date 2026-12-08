@@ -13,6 +13,7 @@ import type {
   Proyecto,
   RegistroAuditoria,
   ResumenIdeator,
+  Supuesto,
   Rol,
   TipoEtapa,
   Turno,
@@ -83,6 +84,8 @@ export const api = {
     pedirLargo<Turno>(id, `${p(id)}/preguntas/${codigo}/respuesta`, "PUT", { respuesta, respuesta_anterior: anterior, reabrir }),
   cambiarPregunta: (id: string, codigo: string, cambio: { bloqueante?: boolean; estado?: "descartada" }) =>
     patch<Pregunta>(`${p(id)}/preguntas/${codigo}`, cambio),
+  /** T180: descartar un supuesto que ya no vale (deja de ir a la IA y a los documentos). */
+  descartarSupuesto: (id: string, codigo: string) => patch<Supuesto>(`${p(id)}/supuestos/${codigo}`, { vigente: false }),
   /** T116: `automatica` cuando la pide la interfaz sola al entrar a la Revisión (409 YA_INICIADO si ya se hizo). */
   preparar: (id: string, automatica = false) => post<Preparacion>(`${p(id)}/preparacion`, { automatica }),
   generar: (id: string, forzar = false) => post<Exportacion>(`${p(id)}/exportaciones`, { forzar }),

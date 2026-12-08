@@ -246,6 +246,19 @@ function Frontend({ a }: { a: Dato }) {
         </div>
       </Bloque>
       <Lista titulo="Formatos de texto" valores={a.formatos} />
+      {/* T184: casos de uso (CU) con los RF que cubren */}
+      <Tabla
+        titulo="Casos de uso"
+        filas={lista(a.casos_uso)}
+        columnas={[
+          ["id", "ID", (f) => codigo(f.id)],
+          ["nombre", "Caso de uso"],
+          ["actor", "Actor"],
+          ["pasos", "Pasos", (f) => textos(f.pasos).join(" → ")],
+          ["resultado", "Resultado"],
+          ["requisitos", "RF", (f) => textos(f.requisitos).join(", ")],
+        ]}
+      />
     </>
   );
 }
@@ -302,6 +315,8 @@ function Arquitectura({ a, catalogo }: { a: Dato; catalogo: ArquitecturaBase[] }
       <Tabla titulo="Variables de entorno" filas={lista(a.variables_entorno)} columnas={[["nombre", "Variable", (f) => codigo(f.nombre)], ["descripcion", "Descripción"]]} />
       <Tabla titulo="Ambientes" filas={lista(a.ambientes)} columnas={[["nombre", "Ambiente"], ["descripcion", "Descripción"]]} />
       <Lista titulo="Observabilidad" valores={a.observabilidad} />
+      <Lista titulo="Dispositivos y navegadores compatibles" valores={a.compatibilidad} />
+      <Lista titulo="Eliminación de datos" valores={a.eliminacion_datos} />
       <Lista titulo="Pruebas" valores={a.pruebas} />
       <Lista titulo="Despliegue a producción" valores={a.despliegue_produccion} ordenada />
       <Lista titulo="Riesgos técnicos" valores={a.riesgos_tecnicos} />
@@ -311,6 +326,9 @@ function Arquitectura({ a, catalogo }: { a: Dato; catalogo: ArquitecturaBase[] }
 
 // T97: etapa Pruebas. Cada prueba muestra de dónde viene (origen certificado: el código verificó que el
 // requisito, regla o respuesta existe y que la cita aparece en él) y la cobertura muestra qué falta probar.
+// T182: tres tipos (el caso pide unitarias, de integración y funcionales).
+const TIPO_PRUEBA: Record<string, string> = { unitaria: "unitaria", integracion: "integración", funcional: "funcional" };
+
 const CLASE_PRUEBA: Record<string, string> = { normal: "Caso normal", borde: "Caso borde", error: "Error", permiso: "Permiso" };
 
 function InsigniaOrigen({ caso, origen }: { caso: Dato; origen?: OrigenPrueba }) {
@@ -337,6 +355,7 @@ function Pruebas({ a, origenes, cobertura }: { a: Dato; origenes: Record<string,
   return (
     <>
       <Parrafo titulo="Enfoque" valor={a.enfoque} />
+      <Parrafo titulo="Hora base de las pruebas" valor={a.hora_base} />
       <Bloque titulo="Cobertura" vacio={cobertura.length === 0}>
         <div className="envoltura-tabla">
           <table className="tabla tabla-cobertura">
@@ -386,7 +405,7 @@ function Pruebas({ a, origenes, cobertura }: { a: Dato; origenes: Record<string,
                 <code>{texto(c.id)}</code> <strong>{texto(c.nombre)}</strong>
                 <span className="secundario pequeno">
                   {" "}
-                  · {texto(c.tipo) || "unitaria"} · {CLASE_PRUEBA[texto(c.clase)] ?? texto(c.clase)}
+                  · {TIPO_PRUEBA[texto(c.tipo)] ?? (texto(c.tipo) || "unitaria")} · {CLASE_PRUEBA[texto(c.clase)] ?? texto(c.clase)}
                   {c.componente ? ` · ${texto(c.componente)}` : ""}
                 </span>
               </div>

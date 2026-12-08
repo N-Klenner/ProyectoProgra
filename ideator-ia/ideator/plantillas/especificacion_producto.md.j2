@@ -12,9 +12,9 @@
 - Las reglas de negocio y la autorización se aplican en el **backend**; la interfaz nunca es la única barrera.
 - Si encuentras un vacío, elige la opción más simple coherente con este documento y regístrala en la sección "Supuestos de implementación" del README.
 - Si un dato externo no está especificado (cómo se obtiene, su dirección, credenciales, permisos), no lo inventes: implementa un adaptador con los datos de ejemplo de `pruebas.md`, déjalo señalado en el README y sigue con lo demás.
-- Si una decisión de la sección 15 contradice un texto anterior de este documento (por ejemplo, el mensaje de una pantalla), gana la decisión de la sección 15.
-- Las respuestas del equipo (sección 16) mandan sobre cualquier supuesto: si un supuesto dice otra cosa que una respuesta, vale la respuesta.
-- Los códigos P-0xx que aparezcan en los documentos son respuestas del equipo: están en la sección 16.
+- Cada decisión aparece en su versión vigente: lo que se reemplazó durante la definición ya no está en estos documentos. ThinkIT revisó antes de generar que no queden valores, permisos ni códigos de respuesta distintos para lo mismo.
+- Orden de prioridad si aun así dos textos no coinciden: 1) las decisiones del equipo (sección 16), 2) el cuerpo de este documento (secciones 1 a 14), 3) los supuestos (sección 15). Un supuesto nunca anula el cuerpo ni una decisión.
+- Los códigos P-0xx que aparezcan en los documentos son decisiones del equipo: están en la sección 16.
 
 ## 1. Resumen
 
@@ -48,10 +48,10 @@
 
 **Plataformas:** {{ producto.plataformas | join(", ") }}
 
-**Incluye**
+**Incluye** (P0 = núcleo que debe funcionar y probarse; P1 = ampliación opcional; Simulación e Ilustrativo no son funciones reales)
 
 {% for item in producto.mvp_incluye %}
-- {{ item }}
+- **{{ rotulo_alcance(item) }}** · {{ item | sin_rotulo }}
 {% endfor %}
 
 **Fuera de alcance**
@@ -60,11 +60,21 @@
 - {{ item }}
 {% endfor %}
 
-## 6. Recorrido principal
+## 6. Recorrido principal y casos de uso
 
 {% for paso in producto.recorrido_principal | sin_numeracion %}
 {{ loop.index }}. {{ paso }}
 {% endfor %}
+{% if frontend.casos_uso %}
+
+**Casos de uso**
+
+| ID | Caso de uso | Actor | Precondición | Pasos | Resultado | RF |
+| --- | --- | --- | --- | --- | --- | --- |
+{% for cu in frontend.casos_uso %}
+| {{ cu.id | celda }} | {{ cu.nombre | celda }} | {{ cu.actor | celda }} | {{ cu.precondicion | celda }} | {% for paso in cu.pasos | sin_numeracion %}{{ loop.index }}. {{ paso | celda }}{% if not loop.last %}<br>{% endif %}{% endfor %} | {{ cu.resultado | celda }} | {{ cu.requisitos | join(", ") }} |
+{% endfor %}
+{% endif %}
 
 ## 7. Requisitos funcionales
 
@@ -203,6 +213,26 @@ Restricciones: {{ e.restricciones | join("; ") }}
 {% for o in api.convenciones.otras %}
 - {{ o }}
 {% endfor %}
+{% if errores_comunes.filas %}
+
+### Errores comunes
+
+Valen para cada endpoint indicado aunque su tabla no los repita. Cada endpoint los nombra en su línea «Errores comunes»; su tabla trae solo sus respuestas propias.
+
+| Código | Cuándo | Código de error | Aplica a |
+| --- | --- | --- | --- |
+{% for e in errores_comunes.filas %}
+| {{ e.codigo }} | {{ e.cuando | celda }} | {{ e.codigo_error | celda }} | {{ e.aplica | celda }} |
+{% endfor %}
+{% for e in errores_comunes.filas if e.ejemplo %}
+
+Ejemplo {{ e.codigo }}{% if e.codigo_error %} {{ e.codigo_error }}{% endif %}:
+
+```json
+{{ e.ejemplo }}
+```
+{% endfor %}
+{% endif %}
 
 {% for ep in api.endpoints %}
 ### {{ ep.id }} · {{ ep.metodo }} {{ ep.ruta }}
@@ -214,6 +244,9 @@ Restricciones: {{ e.restricciones | join("; ") }}
 - **Autenticación:** {{ "requerida" if ep.requiere_autenticacion else "no requerida" }}
 {% if ep.roles %}
 - **Roles autorizados:** {{ ep.roles | join(", ") }}
+{% endif %}
+{% if comunes_del_endpoint(ep, errores_comunes) %}
+- **Errores comunes:** {{ comunes_del_endpoint(ep, errores_comunes) }} (ver Convenciones)
 {% endif %}
 
 {% if ep.parametros %}
@@ -232,12 +265,13 @@ Cuerpo de la solicitud:
 ```
 {% endif %}
 
+{% set propias = respuestas_propias(ep, errores_comunes) %}
 | Código | Cuándo | Código de error |
 | --- | --- | --- |
-{% for r in ep.respuestas %}
+{% for r in propias %}
 | {{ r.codigo }} | {{ r.cuando | celda }} | {{ r.codigo_error | celda }} |
 {% endfor %}
-{% for r in ep.respuestas if r.ejemplo and ejemplo_valido(r.ejemplo) %}
+{% for r in propias if r.ejemplo and ejemplo_valido(r.ejemplo) %}
 
 Ejemplo {{ r.codigo }}:
 
@@ -304,11 +338,13 @@ Boceto (armado con los componentes y acciones de la pantalla):
 
 ## 14. Matriz de trazabilidad
 
-| RF | Endpoints | Pantallas | Entidades | Pruebas |
-| --- | --- | --- | --- | --- |
+| RF | Casos de uso | Endpoints | Pantallas | Entidades | Pruebas |
+| --- | --- | --- | --- | --- | --- |
 {% for t in trazabilidad %}
-| {{ t.rf }} | {{ t.endpoints }} | {{ t.pantallas }} | {{ t.entidades }} | {{ t.pruebas }} |
+| {{ t.rf }} | {{ t.casos_uso }} | {{ t.endpoints }} | {{ t.pantallas }} | {{ t.entidades }} | {{ t.pruebas }} |
 {% endfor %}
+
+La columna Pruebas lista todas las pruebas de `pruebas.md` que verifican el requisito: las que lo citan y las de sus endpoints y pantallas. El detalle por criterio de aceptación está en la sección 2 de `pruebas.md`.
 
 ## 15. Supuestos, decisiones y riesgos
 
@@ -337,7 +373,7 @@ Boceto (armado con los componentes y acciones de la pantalla):
 {% endif %}
 {% if decisiones_revision or revision.decisiones_finales %}
 
-**Decisiones tomadas en la revisión final**
+**Decisiones de la revisión final**
 
 {% for d in decisiones_revision %}
 - {{ d.pregunta }} → {{ d.respuesta }}
@@ -356,11 +392,11 @@ Boceto (armado con los componentes y acciones de la pantalla):
 {% endfor %}
 {% if respuestas_equipo %}
 
-## 16. Respuestas del equipo
+## 16. Decisiones del equipo
 
-Lo que el equipo respondió durante la conversación. Los códigos P-0xx que citan las pruebas y la arquitectura son estas respuestas.
+Lo que decidió el equipo, en su versión vigente. Los códigos P-0xx que citan las pruebas y la arquitectura son estas decisiones.
 
 {% for r in respuestas_equipo %}
-- **{{ r.id }}** · {{ r.pregunta }} → {{ r.respuesta }}
+- **{{ r.id }}** · {% if r.pregunta %}{{ r.pregunta }} → {% endif %}{{ r.respuesta }}
 {% endfor %}
 {% endif %}

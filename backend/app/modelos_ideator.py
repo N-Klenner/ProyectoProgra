@@ -19,6 +19,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -106,6 +107,7 @@ class Pregunta(Base):
     origen: Mapped[str] = mapped_column(String(20), default="ia")
     estado: Mapped[str] = mapped_column(String(12), default="abierta")
     respuesta: Mapped[str | None] = mapped_column(Text)
+    decision: Mapped[str | None] = mapped_column(Text)  # T180: lo decidido en una frase (migración 0010)
     respondida_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("usuario.id", ondelete="SET NULL"))
     creada_en: Mapped[datetime] = mapped_column(Fecha, default=ahora)
     respondida_en: Mapped[datetime | None] = mapped_column(Fecha)
@@ -123,6 +125,9 @@ class Supuesto(Base):
     codigo: Mapped[str] = mapped_column(String(10))  # S-001
     etapa: Mapped[str] = mapped_column(String(20))
     texto: Mapped[str] = mapped_column(Text)
+    # T180 (migración 0010): un supuesto retirado no va al contexto de la IA ni a los documentos.
+    vigente: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    reemplazado_por: Mapped[str | None] = mapped_column(String(10))
     creado_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("usuario.id", ondelete="SET NULL"))
     creado_en: Mapped[datetime] = mapped_column(Fecha, default=ahora)
 

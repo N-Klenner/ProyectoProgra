@@ -75,6 +75,12 @@ def agregar_etapa_pruebas(datos: dict) -> dict:
     return datos
 
 
+def _codigo_supuesto(texto: str | None) -> int | None:
+    """«S-012», «s-12» o «S12» → 12."""
+    m = re.fullmatch(r"\s*S-?0*(\d+)\s*", str(texto or ""), re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
 def slug(texto: str) -> str:
     base = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
     base = re.sub(r"[^a-zA-Z0-9]+", "-", base).strip("-").lower()
@@ -153,8 +159,41 @@ class Proyecto(Base):
         self.preguntas.append(pregunta)
         return pregunta
 
-    def agregar_supuesto(self, etapa: Etapa, texto: str) -> Supuesto:
+    def supuestos_vigentes(self, etapa: Etapa | None = None) -> list[Supuesto]:
+        """T180: los supuestos que siguen valiendo (los retirados quedan solo como historial)."""
+        return [s for s in self.supuestos if s.vigente and (etapa is None or s.etapa == etapa)]
+
+    def supuesto(self, id_supuesto: str) -> Supuesto | None:
+        clave = _codigo_supuesto(id_supuesto)
+        return next((s for s in self.supuestos if _codigo_supuesto(s.id) == clave), None) if clave else None
+
+    def retirar_supuesto(self, id_supuesto: str, reemplazado_por: str | None = None, motivo: str = "") -> Supuesto | None:
+        """T180: marca un supuesto como no vigente. Devuelve None si no existe o ya estaba retirado."""
+        supuesto = self.supuesto(id_supuesto)
+        if supuesto is None or not supuesto.vigente:
+            return None
+        supuesto.vigente = False
+        supuesto.reemplazado_por = reemplazado_por
+        detalle = f"{supuesto.id}" + (f" (lo reemplaza {reemplazado_por})" if reemplazado_por else "") + (f": {motivo}" if motivo else "")
+        self.registrar("supuesto_retirado", detalle[:300], supuesto.etapa)
+        return supuesto
+
+    def agregar_supuesto(self, etapa: Etapa, texto: str) -> Supuesto | None:
+        """Agrega un supuesto. T180: antes solo crecían (192 en el caso Salud Familiar, algunos repetidos 3 o 4 veces,
+        y los viejos contradecían a los nuevos). Ahora, si ya hay uno vigente que dice lo mismo con las mismas
+        palabras, no se agrega (devuelve None); si dice casi lo mismo con otras palabras, el nuevo lo reemplaza."""
+        from ideator.orquestador.documentos import mismo_supuesto, mismo_texto
+
+        texto = (texto or "").strip()
+        if not texto:
+            return None
+        vigentes = self.supuestos_vigentes()
+        if any(mismo_texto(texto, s.texto) for s in vigentes):
+            return None
         supuesto = Supuesto(id=f"S-{len(self.supuestos) + 1:03d}", etapa=etapa, texto=texto)
+        for anterior in vigentes:
+            if mismo_supuesto(texto, anterior.texto):
+                self.retirar_supuesto(anterior.id, reemplazado_por=supuesto.id, motivo="dice lo mismo que el nuevo")
         self.supuestos.append(supuesto)
         return supuesto
 

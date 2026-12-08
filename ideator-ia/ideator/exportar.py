@@ -10,6 +10,7 @@ Mermaid, el docker-compose y la matriz de trazabilidad se calculan en código.
 from __future__ import annotations
 
 import json
+import math
 import re
 import textwrap
 from datetime import date
@@ -570,26 +571,144 @@ def puesta_en_marcha(arq: ArtefactoArquitectura, api: ArtefactoApi, pruebas) -> 
     }
 
 
+_NUMERO_ID = re.compile(r"^(?P<pre>[A-Za-z]+-)(?P<n>\d+)$")
+
+
+def rangos_de_ids(ids: list[str]) -> str:
+    """T184: «PR-001, PR-002, PR-003, PR-007» → «PR-001–PR-003, PR-007». Ordena por número; los raros van al final."""
+    numerados, otros = [], []
+    for ident in dict.fromkeys(ids):
+        m = _NUMERO_ID.match(ident.strip())
+        (numerados.append((m.group("pre"), int(m.group("n")), ident.strip())) if m else otros.append(ident))
+    numerados.sort()
+    partes: list[str] = []
+    i = 0
+    while i < len(numerados):
+        j = i
+        while j + 1 < len(numerados) and numerados[j + 1][0] == numerados[i][0] and numerados[j + 1][1] == numerados[j][1] + 1:
+            j += 1
+        if j - i >= 2:
+            partes.append(f"{numerados[i][2]}–{numerados[j][2]}")
+        else:
+            partes.extend(n[2] for n in numerados[i : j + 1])
+        i = j + 1
+    return ", ".join(partes + otros)
+
+
 def trazabilidad(
-    producto: ArtefactoProducto, api: ArtefactoApi, frontend: ArtefactoFrontend, pruebas: list | None = None
+    producto: ArtefactoProducto,
+    api: ArtefactoApi,
+    frontend: ArtefactoFrontend,
+    pruebas: list | None = None,
+    cobertura_rf: dict[str, list[str]] | None = None,
 ) -> list[dict]:
-    """Por cada RF: endpoints, pantallas, entidades y (T94) las pruebas que lo verifican."""
+    """Por cada RF: casos de uso, endpoints, pantallas, entidades y (T94) las pruebas que lo verifican.
+
+    T184: antes la columna Pruebas solo listaba las que tenían el RF como origen (en Salud Familiar, 3 de ~50 para
+    RF-01). Ahora lista todas: las que lo citan, las de sus endpoints (las mismas que cuenta la cobertura de
+    `pruebas.md`) y las de sus pantallas, en rangos.
+    """
     filas = []
     for rf in producto.requisitos_funcionales:
         endpoints = [ep for ep in api.endpoints if rf.id in ep.requisitos]
         ids_ep = {ep.id for ep in endpoints}
         pantallas = [p.id for p in frontend.pantallas if any(a.endpoint in ids_ep for a in p.acciones if a.endpoint)]
         entidades = sorted({e for ep in endpoints for e in ep.entidades})
+        casos_uso = [cu.id for cu in frontend.casos_uso if rf.id.upper() in {r.strip().upper() for r in cu.requisitos}]
+        propios = {rf.id.upper(), *(e.upper() for e in ids_ep), *(p.upper() for p in pantallas)}
+        ids_pruebas = list((cobertura_rf or {}).get(rf.id, []))
+        ids_pruebas += [c.id for c in pruebas or [] if c.origen.strip().upper() in propios]
         filas.append(
             {
                 "rf": rf.id,
+                "casos_uso": ", ".join(casos_uso) or "—",
                 "endpoints": ", ".join(ep.id for ep in endpoints) or "—",
                 "pantallas": ", ".join(pantallas) or "—",
                 "entidades": ", ".join(entidades) or "—",
-                "pruebas": ", ".join(c.id for c in pruebas or [] if c.origen.strip().upper() == rf.id.upper()) or "—",
+                "pruebas": rangos_de_ids(ids_pruebas) or "—",
             }
         )
     return filas
+
+
+# T185: los errores que se repiten en muchos endpoints (400 de validación, 401 sin sesión, 404 genérico, 500) se
+# escribían en cada uno: en Salud Familiar eran ~250 filas iguales. Ahora van una vez en Convenciones y cada endpoint
+# los nombra en una línea; su tabla trae solo sus respuestas propias.
+_SIN_CODIGO_PROPIO = {401, 429, 500, 502, 503}
+MIN_ENDPOINTS_COMUN = 3
+PROPORCION_COMUN = 0.3
+
+
+def _clave_error(r) -> tuple[int, str] | None:
+    if r.codigo < 400:
+        return None
+    if (r.codigo_error or "").strip():
+        return (r.codigo, r.codigo_error.strip().upper())
+    return (r.codigo, "") if r.codigo in _SIN_CODIGO_PROPIO else None
+
+
+def errores_comunes(api: ArtefactoApi) -> dict:
+    """Errores que comparten muchos endpoints: {"filas": [...], "claves": {ep_id: set de claves}}."""
+    usos: dict[tuple[int, str], list] = {}
+    for ep in api.endpoints:
+        for r in ep.respuestas:
+            clave = _clave_error(r)
+            if clave is not None and ep.id not in [e.id for e, _ in usos.get(clave, [])]:
+                usos.setdefault(clave, []).append((ep, r))
+    total = len(api.endpoints)
+    minimo = max(MIN_ENDPOINTS_COMUN, math.ceil(total * PROPORCION_COMUN))
+    filas, claves = [], {}
+    for clave, lista in sorted(usos.items()):
+        if len(lista) < minimo:
+            continue
+        ids = [ep.id for ep, _ in lista]
+        con_sesion = [ep.id for ep in api.endpoints if ep.requiere_autenticacion]
+        if len(ids) == total:
+            aplica = "Todos los endpoints"
+        elif con_sesion and sorted(ids) == sorted(con_sesion):
+            aplica = "Todos los que requieren autenticación"
+        else:
+            aplica = rangos_de_ids(ids)
+        cuandos = [r.cuando.strip() for _, r in lista if r.cuando.strip()]
+        cuando = max(set(cuandos), key=lambda c: (cuandos.count(c), -len(c))) if cuandos else ""
+        ejemplo = next((r.ejemplo for _, r in lista if r.ejemplo and json_valido(r.ejemplo)), None)
+        filas.append({"codigo": clave[0], "codigo_error": clave[1] or "", "cuando": cuando, "aplica": aplica, "ejemplo": ejemplo})
+        for ep_id in ids:
+            claves.setdefault(ep_id, set()).add(clave)
+    return {"filas": filas, "claves": claves}
+
+
+def respuestas_propias(ep, comunes: dict) -> list:
+    """Las respuestas del endpoint que no están en los errores comunes."""
+    suyas = comunes["claves"].get(ep.id, set())
+    return [r for r in ep.respuestas if _clave_error(r) not in suyas]
+
+
+def comunes_del_endpoint(ep, comunes: dict) -> str:
+    suyas = sorted(comunes["claves"].get(ep.id, set()))
+    return ", ".join(f"{c} {e}".strip() for c, e in suyas)
+
+
+_ROTULO = re.compile(r"^\s*[\[(]?\s*(?P<r>P[0-3])\s*[\])]?\s*(?:[:·\-–—]\s*)?", re.IGNORECASE)
+
+
+def rotulo_alcance(item: str) -> str:
+    """T184: el rótulo de una línea del alcance: P0 (núcleo), P1 (ampliación), Simulación o Ilustrativo."""
+    m = _ROTULO.match(item or "")
+    if m:
+        return m.group("r").upper()
+    plano = (item or "").lower()
+    if re.search(r"simulad|simulaci[oó]n", plano):
+        return "Simulación"
+    if re.search(r"ilustrativ|maqueta|demostrativ|visi[oó]n futura", plano):
+        return "Ilustrativo"
+    if re.search(r"\bp1\b|opcional|ampliaci[oó]n", plano):
+        return "P1"
+    return "P0"
+
+
+def sin_rotulo(item: str) -> str:
+    return _ROTULO.sub("", item or "", count=1)
 
 
 # ---------------------------------------------------------------------------
@@ -622,6 +741,10 @@ def _entorno() -> Environment:
     entorno.globals["ejemplo_valido"] = json_valido  # T117
     entorno.globals["boceto_pantalla"] = boceto_pantalla
     entorno.globals["registros_legibles"] = registros_legibles
+    entorno.globals["rotulo_alcance"] = rotulo_alcance  # T184
+    entorno.globals["respuestas_propias"] = respuestas_propias  # T185
+    entorno.globals["comunes_del_endpoint"] = comunes_del_endpoint  # T185
+    entorno.filters["sin_rotulo"] = sin_rotulo  # T184
     return entorno
 
 
@@ -641,6 +764,42 @@ def _sin_repetidos(textos: list[str]) -> list[str]:
     return salida
 
 
+_VALE = re.compile(r"^\s*(?:vale lo (?:nuevo|anterior)|se mantiene lo anterior)\b[^:]*:\s*", re.IGNORECASE)
+_CITA_P = re.compile(r"\bP-\d{3}\b")
+
+
+def decision_del_equipo(pregunta) -> str:
+    """T180: lo que quedó decidido en una pregunta, sin las palabras de la conversación. Primero la frase que escribió
+    la IA al registrarla (`Pregunta.decision`); si no hay, la respuesta sin «Vale lo nuevo (…):» y en una línea."""
+    texto = (pregunta.decision or "").strip() or _VALE.sub("", pregunta.respuesta or "").strip()
+    texto = " ".join(texto.split())
+    if len(texto) > 400:
+        corte = texto.rfind(". ", 0, 400)
+        texto = texto[: corte + 1] if corte > 120 else texto[:400].rstrip() + "…"
+    return texto
+
+
+def decisiones_del_equipo(proyecto: Proyecto, pruebas_verificadas: list) -> list[dict]:
+    """T180: la sección 16 («Decisiones del equipo»). Una línea por pregunta respondida, con la decisión y no la
+    conversación. Una contradicción resuelta solo va si algún documento la cita (su efecto ya está en el cuerpo)."""
+    citadas = {str(c.origen).upper() for c in pruebas_verificadas}
+    for etapa in proyecto.etapas:
+        citadas.update(_CITA_P.findall(json.dumps(proyecto.etapas[etapa].artefacto, ensure_ascii=False)))
+    salida = []
+    for p in proyecto.preguntas:
+        if p.estado != EstadoPregunta.RESPONDIDA or not p.respuesta or p.respuesta.startswith(RESPUESTAS_AUTOMATICAS):
+            continue
+        if p.origen == "contradiccion" and p.id.upper() not in citadas:
+            continue
+        decision = decision_del_equipo(p)
+        if not decision:
+            continue
+        # Sin la frase de la IA, la respuesta corta («Sí», «La segunda») solo se entiende con la pregunta.
+        tema = "" if (p.decision or "").strip() else re.sub(r"^Contradicción:\s*", "", p.texto).strip()
+        salida.append({"id": p.id, "pregunta": tema, "respuesta": decision})
+    return salida
+
+
 def contexto_plantillas(proyecto: Proyecto) -> dict:
     producto = proyecto.artefacto(Etapa.PRODUCTO)
     datos = proyecto.artefacto(Etapa.DATOS)
@@ -655,34 +814,35 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
     nombre = producto.nombre_producto or proyecto.nombre
     # T117: solo es una «decisión» lo que el equipo respondió. Las preguntas que nadie respondió y se cerraron
     # al generar van aparte, como supuestos; antes salían como «Decisiones» con «Sin respuesta al generar».
+    # T180: en la sección 15 solo van las decisiones de la auditoría final. Las contradicciones resueltas ya quedaron
+    # aplicadas en el cuerpo: listarlas («antes decía X → vale lo nuevo») obligaba a la IA implementadora a leer el
+    # historial y resolver precedencias.
     decisiones = [
-        {"pregunta": p.texto, "respuesta": p.respuesta}
+        {"pregunta": p.texto, "respuesta": decision_del_equipo(p)}
         for p in proyecto.preguntas
-        if p.respuesta and p.origen in ("preparacion", "contradiccion") and not p.respuesta.startswith(RESPUESTAS_AUTOMATICAS)
+        if p.respuesta and p.origen == "preparacion" and not p.respuesta.startswith(RESPUESTAS_AUTOMATICAS)
     ]
-    respuestas_equipo = [
-        {"id": p.id, "pregunta": p.texto, "respuesta": p.respuesta}
-        for p in proyecto.preguntas
-        if p.estado == EstadoPregunta.RESPONDIDA and p.respuesta and not p.respuesta.startswith(RESPUESTAS_AUTOMATICAS)
-    ]
+    respuestas_equipo = decisiones_del_equipo(proyecto, verificadas)
     # T137 (error 9): sin repetidos con otras palabras, sin los que nombran columnas que ya no existen y con la
     # referencia a la respuesta del equipo que trata lo mismo (ver orquestador/documentos.py).
     from ideator.orquestador.documentos import supuestos_para_documento
 
+    vigentes = proyecto.supuestos_vigentes()  # T180: los retirados no van a los documentos
     supuestos_diseno = supuestos_para_documento(
-        proyecto, [s.texto for s in proyecto.supuestos if s.etapa in ETAPAS_DE_LA_ESPECIFICACION]
+        proyecto, [s.texto for s in vigentes if s.etapa in ETAPAS_DE_LA_ESPECIFICACION]
     )
     supuestos_revision = supuestos_para_documento(
         proyecto,
-        [s.texto for s in proyecto.supuestos if s.etapa == Etapa.REVISION and not s.texto.startswith(MARCA_SIN_RESPUESTA)],
+        [s.texto for s in vigentes if s.etapa == Etapa.REVISION and not s.texto.startswith(MARCA_SIN_RESPUESTA)],
     )
     supuestos_arquitectura = supuestos_para_documento(
-        proyecto, [s.texto for s in proyecto.supuestos if s.etapa == Etapa.ARQUITECTURA]
+        proyecto, [s.texto for s in vigentes if s.etapa == Etapa.ARQUITECTURA]
     )
     supuestos_sin_respuesta = _sin_repetidos(
-        [s.texto for s in proyecto.supuestos if s.texto.startswith(MARCA_SIN_RESPUESTA)]
+        [s.texto for s in vigentes if s.texto.startswith(MARCA_SIN_RESPUESTA)]
     )
-    supuestos_pruebas = supuestos_para_documento(proyecto, [s.texto for s in proyecto.supuestos if s.etapa == Etapa.PRUEBAS])
+    supuestos_pruebas = supuestos_para_documento(proyecto, [s.texto for s in vigentes if s.etapa == Etapa.PRUEBAS])
+    cobertura_total = cobertura(proyecto)
     return {
         "nombre": nombre,
         "fecha": date.today().isoformat(),
@@ -693,7 +853,7 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
         "arq": arquitectura,
         "arq_base": arquitectura_por_id(arquitectura.arquitectura_base),
         "revision": revision,
-        "supuestos": proyecto.supuestos,
+        "supuestos": vigentes,
         "supuestos_diseno": supuestos_diseno,
         "supuestos_revision": supuestos_revision,
         "supuestos_sin_respuesta": supuestos_sin_respuesta,
@@ -708,12 +868,15 @@ def contexto_plantillas(proyecto: Proyecto) -> dict:
         "mermaid_comp": mermaid_componentes(arquitectura),
         "compose": docker_compose(arquitectura),
         "arranque": puesta_en_marcha(arquitectura, api, pruebas),  # T136
-        "trazabilidad": trazabilidad(producto, api, frontend, verificadas),
+        "trazabilidad": trazabilidad(
+            producto, api, frontend, verificadas, {c.id: c.pruebas for c in cobertura_total if c.tipo == "requisito"}
+        ),
         "pruebas": pruebas,
         "pruebas_verificadas": verificadas,
         "pruebas_sin_origen": [c.id for c in pruebas.casos if c not in verificadas],
         "origenes": origenes,
-        "cobertura": cobertura(proyecto),
+        "cobertura": cobertura_total,
+        "errores_comunes": errores_comunes(api),
         "Etapa": Etapa,
     }
 

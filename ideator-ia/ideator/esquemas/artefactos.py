@@ -332,11 +332,31 @@ class Navegacion(Base):
     disparador: str
 
 
+class CasoUso(Base):
+    """T184: un caso de uso (CU) completo, de punta a punta, como lo vive un actor en las pantallas."""
+
+    id: str = Field(description="Identificador estable, ej. 'CU-01'.")
+    nombre: str = Field(description="Qué logra el actor, ej. 'Reservar una hora'.")
+    actor: str = Field(default="", description="Tipo de usuario (U-xx o su nombre) que lo inicia.")
+    precondicion: str = Field(default="", description="Qué debe ser cierto antes de empezar (sesión, datos que ya existen).")
+    pasos: list[str] = Field(default_factory=list, description="Pasos en orden, nombrando la pantalla (PANT-xx) de cada uno.")
+    resultado: str = Field(default="", description="Qué queda hecho o guardado al terminar.")
+    requisitos: list[str] = Field(default_factory=list, description="RF que cubre, ej. ['RF-01', 'RF-03'].")
+    pantallas: list[str] = Field(default_factory=list, description="PANT que recorre, en orden.")
+
+
 class ArtefactoFrontend(Base):
     plataforma: str | None = None
     pantallas: list[Pantalla] = Field(default_factory=list)
     navegacion: list[Navegacion] = Field(default_factory=list)
     formatos: list[str] = Field(default_factory=list, description="Formatos de texto: montos, fechas, distancias.")
+    casos_uso: list[CasoUso] = Field(
+        default_factory=list,
+        description=(
+            "T184: casos de uso CU-01, CU-02…: uno por cada objetivo de un actor (todo RF queda en al menos uno), con "
+            "actor, precondición, pasos por pantalla y resultado."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -347,10 +367,25 @@ class ArtefactoFrontend(Base):
 class CasoPrueba(Base):
     id: str = Field(description="Identificador estable, ej. 'PR-01'.")
     nombre: str = Field(description="Qué verifica, en una frase, ej. 'No lista sucursales sin stock'.")
-    tipo: Literal["unitaria", "funcional"] = Field(
+    tipo: Literal["unitaria", "integracion", "funcional"] = Field(
         default="unitaria",
-        description="'unitaria': una regla o cálculo aislado. 'funcional': un caso de uso completo desde la pantalla o la API.",
+        description=(
+            "'unitaria': una regla o cálculo aislado. 'integracion' (T182): dos partes reales que cooperan (API + base "
+            "de datos, permisos + archivos, tarea programada + datos guardados, reintento + restricción única). "
+            "'funcional': un caso de uso completo desde la pantalla o la API."
+        ),
     )
+
+    @field_validator("tipo", mode="before")
+    @classmethod
+    def _tipo_sin_tilde(cls, valor):
+        # «integración», «Integracion», «e2e»… → los tres tipos que conoce ThinkIT.
+        texto = str(valor or "").strip().lower()
+        if texto.startswith("integra"):
+            return "integracion"
+        if texto in ("e2e", "end-to-end", "extremo a extremo", "aceptacion", "aceptación"):
+            return "funcional"
+        return texto or "unitaria"
     clase: Literal["normal", "borde", "error", "permiso"] = Field(
         default="normal",
         description=(
@@ -399,7 +434,17 @@ class ConjuntoDatos(Base):
 
 class ArtefactoPruebas(Base):
     enfoque: str | None = Field(
-        default=None, description="En 2 a 4 frases: qué se cubre con pruebas unitarias y qué con funcionales."
+        default=None,
+        description="En 2 a 4 frases: qué se cubre con pruebas unitarias, qué con integración y qué con funcionales.",
+    )
+    # T182: en Salud Familiar quedaron dos horas base (2026-05-20 en un supuesto viejo y 2026-12-03 en los datos). Una
+    # sola, declarada aquí, y cada prueba que necesita otra la fija en su «dado».
+    hora_base: str | None = Field(
+        default=None,
+        description=(
+            "La hora simulada común de TODAS las pruebas, en ISO 8601 con zona (ej. '2026-12-03T09:00:00-03:00'). "
+            "Las fechas de 'datos_prueba' se escriben pensando en ella. Una prueba que necesita otra hora la fija en su 'dado'."
+        ),
     )
     casos: list[CasoPrueba] = Field(
         default_factory=list,
@@ -415,6 +460,7 @@ class BasePruebas(Base):
     """T139: la primera llamada de la propuesta por partes: el enfoque y los datos, sin las pruebas."""
 
     enfoque: str | None = ArtefactoPruebas.model_fields["enfoque"]
+    hora_base: str | None = ArtefactoPruebas.model_fields["hora_base"]
     datos_prueba: list[ConjuntoDatos] = ArtefactoPruebas.model_fields["datos_prueba"]
 
 
@@ -504,6 +550,21 @@ class ArtefactoArquitectura(Base):
     variables_entorno: list[VariableEntorno] = Field(default_factory=list)
     ambientes: list[Ambiente] = Field(default_factory=list)
     observabilidad: list[str] = Field(default_factory=list, description="Logs, métricas, trazas, health checks.")
+    compatibilidad: list[str] = Field(
+        default_factory=list,
+        description=(
+            "T184: dispositivos, sistemas y navegadores compatibles con versión mínima (ej. 'iOS 16 o superior', "
+            "'Android 10 (API 29) o superior', 'Chrome, Edge y Firefox: las 2 últimas versiones', 'Safari 16.4+') y "
+            "sus limitaciones reales (notificaciones, sin conexión)."
+        ),
+    )
+    eliminacion_datos: list[str] = Field(
+        default_factory=list,
+        description=(
+            "T184: cómo se eliminan los datos: quién lo pide y quién lo ejecuta, qué pasa con los originales (archivos), "
+            "con los datos derivados, con la auditoría y con los respaldos, y en qué plazo."
+        ),
+    )
     estructura_repositorio: list[RutaRepositorio] = Field(
         default_factory=list,
         description=(

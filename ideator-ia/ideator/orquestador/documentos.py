@@ -48,14 +48,28 @@ def _parecido(a: set[str], b: set[str]) -> float:
 REPETIDO = 0.6
 
 
+def _clave_supuesto(texto: str) -> set[str]:
+    cuerpo = texto.split(":", 1)[1] if ":" in texto[:60] else texto  # «Logs de error: Se asume…» compara el cuerpo
+    return _raices(cuerpo) or _raices(texto)
+
+
+def mismo_texto(a: str, b: str) -> bool:
+    """T180: el mismo texto salvo mayúsculas, espacios y puntuación."""
+    return re.sub(r"\W+", " ", (a or "").lower()).strip() == re.sub(r"\W+", " ", (b or "").lower()).strip()
+
+
+def mismo_supuesto(a: str, b: str) -> bool:
+    """T180: dos supuestos que dicen lo mismo con otras palabras (el criterio de `sin_repetidos`)."""
+    return _parecido(_clave_supuesto(a), _clave_supuesto(b)) >= REPETIDO
+
+
 def sin_repetidos(textos: list[str]) -> list[str]:
     """Quita los supuestos que dicen lo mismo que uno anterior, aunque con otras palabras (se queda el más reciente,
     que es el que refleja lo último que se decidió)."""
     salida: list[str] = []
     claves: list[set[str]] = []
     for texto in reversed(textos):
-        cuerpo = texto.split(":", 1)[1] if ":" in texto[:60] else texto  # «Logs de error: Se asume…» compara el cuerpo
-        clave = _raices(cuerpo) or _raices(texto)
+        clave = _clave_supuesto(texto)
         if any(_parecido(clave, otra) >= REPETIDO for otra in claves):
             continue
         claves.append(clave)
@@ -103,35 +117,51 @@ def respuestas_del_mismo_tema(texto: str, respuestas: list) -> list[str]:
     return salida
 
 
+# T180: frases que hablan de la conversación y no del producto. En el caso Salud Familiar quedaron en la sección 15
+# «Esta entrega cubre solo RF-03 y RF-04, como se pidió» o «en la etapa de requisitos…»: la IA implementadora no
+# sabe qué es «esta entrega» y lo lee como una restricción del producto.
+_META_CONVERSACION = re.compile(
+    r"\bcomo (?:se )?(?:pidio|pediste|pidieron|pidio el (?:usuario|equipo|cliente))\b|\besta entrega\b|"
+    r"\ben esta etapa\b|\betapa de (?:requisitos|producto|datos|api|frontend|pruebas|arquitectura|revision)\b|"
+    r"\b(?:el|la) (?:usuari[oa]|cliente) (?:pidio|dijo|aclaro|corrigio)\b|\bvale lo nuevo\b|\bmanda (?:esa|esta) respuesta\b"
+)
+
+
+def habla_de_la_conversacion(texto: str) -> bool:
+    return bool(_META_CONVERSACION.search(normalizar(texto or "")))
+
+
 def supuestos_para_documento(proyecto: Proyecto, textos: list[str]) -> list[str]:
-    """Los supuestos como van en los .md: sin repetidos, sin los que nombran columnas que ya no existen y, si una
-    respuesta del equipo trata lo mismo, con la referencia («manda P-015»)."""
+    """Los supuestos como van en los .md: sin repetidos, sin los que nombran columnas que ya no existen y sin los
+    que hablan de la conversación (T180).
+
+    T180: antes se les agregaba «(Sobre esto respondió el equipo en P-015: si dice otra cosa, manda esa respuesta)».
+    Los evaluadores del caso Salud Familiar lo marcaron como el problema principal: la IA implementadora tenía que
+    resolver la precedencia sola. Ahora un supuesto que choca con lo decidido es un pendiente (ver vigencia.py) y
+    se retira antes de generar; la sección 0 dice que un supuesto nunca anula el cuerpo ni una decisión."""
     modelo = nombres_del_modelo(proyecto)
-    respuestas = respuestas_del_equipo(proyecto)
     salida = []
     for texto in sin_repetidos(textos):
-        if columnas_que_no_existen(texto, modelo):
+        if columnas_que_no_existen(texto, modelo) or habla_de_la_conversacion(texto):
             continue
-        relacionadas = respuestas_del_mismo_tema(texto, respuestas)
-        if relacionadas:
-            texto = f"{texto.rstrip()} (Sobre esto respondió el equipo en {', '.join(relacionadas)}: si dice otra cosa, manda esa respuesta.)"
         salida.append(texto)
     return salida
 
 
 def problemas_supuestos(proyecto: Proyecto) -> list[Hallazgo]:
-    textos = [s.texto for s in proyecto.supuestos]
+    vigentes = proyecto.supuestos_vigentes()
+    textos = [s.texto for s in vigentes]
     salida: list[Hallazgo] = []
     repetidos = len(textos) - len(sin_repetidos(textos))
     if repetidos:
         salida.append(("advertencia", f"Hay {repetidos} supuestos repetidos con otras palabras: en los documentos va uno de cada uno."))
     modelo = nombres_del_modelo(proyecto)
-    for s in proyecto.supuestos:
+    for s in vigentes:
         faltan = columnas_que_no_existen(s.texto, modelo)
         if faltan:
             salida.append(("advertencia", f"{s.id} habla de {', '.join(f'«{f}»' for f in faltan)}, que ya no está en el modelo de datos: no irá en los documentos."))
     respuestas = respuestas_del_equipo(proyecto)
-    for s in proyecto.supuestos:
+    for s in vigentes:
         if ids := respuestas_del_mismo_tema(s.texto, respuestas):
             salida.append(("advertencia", f"{s.id} trata lo mismo que {', '.join(ids)}: revisa que no diga otra cosa que la respuesta del equipo."))
     return salida
@@ -154,7 +184,7 @@ def _textos(valor) -> list[str]:
 
 def textos_del_proyecto(proyecto: Proyecto) -> list[str]:
     etapas = [e for e in proyecto.etapas if e != Etapa.REVISION]
-    return [t for e in etapas for t in _textos(proyecto.etapas[e].artefacto)] + [s.texto for s in proyecto.supuestos]
+    return [t for e in etapas for t in _textos(proyecto.etapas[e].artefacto)] + [s.texto for s in proyecto.supuestos_vigentes()]
 
 
 _MONTO_SIN_SEPARADOR = re.compile(r"\$\s?\d{4,}(?![\d.,])")
@@ -270,7 +300,7 @@ def problemas_servicios_externos(proyecto: Proyecto) -> list[Hallazgo]:
     if proyecto.artefacto(Etapa.PRODUCTO).integraciones:
         return []
     salida: list[Hallazgo] = []
-    for s in proyecto.supuestos:
+    for s in proyecto.supuestos_vigentes():
         if m := _SERVICIO_EXTERNO.search(normalizar(s.texto)):
             salida.append((
                 "advertencia",

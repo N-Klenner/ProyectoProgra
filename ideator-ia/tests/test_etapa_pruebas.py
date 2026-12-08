@@ -208,10 +208,10 @@ def test_mismos_datos_para_el_mismo_origen_es_advertencia():
 def test_documentos_traen_pruebas_y_trazabilidad():
     documentos = renderizar(completar_hasta(Proyecto.nuevo("Farmacias", "x"), Etapa.ARQUITECTURA))
     especificacion, pruebas, arquitectura = documentos["especificacion-producto.md"], documentos["pruebas.md"], documentos["arquitectura.md"]
-    assert "| RF-01 | EP-01 | PANT-01 | cadena | PR-01, PR-02 |" in especificacion
+    assert "| RF-01 | CU-01 | EP-01 | PANT-01 | cadena | PR-01, PR-02 |" in especificacion
     assert "| CB-01 | Sin conexión | Mensaje y reintentar |" in especificacion
     assert "`pruebas.md` trae las pruebas" in especificacion
-    assert "**Origen:** CB-01 (caso borde, decidido por el equipo) · «Sin conexión: Mensaje y reintentar»" in pruebas
+    assert "| CB-01 (equipo): «Sin conexión: Mensaje y reintentar» |" in pruebas  # T185: tabla
     assert '  {"id": 1, "nombre": "Cadena Norte"},' in pruebas
     assert "## 11. Automatización de las pruebas" in arquitectura and "(7 casos, cada uno con su origen)" in arquitectura
 

@@ -120,11 +120,19 @@ FRONTEND = {
         {"desde": "PANT-02", "hacia": "Google Maps", "disparador": "Cómo llegar"},
     ],
     "formatos": ["Precio: $1.990"],
+    "casos_uso": [
+        {
+            "id": "CU-01", "nombre": "Buscar y comparar un medicamento", "actor": "U-01",
+            "precondicion": "Ninguna", "pasos": ["Escribe el nombre en PANT-01", "Ve las sucursales con stock"],
+            "resultado": "Ve las sucursales con stock y su precio", "requisitos": ["RF-01", "RF-02"], "pantallas": ["PANT-01"],
+        }
+    ],
 }
 
 # T94: pruebas con origen verificado (citan textos del PRODUCTO y la API de arriba).
 PRUEBAS = {
     "enfoque": "Unitarias para las reglas de búsqueda y stock; funcionales para buscar y ver una sucursal.",
+    "hora_base": "2026-11-16T10:00:00-03:00",  # T182: una sola hora simulada para todas las pruebas
     "casos": [
         {
             "id": "PR-01", "nombre": "Sugiere desde 3 caracteres", "tipo": "unitaria", "clase": "borde",
@@ -192,6 +200,8 @@ ARQUITECTURA = {
     ],
     "ambientes": [{"nombre": "Desarrollo", "descripcion": "docker compose local"}],
     "observabilidad": ["Logs JSON", "Health check"],
+    "compatibilidad": ["Chrome, Edge y Firefox: las 2 últimas versiones", "Safari 16.4 o superior"],
+    "eliminacion_datos": ["La cuenta se elimina a pedido del usuario en 30 días, respaldos incluidos"],
     # T78: datos que arquitectura.md necesita además de lo anterior
     "stack": [
         {"capa": "Backend", "tecnologia": "Python + FastAPI", "version": "3.12", "librerias": ["SQLAlchemy 2 (ORM)"]},

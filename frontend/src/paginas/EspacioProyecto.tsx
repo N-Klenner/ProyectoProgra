@@ -248,6 +248,15 @@ export function EspacioProyecto() {
     onSuccess: refrescar,
     onError: alFallar,
   });
+  // T180: el equipo descarta un supuesto que quedó obsoleto (antes solo crecían y los viejos llegaban a los .md).
+  const descartarSupuesto = useMutation({
+    mutationFn: (codigo: string) => api.descartarSupuesto(id, codigo),
+    onSuccess: (s) => {
+      avisar(`Supuesto ${s.codigo} descartado: ya no va a los documentos.`, "ok");
+      refrescar();
+    },
+    onError: alFallar,
+  });
   const marcarRequisito = useMutation({
     mutationFn: ({ texto, cumplido, version }: { texto: string; cumplido: boolean; version: number }) =>
       api.marcarRequisito(id, tipo!, texto, cumplido, version),
@@ -747,10 +756,29 @@ export function EspacioProyecto() {
                 {detalle.supuestos.length > 0 && (
                   <section style={{ display: "grid", gap: "0.5rem" }}>
                     <h3>Supuestos de esta etapa</h3>
+                    {puedeEditar && (
+                      <p className="pequeno secundario">
+                        Si uno ya no vale, descártalo: deja de ir a ThinkIT y a los documentos.
+                      </p>
+                    )}
                     <ul className="pequeno" style={{ margin: 0, paddingLeft: "1.1rem" }}>
                       {detalle.supuestos.map((s) => (
                         <li key={s.codigo}>
                           <code>{s.codigo}</code> {s.texto}
+                          {puedeEditar && (
+                            <>
+                              {" "}
+                              <button
+                                type="button"
+                                className="boton boton-texto boton-chico"
+                                disabled={descartarSupuesto.isPending || ocupadoIA}
+                                aria-label={`Descartar ${s.codigo}`}
+                                onClick={() => descartarSupuesto.mutate(s.codigo)}
+                              >
+                                Descartar
+                              </button>
+                            </>
+                          )}
                         </li>
                       ))}
                     </ul>

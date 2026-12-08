@@ -174,6 +174,7 @@ export interface Supuesto {
   codigo: string;
   etapa: TipoEtapa;
   texto: string;
+  vigente?: boolean; // T180
   creado_en: string;
 }
 

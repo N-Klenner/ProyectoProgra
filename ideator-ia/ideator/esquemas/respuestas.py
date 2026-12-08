@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, create_model, field_validator, model_validator
@@ -67,6 +68,25 @@ def rescatar_supuestos(datos):
 
 class ConSupuestos(Base):
     """Base de las respuestas que traen «supuestos_nuevos» (T156)."""
+
+    # T180: los supuestos solo crecían. Ahora la IA retira por su ID («S-012») el que quedó obsoleto o contradice
+    # lo que el cliente decidió, en vez de escribir otro encima.
+    supuestos_retirados: list[str] = Field(
+        default_factory=list,
+        description=(
+            "IDs de 'supuestos' (ej. 'S-012') que ya no valen: el cliente decidió otra cosa, el diseño cambió o "
+            "contradicen lo aprobado. No los repitas en 'supuestos_nuevos'."
+        ),
+    )
+
+    @field_validator("supuestos_retirados", mode="before")
+    @classmethod
+    def _ids_como_lista(cls, valor):
+        if isinstance(valor, str):
+            valor = re.findall(r"S-?\d+", valor, re.IGNORECASE)
+        if not isinstance(valor, list):
+            return []
+        return [str(v.get("id", "") if isinstance(v, dict) else v).strip() for v in valor if v]
 
     @model_validator(mode="before")
     @classmethod
@@ -151,6 +171,18 @@ class ContradiccionDetectada(Base):
     sugerencia: str | None = None
 
 
+class DecisionTomada(Base):
+    """T180: la decisión de una pregunta respondida, en una frase, para la sección 16 de la especificación."""
+
+    pregunta: str = Field(description="ID de la pregunta que el cliente respondió en este mensaje (ej. 'P-012').")
+    decision: str = Field(
+        description=(
+            "Lo que quedó decidido, en UNA frase que se entienda sola sin la pregunta (ej. 'El aviso de reposición "
+            "sale cuando quedan 5 días o menos.'). Sin palabras de la conversación ('como dije', 'yo no pedí eso')."
+        )
+    )
+
+
 class RetiroPregunta(Base):
     id: str = Field(description="ID de una pregunta abierta que ya no hay que hacer.")
     motivo: str = Field(default="", description="En una frase simple, por qué ya no aplica.")
@@ -189,6 +221,10 @@ class RespuestaTurno(ConSupuestos):
     )
     supuestos_nuevos: list[str] = Field(default_factory=list)
     contradicciones: list[ContradiccionDetectada] = Field(default_factory=list)
+    decisiones: list[DecisionTomada] = Field(
+        default_factory=list,
+        description="Por cada pregunta que el cliente respondió en este mensaje, la decisión en una frase.",
+    )
 
     @model_validator(mode="after")
     def _supuestos_como_cambio(self):

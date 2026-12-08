@@ -83,7 +83,7 @@ class Sesion:
         abiertas = len(self.proyecto.preguntas_abiertas())
         consola.rule(
             f"[bold]Etapa {numero} de 6: {NOMBRES_ETAPA[etapa]}[/] · "
-            f"bloqueantes: {bloqueantes} · abiertas: {abiertas} · supuestos: {len(self.proyecto.supuestos)}"
+            f"bloqueantes: {bloqueantes} · abiertas: {abiertas} · supuestos: {len(self.proyecto.supuestos_vigentes())}"
         )
 
     def mostrar_pregunta(self, p: Pregunta) -> None:

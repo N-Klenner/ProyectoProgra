@@ -85,7 +85,7 @@ def test_documentos_contienen_todas_las_secciones(proyecto_completo):
         "## 14. Matriz de trazabilidad",
     ]:
         assert titulo in espec
-    assert "| RF-02 | EP-02 | PANT-02 | stock_sucursal, sucursal |" in espec
+    assert "| RF-02 | CU-01 | EP-02 | PANT-02 | stock_sucursal, sucursal |" in espec
     assert "App móvil con API y procesos programados" in arq
     assert "Una sola instancia de la API" in arq
     assert "{{" not in espec and "{{" not in arq

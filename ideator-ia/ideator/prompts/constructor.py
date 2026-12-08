@@ -101,6 +101,12 @@ MAX_PREGUNTAS_CERRADAS = 40
 MAX_LARGO_RESPUESTA = 300
 
 
+def supuestos_para_la_ia(proyecto: Proyecto) -> list[str]:
+    """T180: solo los vigentes y con su ID («S-012: …»), para que la IA pueda retirar el que quedó obsoleto en
+    «supuestos_retirados». Antes iban todos, también los que contradecían lo último que se decidió."""
+    return [f"{s.id}: {s.texto}" for s in proyecto.supuestos_vigentes()]
+
+
 def preguntas_cerradas(proyecto: Proyecto, etapa: Etapa) -> list[dict]:
     """Preguntas ya respondidas o descartadas de la etapa (en la Revisión, de todas), las más recientes.
 
@@ -155,7 +161,7 @@ def _contexto_general(proyecto: Proyecto, etapa: Etapa) -> dict:
         "preguntas_abiertas": fila_para_la_ia(proyecto, etapa),
         "cupo_preguntas_nuevas": cola.cupo(proyecto, etapa),
         "preguntas_cerradas": preguntas_cerradas(proyecto, etapa),
-        "supuestos": [s.texto for s in proyecto.supuestos],
+        "supuestos": supuestos_para_la_ia(proyecto),
     }
     if etapa == Etapa.REVISION:
         contexto["pendientes"] = {
@@ -253,7 +259,7 @@ def _sin_claves(valor, claves: set[str]):
 def _supuestos_unicos(supuestos: list[str]) -> list[str]:
     vistos, salida = set(), []
     for texto in supuestos:
-        clave = re.sub(r"\W+", " ", texto.lower()).strip()
+        clave = re.sub(r"\W+", " ", re.sub(r"^S-\d+:\s*", "", texto).lower()).strip()
         if clave and clave not in vistos:
             vistos.add(clave)
             salida.append(texto)
@@ -383,7 +389,7 @@ def construir_mensajes_preparacion(proyecto: Proyecto) -> list[dict]:
     datos = {
         "idea_inicial": proyecto.idea_inicial,
         "etapas": etapas,
-        "supuestos": [s.texto for s in proyecto.supuestos],
+        "supuestos": supuestos_para_la_ia(proyecto),
         # T117: lo que los chequeos automáticos de coherencia entre etapas encontraron (sin bloquear).
         "advertencias": [p.descripcion for p in verificar_todo(proyecto) if p.severidad == "advertencia"][:15],
         "preguntas_ya_respondidas": [

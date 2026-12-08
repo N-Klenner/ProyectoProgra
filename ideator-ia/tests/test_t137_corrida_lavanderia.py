@@ -482,7 +482,9 @@ def test_e9_un_supuesto_sobre_una_columna_que_ya_no_existe_no_llega_al_documento
     assert any("«anulada»" in a for a in _advertencias(p))
 
 
-def test_e9_un_supuesto_del_mismo_tema_que_una_respuesta_la_cita_y_manda_la_respuesta():
+def test_e9_un_supuesto_del_mismo_tema_que_una_respuesta_avisa_sin_anotar_precedencias():
+    # T180: el documento ya no agrega «si dice otra cosa, manda esa respuesta» (la IA implementadora no debe resolver
+    # precedencias); queda la advertencia en la Revisión para que el equipo o la IA retire el supuesto.
     from ideator.exportar import contexto_plantillas
 
     p = proyecto_en(Etapa.REVISION)
@@ -490,7 +492,7 @@ def test_e9_un_supuesto_del_mismo_tema_que_una_respuesta_la_cita_y_manda_la_resp
     q.estado, q.respuesta = EstadoPregunta.RESPONDIDA, "No, basta con el estado actual."
     p.agregar_supuesto(Etapa.REVISION, "Historial visible: el historial de cambios de la reserva se muestra al alumno.")
     textos = contexto_plantillas(p)["supuestos_revision"]
-    assert any(q.id in t and "manda esa respuesta" in t for t in textos)
+    assert not any("manda esa respuesta" in t for t in textos)
     assert any(q.id in a for a in _advertencias(p))
 
 
@@ -500,7 +502,8 @@ def test_e9_las_instrucciones_dicen_que_la_respuesta_manda_sobre_el_supuesto(tmp
     p = proyecto_en(Etapa.REVISION)
     rutas = exportar(p, str(tmp_path))
     texto = next(r for r in rutas if "especificacion" in str(r)).read_text(encoding="utf-8")
-    assert "Las respuestas del equipo (sección 16) mandan sobre cualquier supuesto" in texto
+    assert "1) las decisiones del equipo (sección 16)" in texto  # T180
+    assert "Un supuesto nunca anula el cuerpo ni una decisión" in texto
 
 
 def test_e9_montos_escritos_de_dos_formas():

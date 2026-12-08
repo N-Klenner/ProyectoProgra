@@ -235,6 +235,10 @@ export function Conversacion({
   const cuadro = useRef<HTMLTextAreaElement>(null);
   const destino = respondibles.find((p) => p.codigo === objetivo) ?? null;
   const puedeResponder = puedeEscribir && Boolean(alResponder);
+  // T183: a qué respondía el cuadro cuando se empezó a escribir. Si mientras se escribía llegó otra pregunta y el
+  // cuadro pasó a responderla, el texto no se manda solo a la pregunta nueva: se pregunta qué hacer con él.
+  const destinoAlEmpezar = useRef<string | null>(null);
+  const [cambioDeDestino, setCambioDeDestino] = useState<{ antes: string | null; ahora: string } | null>(null);
 
   useEffect(() => {
     final.current?.scrollIntoView({ block: "end" });
@@ -246,21 +250,45 @@ export function Conversacion({
 
   const elegir = (codigo: string | null) => {
     alCambiarObjetivo?.(codigo);
+    destinoAlEmpezar.current = codigo; // elegido a mano: el texto va donde el usuario dijo
+    setCambioDeDestino(null);
     cuadro.current?.focus();
   };
 
   // T150: lo pegado ya no se corta en silencio a 10 000 caracteres: se avisa y no se envía.
   const mensajeLargo = avisoDeLargo(texto.trim().length, LIMITE_MENSAJE, "El mensaje");
 
+  const escribir = (valor: string) => {
+    if (!texto.trim() && valor.trim()) destinoAlEmpezar.current = destino?.codigo ?? null;
+    if (!valor.trim()) setCambioDeDestino(null);
+    setTexto(valor);
+  };
+
+  /** Manda lo escrito: a la pregunta `codigo` (queda como su respuesta) o, con null, como mensaje libre. */
+  const mandar = async (contenido: string, codigo: string | null) => {
+    setTexto("");
+    setCambioDeDestino(null);
+    destinoAlEmpezar.current = null;
+    // Con una pregunta como destino, lo escrito queda ligado a ella (T70); si no, es un mensaje libre.
+    const resultado = codigo && alResponder ? await alResponder(codigo, contenido) : await alEnviar(contenido);
+    // Si la IA falla (LM Studio apagado, tiempo agotado...), lo escrito vuelve al cuadro (T61).
+    if (resultado === false) {
+      setTexto((actual) => actual || contenido);
+      destinoAlEmpezar.current = codigo;
+    }
+  };
+
   const enviar = async (evento?: FormEvent) => {
     evento?.preventDefault();
     const contenido = texto.trim();
     if (!contenido || trabajando || mensajeLargo) return;
-    setTexto("");
-    // Con una pregunta como destino, lo escrito queda ligado a ella (T70); si no, es un mensaje libre.
-    const resultado = destino && alResponder ? await alResponder(destino.codigo, contenido) : await alEnviar(contenido);
-    // Si la IA falla (LM Studio apagado, tiempo agotado...), lo escrito vuelve al cuadro (T61).
-    if (resultado === false) setTexto((actual) => actual || contenido);
+    const ahora = destino && alResponder ? destino.codigo : null;
+    // T183: la pregunta apareció (o cambió) mientras se escribía: no se adivina a cuál iba la respuesta.
+    if (ahora && destinoAlEmpezar.current !== ahora) {
+      setCambioDeDestino({ antes: destinoAlEmpezar.current, ahora });
+      return;
+    }
+    await mandar(contenido, ahora);
   };
 
   const alTeclear = (evento: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -316,6 +344,7 @@ export function Conversacion({
                 alUsarOrientacion={(sugerencia) => {
                   setTexto(sugerencia);
                   elegir(p.codigo);
+                  destinoAlEmpezar.current = p.codigo;
                 }}
                 alResponder={(opcion) => void alResponder?.(p.codigo, opcion)}
               />
@@ -381,7 +410,7 @@ export function Conversacion({
                 ref={cuadro}
                 className="entrada"
                 value={texto}
-                onChange={(e) => setTexto(e.target.value)}
+                onChange={(e) => escribir(e.target.value)}
                 onKeyDown={alTeclear}
                 placeholder="Escribe tu mensaje"
                 aria-invalid={mensajeLargo ? true : undefined}
@@ -392,6 +421,32 @@ export function Conversacion({
                 {destino ? "Responder" : "Enviar"}
               </button>
             </div>
+            {cambioDeDestino && (
+              <div className="aviso" role="alert" data-testid="cambio-de-destino" style={{ display: "grid", gap: "0.5rem" }}>
+                <p style={{ margin: 0 }}>
+                  Mientras escribías apareció la pregunta {cambioDeDestino.ahora}
+                  {cambioDeDestino.antes ? ` (empezaste respondiendo ${cambioDeDestino.antes})` : ""}. ¿Tu texto responde a{" "}
+                  {cambioDeDestino.ahora}?
+                </p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                  <button type="button" className="boton boton-chico" onClick={() => void mandar(texto.trim(), cambioDeDestino.ahora)}>
+                    Sí, responder {cambioDeDestino.ahora}
+                  </button>
+                  {cambioDeDestino.antes && respondibles.some((r) => r.codigo === cambioDeDestino.antes) && (
+                    <button
+                      type="button"
+                      className="boton boton-secundario boton-chico"
+                      onClick={() => void mandar(texto.trim(), cambioDeDestino.antes)}
+                    >
+                      Responder {cambioDeDestino.antes}
+                    </button>
+                  )}
+                  <button type="button" className="boton boton-secundario boton-chico" onClick={() => void mandar(texto.trim(), null)}>
+                    Enviarlo como mensaje libre
+                  </button>
+                </div>
+              </div>
+            )}
             {mensajeLargo && (
               <p className="ayuda ayuda-error" role="alert">
                 {mensajeLargo} Puedes enviarlo en partes, en varios mensajes.

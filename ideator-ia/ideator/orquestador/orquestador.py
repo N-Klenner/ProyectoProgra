@@ -54,6 +54,7 @@ from ideator.orquestador.aplicar import (
     validar_ajustando,
 )
 from ideator.orquestador.compuertas import pendientes, problemas_para_aprobar
+from ideator.orquestador import destino_respuesta, ids_pruebas
 from ideator.orquestador.lenguaje import MAX_PREGUNTAS_AUDITORIA_TOTAL, es_tecnica, supuesto_de_vacio
 from ideator.orquestador.orientacion import ETAPAS_SIN_MARCAS, limpiar_orientacion
 from ideator.orquestador.respaldo import (
@@ -124,6 +125,7 @@ class ResultadoTurno:
     preguntas_nuevas: list[Pregunta] = field(default_factory=list)
     preguntas_resueltas: list[Pregunta] = field(default_factory=list)
     supuestos_nuevos: list[Supuesto] = field(default_factory=list)
+    supuestos_retirados: list[str] = field(default_factory=list)  # T180
     contradicciones: list[Pregunta] = field(default_factory=list)
     campos_cambiados: list[str] = field(default_factory=list)
     # Cambios que la IA propuso y no se registraron porque no citan lo que dijo el usuario (T65).
@@ -1036,6 +1038,7 @@ class Orquestador:
         )
         artefacto = propuesta.artefacto.model_dump(mode="json")
         descartados: list[str] = []
+        menos_pruebas = ""
         if etapa in ETAPAS_CONSERVADAS:
             # T137: lo que ya estaba definido no se pierde con una propuesta nueva (ver conservar.completar_propuesta).
             artefacto, descartados = conservar.completar_propuesta(self.proyecto.etapas[etapa].artefacto, artefacto)
@@ -1046,14 +1049,25 @@ class Orquestador:
             )
             # Las pruebas que pidió el equipo (origen «usuario») no las reemplaza una propuesta nueva.
             pedidas = [c for c in self.proyecto.etapas[etapa].artefacto.get("casos") or [] if str(c.get("origen", "")).lower() == origen.ORIGEN_USUARIO]
-            ids = {str(c.get("id", "")).upper() for c in casos if isinstance(c, dict)}
-            artefacto["casos"] = casos + [c for c in pedidas if str(c.get("id", "")).upper() not in ids]
+            # T182: IDs estables (ver ids_pruebas): la IA numera desde PR-01 y una prueba nueva tomaba el ID de otra.
+            anteriores = list(self.proyecto.etapas[etapa].artefacto.get("casos") or [])
+            ocupados = {str(c.get("id", "")).upper() for c in pedidas}
+            casos = [c for c in casos if isinstance(c, dict)]
+            nuevos_ids = ids_pruebas.asignar_ids(anteriores, casos, ocupados)
+            mapa = {str(c.get("id", "")).upper(): n for c, n in zip(casos, nuevos_ids)}
+            for caso, nuevo_id in zip(casos, nuevos_ids):
+                caso["id"] = nuevo_id
+                ids_pruebas.renumerar_referencias(caso, mapa)
+            artefacto["casos"] = casos + pedidas
+            menos_pruebas = _aviso_menos_pruebas(len(anteriores), len(artefacto["casos"]))
             descartados = [f"casos.{motivo}" for motivo in fuera]
         respuesta = RespuestaTurno(
-            mensaje=propuesta.mensaje,
+            mensaje=propuesta.mensaje + (menos_pruebas if etapa == Etapa.PRUEBAS else ""),
             preguntas_nuevas=propuesta.preguntas_nuevas,
             supuestos_nuevos=propuesta.supuestos_nuevos,
+            supuestos_retirados=propuesta.supuestos_retirados,
         )
+        self._retirar_supuestos_de_la_propuesta(etapa)
         plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
         pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
         antes = self._foto()
@@ -1062,6 +1076,13 @@ class Orquestador:
         # nunca aparecía «Quedó guardado en Lo definido».
         self._cerrar_turno(antes, resultado, etapa)
         return resultado
+
+    def _retirar_supuestos_de_la_propuesta(self, etapa: Etapa) -> None:
+        """T180: una propuesta completa rehace la etapa, así que los supuestos que la etapa tenía hablan del diseño
+        anterior. En el caso Salud Familiar, tras regenerar Pruebas siguió en los .md «la hora simulada es
+        2026-05-20» junto a la hora nueva. Se retiran; los que siguen valiendo vuelven en la propuesta nueva."""
+        for supuesto in self.proyecto.supuestos_vigentes(etapa):
+            self.proyecto.retirar_supuesto(supuesto.id, motivo="la etapa se volvió a proponer completa")
 
     # ------------------------------------------------------------------
     # T139: propuesta de pruebas por partes
@@ -1169,11 +1190,11 @@ class Orquestador:
             if str(c.get("origen", "")).lower() == origen.ORIGEN_USUARIO
         ]
         ocupados = {str(c.get("id", "")).upper() for c in pedidas}
-        casos: list[dict] = []
+        anteriores = list(self.proyecto.etapas[etapa].artefacto.get("casos") or [])
         descartados: list[str] = []
         preguntas = list(base.preguntas_nuevas)
         fallidos: list[str] = []
-        siguiente = 1
+        por_parte: list[list[dict]] = []
         for numero, (grupo, parte) in enumerate(zip(grupos, partes), start=1):
             if isinstance(parte, Exception):
                 fallidos.extend(grupo)
@@ -1183,18 +1204,15 @@ class Orquestador:
             preguntas.extend(respuesta.preguntas_nuevas)
             aceptados, fuera = origen.filtrar_casos([c.model_dump(mode="json") for c in respuesta.casos], catalogo, textos)
             descartados.extend(f"casos.{motivo.replace(':', f' (parte {numero}):', 1)}" for motivo in fuera)
-            nuevos: dict[str, str] = {}
-            for caso in aceptados:
-                while f"PR-{siguiente:02d}" in ocupados:
-                    siguiente += 1
-                nuevos[str(caso.get("id", "")).upper()] = f"PR-{siguiente:02d}"
-                ocupados.add(f"PR-{siguiente:02d}")
-                siguiente += 1
+            por_parte.append(aceptados)
+        # T182: la prueba que verifica lo mismo que una anterior conserva su ID; las nuevas siguen al mayor ID que existió.
+        ids = iter(ids_pruebas.asignar_ids(anteriores, [c for parte in por_parte for c in parte], ocupados))
+        casos: list[dict] = []
+        for aceptados in por_parte:
+            nuevos = {str(caso.get("id", "")).upper(): next(ids) for caso in aceptados}
             for caso in aceptados:
                 caso["id"] = nuevos[str(caso.get("id", "")).upper()]
-                for clave in ("nombre", "dado", "cuando", "entonces", "calculo"):
-                    if isinstance(caso.get(clave), str):
-                        caso[clave] = re.sub(r"\bPR-\d+\b", lambda m: nuevos.get(m.group(0).upper(), m.group(0)), caso[clave])
+                ids_pruebas.renumerar_referencias(caso, nuevos)
                 casos.append(caso)
 
         artefacto = {**datos, "casos": casos + pedidas}
@@ -1202,12 +1220,17 @@ class Orquestador:
         elementos = sum(len(g) for g in grupos)
         cuantas = "1 prueba" if len(casos) == 1 else f"{len(casos)} pruebas"
         mensaje = f"{mensaje} Escribí {cuantas} para los {elementos} requisitos, reglas y casos borde.".strip()
+        mensaje += _aviso_menos_pruebas(len(anteriores), len(casos) + len(pedidas))
         if fallidos:
             mensaje += (
                 f" No alcancé a escribir las pruebas de {', '.join(fallidos)}: pídemelas en el chat, por ejemplo "
                 f"«agrega las pruebas de {fallidos[0]}»."
             )
-        respuesta = RespuestaTurno(mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=base.supuestos_nuevos)
+        respuesta = RespuestaTurno(
+            mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=base.supuestos_nuevos,
+            supuestos_retirados=base.supuestos_retirados,
+        )
+        self._retirar_supuestos_de_la_propuesta(etapa)
         plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
         pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
         antes = self._foto()
@@ -1327,7 +1350,11 @@ class Orquestador:
                 f" No alcancé a escribir los endpoints de {', '.join(fallidos)}: pídemelos en el chat, por ejemplo "
                 f"«agrega los endpoints de {fallidos[0]}»."
             )
-        respuesta = RespuestaTurno(mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=supuestos)
+        respuesta = RespuestaTurno(
+            mensaje=mensaje, preguntas_nuevas=preguntas, supuestos_nuevos=supuestos,
+            supuestos_retirados=base.supuestos_retirados,
+        )
+        self._retirar_supuestos_de_la_propuesta(etapa)
         plan = ({etapa: (artefacto, list(ARTEFACTOS[etapa].model_fields))}, descartados)
         pedido = MENSAJE_PROPUESTA_AUTOMATICA if automatica else "[Pedí una propuesta completa de esta etapa]"
         antes = self._foto()
@@ -1345,6 +1372,17 @@ class Orquestador:
         if pregunta is None or pregunta.estado != EstadoPregunta.ABIERTA:
             raise ErrorIdeator(f"No hay una pregunta abierta con ID {id_pregunta}.", "PREGUNTA_NO_ABIERTA")
         texto = repetidas.expandir_igual_que(self.proyecto, texto)  # T137 (error 12): «Igual que en P-015»
+        # T183: si el texto habla claramente de otra pregunta abierta (llegó una nueva mientras se escribía), no se
+        # cierra esta con una respuesta ajena: va como mensaje libre y la pregunta sigue abierta.
+        otra = destino_respuesta.pregunta_de_la_que_habla(texto, pregunta, self.proyecto.preguntas_abiertas(self.etapa))
+        if otra is not None and self.etapa != Etapa.REVISION:
+            resultado = self.turno(texto)
+            if pregunta.estado == EstadoPregunta.ABIERTA:
+                resultado.mensaje = (
+                    f"{resultado.mensaje}\n\n(Tu texto parece hablar de {otra.id} y no de {pregunta.id}, así que lo tomé "
+                    f"como mensaje libre y {pregunta.id} sigue abierta.)"
+                ).strip()
+            return resultado
         mensaje = f"Respuesta a {pregunta.id} («{pregunta.texto}»): {texto}"
         antes = self._foto()
         self._respondiendo = pregunta.id.upper()
@@ -1482,7 +1520,8 @@ class Orquestador:
                 # supuesto declarado con lo que se hace habitualmente.
                 motivo = "detalle técnico" if es_tecnica(texto_pregunta, nueva.opciones) else "tope de preguntas de la Revisión"
                 texto_supuesto = supuesto_de_vacio(nueva.motivo or texto_pregunta, nueva.sugerencia, nueva.opciones)
-                resultado.supuestos_nuevos.append(p.agregar_supuesto(etapa, texto_supuesto))
+                if supuesto := p.agregar_supuesto(etapa, texto_supuesto):
+                    resultado.supuestos_nuevos.append(supuesto)
                 p.registrar("vacio_como_supuesto", f"{motivo}: {texto_pregunta[:200]}", etapa)
                 continue
             if disponibles <= 0:
@@ -1571,9 +1610,20 @@ class Orquestador:
             abiertas.add(_normalizar(texto))
             resultado.contradicciones.append(pregunta)
 
+        # T180: primero se retiran los que la IA dio por obsoletos (si el cliente corrigió algo, el supuesto viejo deja
+        # de valer); después se agregan los nuevos, que reemplazan a los vigentes que dicen casi lo mismo.
+        for id_supuesto in respuesta.supuestos_retirados:
+            if p.retirar_supuesto(id_supuesto, motivo="la IA lo dio por obsoleto"):
+                resultado.supuestos_retirados.append(id_supuesto.strip().upper())
         for texto in respuesta.supuestos_nuevos:
-            if texto.strip():
-                resultado.supuestos_nuevos.append(p.agregar_supuesto(etapa, texto.strip()))
+            if texto.strip() and (supuesto := p.agregar_supuesto(etapa, texto.strip())):
+                resultado.supuestos_nuevos.append(supuesto)
+        # T180: la decisión de cada pregunta respondida, en una frase, para la sección 16 de la especificación.
+        for decision in respuesta.decisiones:
+            pregunta = p.pregunta(decision.pregunta)
+            texto_decision = " ".join((decision.decision or "").split())[:400]
+            if pregunta and pregunta.estado == EstadoPregunta.RESPONDIDA and texto_decision:
+                pregunta.decision = texto_decision
 
         # T113: la IA no da por completa una etapa a la que todavía le falta algo (ver completitud.py).
         texto_ia, quitadas = completitud.quitar_falsa_completitud(respuesta.mensaje, self._faltas(etapa))
@@ -1736,6 +1786,16 @@ class Orquestador:
 
 
 _CITA_EP = re.compile(r"\bEP-(\d{1,3})\b")
+
+
+def _aviso_menos_pruebas(antes: int, ahora: int) -> str:
+    """T182: en Salud Familiar, volver a proponer bajó de 520 a 440 pruebas sin que nadie lo notara."""
+    if antes and ahora < antes:
+        return (
+            f" Ojo: antes había {antes} pruebas y ahora hay {ahora}. Revisa la cobertura; el Historial guarda la versión "
+            "anterior si quieres compararla."
+        )
+    return ""
 
 
 def _id_ep(valor) -> str:

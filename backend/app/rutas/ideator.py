@@ -52,6 +52,8 @@ from app.esquemas.ideator import (
     RespuestaCambio,
     RespuestaEntrada,
     ResumenIdeator,
+    SupuestoCambio,
+    SupuestoSalida,
     TurnoSalida,
     CambioTurno,
 )
@@ -483,6 +485,27 @@ def cambiar_pregunta(
 
     codigo_real = estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
     return next(p for p in vistas_ideator.listar_preguntas(db, acceso.proyecto.id) if p.codigo == codigo_real)
+
+
+@router.patch(
+    "/supuestos/{codigo}", response_model=SupuestoSalida,
+    summary="Descartar un supuesto que ya no vale (T180): deja de ir a la IA y a los documentos",
+)
+def descartar_supuesto(
+    codigo: str,
+    datos: SupuestoCambio,
+    acceso: Acceso = Depends(requerir_rol(Rol.EDITOR)),
+    db: Session = Depends(obtener_sesion),
+    contexto: ContextoIA = Depends(contexto_ia),
+):
+    def operacion(orq: Orquestador):
+        supuesto = orq.proyecto.supuesto(codigo)
+        if supuesto is None:
+            raise ErrorApi(404, "SUPUESTO_NO_ENCONTRADO", f"No existe el supuesto {codigo}.")
+        orq.proyecto.retirar_supuesto(supuesto.id, motivo=f"lo descartó {acceso.usuario.nombre}")
+        return vistas_ideator.supuesto_desde_ia(supuesto)
+
+    return estado_ideator.ejecutar(db, acceso.proyecto, acceso.usuario, contexto, operacion)
 
 
 @router.post("/etapas/{tipo}/aprobar", response_model=ResumenIdeator, summary="Aprobar la etapa actual (409 con lo que falta; con pendientes, solo el owner: 403 APROBAR_SOLO_OWNER)")

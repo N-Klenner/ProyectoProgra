@@ -53,6 +53,14 @@
 - **Backend:** {{ arq.backend or "" }}
 - **Frontend:** {{ arq.frontend or "" }}
 - **Comunicación entre componentes:** {{ arq.comunicacion or "" }}
+{% if arq.compatibilidad %}
+
+### 3.1 Dispositivos y navegadores compatibles
+
+{% for c in arq.compatibilidad %}
+- {{ c }}
+{% endfor %}
+{% endif %}
 
 ## 4. Estructura del repositorio
 
@@ -83,6 +91,14 @@ No se fijaron decisiones internas adicionales: sigue las convenciones del stack 
 {% for s in arq.seguridad %}
 - {{ s }}
 {% endfor %}
+{% if arq.eliminacion_datos %}
+
+### 6.1 Eliminación de datos
+
+{% for e in arq.eliminacion_datos %}
+- {{ e }}
+{% endfor %}
+{% endif %}
 
 ## 7. Servicios y Docker Compose
 

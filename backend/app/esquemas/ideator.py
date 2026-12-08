@@ -140,6 +140,7 @@ class SupuestoSalida(BaseModel):
     codigo: str
     etapa: str
     texto: str
+    vigente: bool = True  # T180
     creado_en: datetime
 
 
@@ -299,6 +300,12 @@ class RespuestaCambio(BaseModel):
             "siguientes quedan por revisar). Sin esto, una pregunta de otra etapa responde 409 PREGUNTA_DE_OTRA_ETAPA."
         ),
     )
+
+
+class SupuestoCambio(BaseModel):
+    """T180: el equipo descarta un supuesto que ya no vale (solo se puede pasar a no vigente)."""
+
+    vigente: Literal[False]
 
 
 class PreguntaCambio(BaseModel):

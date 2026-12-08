@@ -89,7 +89,7 @@ def test_vista_previa_de_pruebas_md(ana, proyecto):
     llevar_hasta(ana, proyecto, "pruebas")
     r = ana.get(url(proyecto, "/vista-previa/pruebas.md"))
     assert r.status_code == 200
-    assert "# Plan de pruebas: Comparador de Farmacias RM" in r.text and "### PR-06 · Sin conexión" in r.text
+    assert "# Plan de pruebas: Comparador de Farmacias RM" in r.text and "| PR-06 | Sin conexión" in r.text
 
 
 def test_exportacion_anterior_sin_pruebas_md(app, ana, proyecto):
